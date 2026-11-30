@@ -2756,7 +2756,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         this.instrucoes.push(
-            `call ${funcao.tipoRetornoCil} Programa::${funcao.nomeCil}(${funcao.parametros.map((p) => p.tipoCil).join(', ')})`
+            `call ${funcao.tipoRetornoCil} ${funcao.nomeCil}(${funcao.parametros.map((p) => p.tipoCil).join(', ')})`
         );
         return funcao.tipoRetornoDelegua;
     }

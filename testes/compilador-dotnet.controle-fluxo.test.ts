@@ -204,7 +204,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('.method public static int32 soma(int32 a, int32 b) cil managed');
         expect(resultado).toContain('ldarg 0');
         expect(resultado).toContain('ldarg 1');
-        expect(resultado).toContain('call int32 Programa::soma(int32, int32)');
+        expect(resultado).toContain('call int32 soma(int32, int32)');
         expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(int32)');
     });
 
@@ -229,7 +229,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado).toContain('.method public static int32 valor() cil managed');
-        expect(resultado).toContain('call int32 Programa::valor()');
+        expect(resultado).toContain('call int32 valor()');
     });
 
     it('Funcao vazia pode ser chamada como expressão', async () => {
@@ -240,7 +240,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado).toContain('.method public static void nada() cil managed');
-        expect(resultado).toContain('call void Programa::nada()');
+        expect(resultado).toContain('call void nada()');
         expect(resultado).not.toContain('pop\n    ret\n\n.method public static void nada()');
     });
 
@@ -253,7 +253,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('.method public static float64 media(float64 a, float64 b) cil managed');
         expect(resultado).toContain('conv.r8');
-        expect(resultado).toContain('call float64 Programa::media(float64, float64)');
+        expect(resultado).toContain('call float64 media(float64, float64)');
         expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(float64)');
     });
 
@@ -265,7 +265,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado).toContain('.method public static int32 fib(int32 n) cil managed');
-        expect(resultado.match(/call int32 Programa::fib\(int32\)/g)?.length).toBeGreaterThanOrEqual(2);
+        expect(resultado.match(/call int32 fib\(int32\)/g)?.length).toBeGreaterThanOrEqual(2);
     });
 
     it('Funções podem encadear chamadas entre si', async () => {
@@ -278,8 +278,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('.method public static int32 dobro(int32 x) cil managed');
         expect(resultado).toContain('.method public static int32 somaDobro(int32 x) cil managed');
-        expect(resultado.match(/call int32 Programa::dobro\(int32\)/g)?.length).toBeGreaterThanOrEqual(2);
-        expect(resultado).toContain('call int32 Programa::somaDobro(int32)');
+        expect(resultado.match(/call int32 dobro\(int32\)/g)?.length).toBeGreaterThanOrEqual(2);
+        expect(resultado).toContain('call int32 somaDobro(int32)');
     });
 
     it('Funcao aninhada falha na compilação', async () => {
