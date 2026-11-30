@@ -15,6 +15,7 @@ import {
     DefinirValor,
     Dicionario,
     Enquanto,
+    ErroAvaliadorSintatico,
     Escolha,
     Escreva,
     Expressao,
@@ -151,9 +152,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         this.classeAtual = null;
         this.metodoClasseAtual = null;
 
-        const retornoLexador = this.lexador.mapear(codigo, -1);
-        const retornoAvaliadorSintatico = await this.avaliadorSintatico.analisar(retornoLexador, -1);
-        const declaracoes = retornoAvaliadorSintatico.declaracoes as Declaracao[];
+        const declaracoes = await this.analisarCodigo(codigo);
 
         for (const declaracao of declaracoes) {
             if (declaracao instanceof Classe) {
@@ -170,6 +169,42 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         return this.montarModulo();
+    }
+
+    private async analisarCodigo(codigo: string[]): Promise<Declaracao[]> {
+        const retornoLexador = this.lexador.mapear(codigo, -1);
+        const [erroLexico] = retornoLexador.erros;
+        if (erroLexico) {
+            throw new ErroCompilador(erroLexico.mensagem, erroLexico.linha);
+        }
+
+        try {
+            const { declaracoes, erros } = await this.avaliadorSintatico.analisar(retornoLexador, -1);
+            if (erros.length > 0) {
+                throw erros[0];
+            }
+            return declaracoes;
+        } catch (erro) {
+            if (erro instanceof ErroAvaliadorSintatico) {
+                throw new ErroCompilador(erro.message, erro.linha);
+            }
+
+            // O parser de Delégua pode tentar ler um símbolo inexistente em entradas truncadas.
+            const { simbolos } = retornoLexador;
+            if (
+                erro instanceof TypeError &&
+                erro.message === "Cannot read properties of undefined (reading 'tipo')" &&
+                this.avaliadorSintatico.atual === simbolos.length &&
+                simbolos.length > 0
+            ) {
+                throw new ErroCompilador(
+                    'Fim inesperado do arquivo.',
+                    simbolos[simbolos.length - 1].linha
+                );
+            }
+
+            throw erro;
+        }
     }
 
     private montarModulo(): string {

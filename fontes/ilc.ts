@@ -81,7 +81,8 @@ async function principal() {
         console.log(`Para executar: dotnet ${path.relative('.', caminhoExe)}`);
     } catch (erro: any) {
         if (erro instanceof ErroCompilador) {
-            console.error(`erro: ${erro.message}`);
+            const local = erro.linha === undefined ? '' : `linha ${erro.linha}: `;
+            console.error(`erro: ${local}${erro.message}`);
         } else {
             console.error('Erro interno durante compilação:');
             console.error(erro.message || erro);

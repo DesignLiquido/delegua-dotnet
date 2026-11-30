@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 import { CompiladorDotnet } from '../fontes/compilador-dotnet';
+import { ErroCompilador } from '../fontes/erros/erro-compilador';
 
 describe('CompiladorDotnet - Base', () => {
     it('Trivial', async () => {
@@ -8,6 +9,19 @@ describe('CompiladorDotnet - Base', () => {
         expect(resultado).toBeTruthy();
         expect(resultado).toContain('.method public static void Main() cil managed');
         expect(resultado).toContain('.entrypoint');
+    });
+
+    it.each([
+        ['léxico', '§', 'Caractere inesperado.'],
+        ['sintático recuperável', 'var x = )', 'Esperado expressão.'],
+        ['sintático lançado pelo parser', '@', "Esperado nome de decorador após '@'."],
+        ['fim inesperado do arquivo', 'escreva(', 'Fim inesperado do arquivo.'],
+    ])('Reporta erro %s com a linha da entrada', async (_tipo, trecho, mensagem) => {
+        const compilador = new CompiladorDotnet();
+        const resultado = compilador.compilar(['escreva(1)', trecho]);
+
+        await expect(resultado).rejects.toBeInstanceOf(ErroCompilador);
+        await expect(resultado).rejects.toMatchObject({ linha: 2, message: mensagem });
     });
 
     it('Escreva com inteiro', async () => {
