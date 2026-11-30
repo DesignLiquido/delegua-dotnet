@@ -1,48 +1,67 @@
 # delegua-dotnet
 
-Back-end para geração de código Delégua em .NET.
+Compilador de Delégua para .NET, escrito em TypeScript. Gera um arquivo `.il` com instruções CIL (*Common Intermediate Language*) que o `ilasm` pode montar em um executável.
 
-## Arquitetura
+## Como executar
 
-Segue a mesma arquitetura de [`delegua-llvm`](https://github.com/DesignLiquido/delegua-llvm): reaproveita o `Lexador` e o `AvaliadorSintatico` de [`@designliquido/delegua`](https://github.com/DesignLiquido/delegua) e implementa `VisitanteDeleguaInterface` para percorrer a AST diretamente. Ao invés de gerar LLVM IR, este compilador gera **CIL (Common Intermediate Language)** em formato texto, que é então montado por `ilasm`.
+Com Node.js 22 e Yarn Classic, execute estes comandos na raiz do repositório.
 
-Diferente de `delegua-llvm` (que usa bindings nativos do LLVM), este back-end usa **emissão textual**, no mesmo espírito dos `Tradutor*` de assembly (`tradutor-assembly-x64.ts`, `tradutor-webassembly.ts`) já existentes no repositório principal `delegua`.
+```sh
+yarn install --frozen-lockfile
+yarn executar exemplos/classe-pessoa.delegua
+```
+
+A CLI grava `classe-pessoa.il` ao lado do arquivo de entrada. Se encontrar `ilasm` no `PATH`, também monta `classe-pessoa.exe` e gera `classe-pessoa.runtimeconfig.json` com base no runtime .NET instalado. A detecção do montador na CLI usa o comando `where` do Windows.
+
+Com `ilasm` no `PATH` e o runtime .NET instalado, rode o executável a partir da raiz do repositório. O exemplo imprime `Ada`.
+
+```sh
+dotnet exemplos/classe-pessoa.exe
+```
+
+No Windows, use `where.exe ilasm` para conferir se o montador está no `PATH` e `dotnet --list-runtimes` para conferir se há um runtime `Microsoft.NETCore.App` instalado. Se precisar localizar o montador, consulte a documentação do Visual Studio ou o pacote de runtime para Windows x64. [Documentação do `ilasm`](https://learn.microsoft.com/dotnet/framework/tools/ilasm-exe-il-assembler) · [Pacote `runtime.win-x64.Microsoft.NETCore.ILAsm`](https://www.nuget.org/packages/runtime.win-x64.Microsoft.NETCore.ILAsm)
+
+Erros léxicos e sintáticos interrompem a compilação antes da geração do `.il`. A CLI exibe a linha e a mensagem do primeiro erro, como `erro: linha 2: Esperado expressão.`
 
 ## Estado atual
 
-Suporta apenas:
+| Recurso | Emissão de CIL |
+| --- | --- |
+| Variáveis e expressões | `var`, atribuição, aritmética básica, comparações, `e`, `ou`, `não` e `escreva` com formatação. |
+| Controle de fluxo | `se` / `senão`, `enquanto`, `para`, `escolha`, `continua` e `sustar`. |
+| Funções | Funções com parâmetros tipados, chamadas, retornos e recursão. |
+| Vetores e tuplas | Literais, leitura e atribuição por índice e `tamanho()`. Vetores também aceitam `adicionar()`, `valores()` e intervalos como `v[1:3]`, `v[:3]`, `v[1:]` e `v[:]`. |
+| Dicionários | Literais com chaves e valores primitivos, leitura e atribuição por chave, `tamanho()`, `chaves()` e `valores()`. |
+| Texto | Métodos como `tamanho()`, `aparar()`, `substituir()`, `dividir()`, `encontrar()` e `maiusculo()`. |
+| Exceções | `tente` com `pegue` sem parâmetro ou `finalmente`, e `falhar` com mensagem de texto. |
+| Classes | Campos, métodos de instância, `isto`, construtores explícitos ou padrão, herança simples e `super`. |
 
+Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= início <= fim <= tamanho`. O limite final é exclusivo. Na herança, o construtor da classe base precisa ser sem parâmetros.
 
-  - Declaração de `classe` com métodos de instância.
-  - `construtor(...)` com criação via chamada da classe (`Pessoa("Ada")`).
-  - `isto` e atribuição/acesso de campos via `isto.campo` e `objeto.campo`.
-  - Chamada de método de instância (`objeto.metodo(...)`).
+### Limitações conhecidas
 
-## Mapeamento de tipos (nesta versão)
+- Funções aninhadas, intervalos com passo, interfaces e classes abstratas ou estáticas estão fora do suporte atual.
+- Os exemplos `funcao-controle.delegua` e `funcao-vetor.delegua` geram CIL, mas o `ilasm` falha ao montar as chamadas a funções que referenciam a classe `Programa`.
+- Os exemplos `colecoes-tamanho.delegua` e `metodos-colecoes.delegua` montam o executável, mas falham no .NET com `MissingMethodException` na chamada genérica a `Dictionary.Add`.
 
-| Delégua    | CIL        |
-|------------|------------|
-| `inteiro`  | `int32`    |
-| `numero`   | `float64`  |
-| `logico`   | `bool`     |
-| `texto`    | `string`   |
+## Mapeamento de tipos
 
-Os tipos são fixos e estaticamente tipados no código gerado — não há BigInt/precisão arbitrária como no interpretador dinâmico (mesma divergência deliberada adotada por `delegua-llvm`).
+| Delégua | CIL |
+| --- | --- |
+| `inteiro` | `int32` |
+| `número` | `float64` |
+| `lógico` | `bool` |
+| `texto` | `string` |
+| `vazio` | `void` |
+| Vetor de `T` | `List<T>` |
+| Tupla de `T` | `T[]` |
+| Dicionário de `K` para `V` | `Dictionary<K, V>` |
 
+O CIL gerado usa tipos estáticos. Os inteiros têm 32 bits.
 
-```bash
-yarn executar caminho/para/arquivo.delegua
-```
+## Arquitetura
 
-Gera um `.il` ao lado do arquivo de entrada. Se `ilasm` estiver disponível no `PATH`, também monta um `.exe`.
-
-## Pré-requisitos de toolchain
-
-- [.NET SDK](https://dotnet.microsoft.com/) instalado (`dotnet --version`).
-- `ilasm`: **não** é incluído por padrão no SDK do .NET moderno (Core/5+). Para obtê-lo:
-  1. Crie um projeto de scratch referenciando o pacote NuGet `runtime.win-x64.Microsoft.NETCore.ILAsm` (ou a variante do seu sistema operacional);
-  2. Restaure (`dotnet restore`) e localize o binário `ilasm` dentro do cache de pacotes NuGet;
-  3. Adicione-o ao `PATH`.
+O compilador reaproveita o `Lexador` e o `AvaliadorSintatico` de Delégua. A classe `CompiladorDotnet` percorre a árvore sintática por meio de `VisitanteDeleguaInterface` e emite CIL textual. O desenho segue a arquitetura de `delegua-llvm`. [Delégua](https://github.com/DesignLiquido/delegua) · [delegua-llvm](https://github.com/DesignLiquido/delegua-llvm)
 
 ## Testes
 
@@ -50,9 +69,9 @@ Gera um `.il` ao lado do arquivo de entrada. Se `ilasm` estiver disponível no `
 yarn testes-unitarios
 ```
 
-Os testes unitários verificam o texto CIL gerado diretamente (sem precisar de `ilasm` instalado), no mesmo estilo de `delegua-llvm/testes/compilador-llvm.base.test.ts`.
+Os testes unitários verificam o CIL gerado e os erros de compilação. Eles precisam apenas das dependências Node.js do projeto.
 
-Para incluir o teste que monta e executa os intervalos de vetores no .NET, defina `ILASM` com o caminho do montador e rode a suíte. No PowerShell:
+O teste de integração monta e executa os intervalos de vetores no .NET. Para incluí-lo na suíte, defina `ILASM` com o caminho do montador. O exemplo abaixo usa PowerShell.
 
 ```powershell
 $env:ILASM = 'C:\caminho\para\ilasm.exe'
