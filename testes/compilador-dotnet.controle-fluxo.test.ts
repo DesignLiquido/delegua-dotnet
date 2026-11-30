@@ -331,8 +331,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('System.Collections.Generic.List`1<int32>');
         expect(resultado).toContain('newobj instance void class [mscorlib]System.Collections.Generic.List`1<int32>::.ctor()');
-        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(int32)');
-        expect(resultado).toContain('callvirt instance int32 class [mscorlib]System.Collections.Generic.List`1<int32>::get_Item(int32)');
+        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)');
+        expect(resultado).toContain('callvirt instance !0 class [mscorlib]System.Collections.Generic.List`1<int32>::get_Item(int32)');
     });
 
     it('Atribuição por índice em vetor atualiza elemento', async () => {
@@ -343,7 +343,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(itens[1])',
         ]);
 
-        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.List`1<int32>::set_Item(int32, int32)');
+        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.List`1<int32>::set_Item(int32, !0)');
         expect(resultado).toContain('ldc.i4 9');
     });
 
@@ -364,7 +364,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('System.Collections.Generic.List`1<float64>');
         expect(resultado).toContain('conv.r8');
-        expect(resultado).toContain('callvirt instance float64 class [mscorlib]System.Collections.Generic.List`1<float64>::get_Item(int32)');
+        expect(resultado).toContain('callvirt instance !0 class [mscorlib]System.Collections.Generic.List`1<float64>::get_Item(int32)');
     });
 
     it('Vetor de textos compila', async () => {
@@ -375,7 +375,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado).toContain('System.Collections.Generic.List`1<string>');
-        expect(resultado).toContain('callvirt instance string class [mscorlib]System.Collections.Generic.List`1<string>::get_Item(int32)');
+        expect(resultado).toContain('callvirt instance !0 class [mscorlib]System.Collections.Generic.List`1<string>::get_Item(int32)');
     });
 
     it('Vetor de lógicos compila', async () => {
@@ -386,7 +386,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado).toContain('System.Collections.Generic.List`1<bool>');
-        expect(resultado).toContain('callvirt instance bool class [mscorlib]System.Collections.Generic.List`1<bool>::get_Item(int32)');
+        expect(resultado).toContain('callvirt instance !0 class [mscorlib]System.Collections.Generic.List`1<bool>::get_Item(int32)');
     });
 
     it('Tamanho de vetor funciona como método e propriedade', async () => {
@@ -409,7 +409,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(v.tamanho())',
         ]);
 
-        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(int32)');
+        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)');
         expect(resultado).toContain('dup');
     });
 
@@ -1149,9 +1149,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(intervalo.tamanho())',
         ]);
 
-        expect(resultado).toContain('callvirt instance class [mscorlib]System.Collections.Generic.List`1<int32> class [mscorlib]System.Collections.Generic.List`1<int32>::GetRange(int32, int32)');
-        expect(resultado).toContain('ldc.i4 1');
-        expect(resultado).toContain('ldc.i4 2');
+        expect(resultado).toContain('ldloc 0\n    ldc.i4 1\n    dup\n    stloc 1\n    ldc.i4 3\n    ldloc 1\n    sub');
+        expect(resultado).toContain('callvirt instance class [mscorlib]System.Collections.Generic.List`1<!0> class [mscorlib]System.Collections.Generic.List`1<int32>::GetRange(int32, int32)');
     });
 
     it('Intervalo com início omitido [:3] começa no índice 0', async () => {
@@ -1162,9 +1161,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(intervalo.tamanho())',
         ]);
 
-        expect(resultado).toContain('ldc.i4.0');
-        expect(resultado).toContain('ldc.i4 3');
-        expect(resultado).toContain('callvirt instance class [mscorlib]System.Collections.Generic.List`1<int32> class [mscorlib]System.Collections.Generic.List`1<int32>::GetRange(int32, int32)');
+        expect(resultado).toContain('ldloc 0\n    ldc.i4.0\n    ldc.i4 3\n    callvirt');
     });
 
     it('Intervalo com fim omitido [1:] vai até o final do vetor', async () => {
@@ -1175,10 +1172,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(intervalo.tamanho())',
         ]);
 
-        expect(resultado).toContain('ldc.i4 1');
-        expect(resultado).toContain('callvirt instance int32 class [mscorlib]System.Collections.Generic.List`1<int32>::get_Count()');
-        expect(resultado).toContain('sub');
-        expect(resultado).toContain('callvirt instance class [mscorlib]System.Collections.Generic.List`1<int32> class [mscorlib]System.Collections.Generic.List`1<int32>::GetRange(int32, int32)');
+        expect(resultado).toContain('ldloc 0\n    dup\n    stloc 1\n    ldc.i4 1\n    dup\n    stloc 2\n    ldloc 1');
+        expect(resultado).toContain('::get_Count()\n    ldloc 2\n    sub\n    callvirt');
     });
 
     it('Intervalo completo [:] retorna cópia do vetor inteiro', async () => {
@@ -1189,9 +1184,23 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(intervalo.tamanho())',
         ]);
 
-        expect(resultado).toContain('ldc.i4.0');
-        expect(resultado).toContain('callvirt instance int32 class [mscorlib]System.Collections.Generic.List`1<int32>::get_Count()');
-        expect(resultado).toContain('callvirt instance class [mscorlib]System.Collections.Generic.List`1<int32> class [mscorlib]System.Collections.Generic.List`1<int32>::GetRange(int32, int32)');
+        expect(resultado).toContain('ldloc 0\n    dup\n    stloc 1\n    ldc.i4.0\n    ldloc 1');
+        expect(resultado).toContain('::get_Count()\n    callvirt');
+    });
+
+    it.each(['[1.5:3]', '[1:3.5]', '["1":3]', '[1:verdadeiro]'])(
+        'Intervalo %s exige limites inteiros',
+        async (intervalo) => {
+            const compilador = new CompiladorDotnet();
+            await expect(compilador.compilar(['var v = [1, 2, 3]', `var recorte = v${intervalo}`]))
+                .rejects.toThrow('Índice de intervalo deve ser inteiro.');
+        }
+    );
+
+    it('Intervalo com passo explícito falha na compilação', async () => {
+        const compilador = new CompiladorDotnet();
+        await expect(compilador.compilar(['var v = [1, 2, 3]', 'var recorte = v[0:3:2]']))
+            .rejects.toThrow('Intervalo com passo ainda não é suportado.');
     });
 
     it('Intervalo em vetor de texto compila com tipo correto', async () => {
@@ -1204,7 +1213,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('System.Collections.Generic.List`1<string>');
         expect(resultado).toContain('GetRange(int32, int32)');
-        expect(resultado).toContain('callvirt instance string class [mscorlib]System.Collections.Generic.List`1<string>::get_Item(int32)');
+        expect(resultado).toContain('callvirt instance !0 class [mscorlib]System.Collections.Generic.List`1<string>::get_Item(int32)');
     });
 
     it('Intervalo não suportado para tuplas falha na compilação', async () => {
@@ -1239,6 +1248,6 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('System.Collections.Generic.List`1<float64>');
         expect(resultado).toContain('GetRange(int32, int32)');
-        expect(resultado).toContain('callvirt instance float64 class [mscorlib]System.Collections.Generic.List`1<float64>::get_Item(int32)');
+        expect(resultado).toContain('callvirt instance !0 class [mscorlib]System.Collections.Generic.List`1<float64>::get_Item(int32)');
     });
 });

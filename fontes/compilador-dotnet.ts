@@ -101,6 +101,7 @@ const MAPA_TIPOS_CIL: Record<string, string> = {
     texto: 'string',
     vazio: 'void',
 };
+const TIPO_LISTA_CIL = 'class [mscorlib]System.Collections.Generic.List`1';
 
 /**
  * Compilador Delégua → CIL (.NET).
@@ -306,7 +307,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     private mapearTipoVetorCil(tipoElementoDelegua: string): string {
-        return `class [mscorlib]System.Collections.Generic.List\`1<${this.mapearTipoElementoCil(tipoElementoDelegua)}>`;
+        return `${TIPO_LISTA_CIL}<${this.mapearTipoElementoCil(tipoElementoDelegua)}>`;
     }
 
     private mapearTipoTuplaCil(tipoElementoDelegua: string): string {
@@ -1174,9 +1175,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             throw new ErroCompilador('Acesso por índice suportado apenas para vetores, tuplas e dicionários nesta fase do compilador.');
         }
         if (construto instanceof AcessoIntervaloVariavel) {
-            // Intervalo sempre retorna um vetor (array), mesmo que acesse vetor
-            // Ex: inteiro[] com [1:3] retorna inteiro[]
-            return construto.tipo; // tipo já contém [] no final
+            return this.resolverTipoConstruto(construto.entidadeChamada);
         }
         if (construto instanceof AcessoMetodo) {
             const tipoObjeto = this.resolverTipoConstruto(construto.objeto);
@@ -1314,7 +1313,6 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     async visitarExpressaoVetor(expressao: Vetor): Promise<string> {
         const tipoVetor = this.resolverTipoConstruto(expressao);
         const tipoElemento = this.obterTipoElementoVetor(tipoVetor);
-        const tipoElementoCil = this.mapearTipoElementoCil(tipoElemento);
         const tipoVetorCil = this.mapearTipoVetorCil(tipoElemento);
 
         this.instrucoes.push(`newobj instance void ${tipoVetorCil}::.ctor()`);
@@ -1326,7 +1324,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             if (tipoElemento === 'numero' && tipoAtual === 'inteiro') {
                 this.instrucoes.push('conv.r8');
             }
-            this.instrucoes.push(`callvirt instance void ${tipoVetorCil}::Add(${tipoElementoCil})`);
+            this.instrucoes.push(`callvirt instance void ${tipoVetorCil}::Add(!0)`);
         }
 
         return tipoVetor;
@@ -1398,7 +1396,6 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         if (this.tipoEhVetor(tipoEntidade)) {
             const tipoElemento = this.obterTipoElementoVetor(tipoEntidade);
             const tipoVetorCil = this.mapearTipoVetorCil(tipoElemento);
-            const tipoElementoCil = this.mapearTipoElementoCil(tipoElemento);
             const tipoIndice = this.resolverTipoConstruto(expressao.indice);
             if (!this.tipoEhNumerico(tipoIndice)) {
                 throw new ErroCompilador('Índice de vetor deve ser numérico.');
@@ -1410,7 +1407,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 throw new ErroCompilador('Índice de vetor deve ser inteiro nesta fase do compilador.');
             }
 
-            this.instrucoes.push(`callvirt instance ${tipoElementoCil} ${tipoVetorCil}::get_Item(int32)`);
+            this.instrucoes.push(`callvirt instance !0 ${tipoVetorCil}::get_Item(int32)`);
             return tipoElemento;
         }
 
@@ -1459,68 +1456,54 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         throw new ErroCompilador('Acesso por índice suportado apenas para vetores, tuplas e dicionários nesta fase do compilador.');
     }
 
-    async visitarExpressaoAcessoIntervaloVariavel(expressao: any): Promise<string> {
-        const tipoEntidade = this.resolverTipoConstruto(expressao.entidadeChamada);
-        
-        if (!this.tipoEhVetor(tipoEntidade)) {
+    async visitarExpressaoAcessoIntervaloVariavel(expressao: AcessoIntervaloVariavel): Promise<string> {
+        const { entidadeChamada, indiceInicio, indiceFim, indicePasso } = expressao;
+        const tipoVetor = this.resolverTipoConstruto(entidadeChamada);
+        if (!this.tipoEhVetor(tipoVetor)) {
             throw new ErroCompilador('Acesso por intervalo suportado apenas para vetores nesta fase do compilador.');
         }
 
-        const tipoElemento = this.obterTipoElementoVetor(tipoEntidade);
-        const tipoVetorCil = this.mapearTipoVetorCil(tipoElemento);
-        const tipoElementoCil = this.mapearTipoElementoCil(tipoElemento);
+        if (indicePasso) {
+            throw new ErroCompilador('Intervalo com passo ainda não é suportado.');
+        }
 
-        // Para intervalo, geramos: List<T>.GetRange(inicio, count)
-        // que retorna um novo List<T> com os elementos do intervalo
-        
-        await expressao.entidadeChamada.aceitar(this as any); // Carrega o vetor
-        
-        // Emit start index (or 0 if null)
-        if (expressao.indiceInicio) {
-            await expressao.indiceInicio.aceitar(this as any);
-            // Ensure it's int32
-            const tipoInicio = this.resolverTipoConstruto(expressao.indiceInicio);
-            if (tipoInicio === 'numero') {
+        for (const indice of [indiceInicio, indiceFim]) {
+            if (indice && this.resolverTipoConstruto(indice) !== 'inteiro') {
                 throw new ErroCompilador('Índice de intervalo deve ser inteiro.');
             }
-        } else {
-            this.instrucoes.push('ldc.i4.0'); // Default start = 0
         }
 
-        // Emit count (fim - inicio, or Length - inicio if fim is null)
-        if (expressao.indiceFim) {
-            // count = fim - inicio
-            // If inicio is null, we already have 0 on stack, so we need fim
-            if (expressao.indiceInicio) {
-                // We have: [..., vetor, inicio] -> need [..., vetor, inicio, (fim - inicio)]
-                this.instrucoes.push('dup'); // Duplicate inicio
-            } else {
-                // We have: [..., vetor, 0] -> need [..., vetor, 0, fim]
-                this.instrucoes.push('pop'); // Remove the 0
-                this.instrucoes.push('ldc.i4.0'); // Push 0 again
-                this.instrucoes.push('swap'); // Swap to get vetor on top
-            }
-            
-            // Push fim
-            await expressao.indiceFim.aceitar(this as any);
-            
-            if (expressao.indiceInicio) {
-                this.instrucoes.push('sub'); // fim - inicio
-            }
-        } else {
-            // count = Length - inicio
-            this.instrucoes.push('dup'); // Duplicate vetor reference
-            this.instrucoes.push(`callvirt instance int32 ${tipoVetorCil}::get_Count()`);
-            if (expressao.indiceInicio) {
-                this.instrucoes.push('sub'); // Length - inicio
-            }
+        await entidadeChamada.aceitar(this);
+        const vetor = indiceFim ? null : this.reservarLocalTemporario(tipoVetor);
+        if (vetor) {
+            this.instrucoes.push('dup');
+            this.emitirArmazenamentoVariavel(vetor);
         }
 
-        // Call GetRange(start, count)
-        this.instrucoes.push(`callvirt instance ${tipoVetorCil} ${tipoVetorCil}::GetRange(int32, int32)`);
+        const inicio = indiceInicio ? this.reservarLocalTemporario('inteiro') : null;
+        if (indiceInicio) {
+            await indiceInicio.aceitar(this);
+            this.instrucoes.push('dup');
+            this.emitirArmazenamentoVariavel(inicio);
+        } else {
+            this.instrucoes.push('ldc.i4.0');
+        }
 
-        // Return type is the array type (e.g., inteiro[] if it was inteiro[])
-        return expressao.tipo; // tipo already includes []
+        if (indiceFim) {
+            await indiceFim.aceitar(this);
+        } else {
+            this.emitirCarregamentoVariavel(vetor);
+            this.emitirCarregamentoTamanhoColecao(tipoVetor);
+        }
+
+        if (inicio) {
+            this.emitirCarregamentoVariavel(inicio);
+            this.instrucoes.push('sub');
+        }
+
+        const tipoVetorCil = this.mapearTipoCil(tipoVetor);
+        this.instrucoes.push(`callvirt instance ${TIPO_LISTA_CIL}<!0> ${tipoVetorCil}::GetRange(int32, int32)`);
+        return tipoVetor;
     }
 
     async visitarExpressaoAgrupamento(expressao: Agrupamento): Promise<string> {
@@ -1676,7 +1659,6 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             }
 
             const tipoVetorCil = this.mapearTipoVetorCil(tipoElemento);
-            const tipoElementoCil = this.mapearTipoElementoCil(tipoElemento);
 
             await expressao.objeto.aceitar(this as any);
             await expressao.indice.aceitar(this as any);
@@ -1685,7 +1667,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 this.instrucoes.push('conv.r8');
             }
 
-            this.instrucoes.push(`callvirt instance void ${tipoVetorCil}::set_Item(int32, ${tipoElementoCil})`);
+            this.instrucoes.push(`callvirt instance void ${tipoVetorCil}::set_Item(int32, !0)`);
             return;
         }
 
@@ -2147,7 +2129,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                     await expressao.entidadeChamada.objeto.aceitar(this as any);
                     this.instrucoes.push('dup');
                     await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], tipoElemento);
-                    this.instrucoes.push(`callvirt instance void ${this.mapearTipoVetorCil(tipoElemento)}::Add(${this.mapearTipoElementoCil(tipoElemento)})`);
+                    this.instrucoes.push(`callvirt instance void ${this.mapearTipoVetorCil(tipoElemento)}::Add(!0)`);
                     return tipoObjeto;
                 case 'chaves':
                     if (expressao.argumentos.length !== 0) {

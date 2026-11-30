@@ -50,4 +50,11 @@ Gera um `.il` ao lado do arquivo de entrada. Se `ilasm` estiver disponível no `
 yarn testes-unitarios
 ```
 
-Os testes verificam o texto CIL gerado diretamente (sem precisar de `ilasm` instalado), no mesmo estilo de `delegua-llvm/testes/compilador-llvm.base.test.ts`.
+Os testes unitários verificam o texto CIL gerado diretamente (sem precisar de `ilasm` instalado), no mesmo estilo de `delegua-llvm/testes/compilador-llvm.base.test.ts`.
+
+Para incluir o teste que monta e executa os intervalos de vetores no .NET, defina `ILASM` com o caminho do montador e rode a suíte. No PowerShell:
+
+```powershell
+$env:ILASM = 'C:\caminho\para\ilasm.exe'
+yarn testes-unitarios --runInBand
+```
