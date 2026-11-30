@@ -432,8 +432,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('System.Collections.Generic.Dictionary`2<string, int32>');
         expect(resultado).toContain('newobj instance void class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::.ctor()');
-        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::Add(string, int32)');
-        expect(resultado).toContain('callvirt instance int32 class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::get_Item(string)');
+        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::Add(!0, !1)');
+        expect(resultado).toContain('callvirt instance !1 class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::get_Item(!0)');
     });
 
     it('Tupla literal de inteiros compila para array fixo', async () => {
@@ -527,8 +527,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado).toContain('System.Collections.Generic.Dictionary`2<int32, string>');
-        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<int32, string>::Add(int32, string)');
-        expect(resultado).toContain('callvirt instance string class [mscorlib]System.Collections.Generic.Dictionary`2<int32, string>::get_Item(int32)');
+        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<int32, string>::Add(!0, !1)');
+        expect(resultado).toContain('callvirt instance !1 class [mscorlib]System.Collections.Generic.Dictionary`2<int32, string>::get_Item(!0)');
     });
 
     it('Dicionário com chaves lógicas compila', async () => {
@@ -539,8 +539,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado).toContain('System.Collections.Generic.Dictionary`2<bool, int32>');
-        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<bool, int32>::Add(bool, int32)');
-        expect(resultado).toContain('callvirt instance int32 class [mscorlib]System.Collections.Generic.Dictionary`2<bool, int32>::get_Item(bool)');
+        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<bool, int32>::Add(!0, !1)');
+        expect(resultado).toContain('callvirt instance !1 class [mscorlib]System.Collections.Generic.Dictionary`2<bool, int32>::get_Item(!0)');
     });
 
     it('Tamanho de dicionário funciona como método e propriedade', async () => {
@@ -561,8 +561,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(mapa.chaves().tamanho())',
         ]);
 
-        expect(resultado).toContain('Dictionary`2<string, int32>::get_Keys()');
-        expect(resultado).toContain('List`1<string>::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable`1<string>)');
+        expect(resultado).toContain('Dictionary`2/KeyCollection<!0, !1> class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::get_Keys()');
+        expect(resultado).toContain('List`1<string>::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable`1<!0>)');
     });
 
     it('Valores de dicionário retornam vetor do tipo do valor', async () => {
@@ -572,8 +572,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(mapa.valores().tamanho())',
         ]);
 
-        expect(resultado).toContain('Dictionary`2<string, int32>::get_Values()');
-        expect(resultado).toContain('List`1<int32>::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable`1<int32>)');
+        expect(resultado).toContain('Dictionary`2/ValueCollection<!0, !1> class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::get_Values()');
+        expect(resultado).toContain('List`1<int32>::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable`1<!0>)');
     });
 
     it('Atribuição por chave em dicionário atualiza valor', async () => {
@@ -584,7 +584,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(mapa["b"])',
         ]);
 
-        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::set_Item(string, int32)');
+        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::set_Item(!0, !1)');
         expect(resultado).toContain('ldstr "b"');
         expect(resultado).toContain('ldc.i4 9');
     });

@@ -41,8 +41,6 @@ Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= iníci
 ### Limitações conhecidas
 
 - Funções aninhadas, intervalos com passo, interfaces e classes abstratas ou estáticas estão fora do suporte atual.
-- Os exemplos `funcao-controle.delegua` e `funcao-vetor.delegua` geram CIL, mas o `ilasm` falha ao montar as chamadas a funções que referenciam a classe `Programa`.
-- Os exemplos `colecoes-tamanho.delegua` e `metodos-colecoes.delegua` montam o executável, mas falham no .NET com `MissingMethodException` na chamada genérica a `Dictionary.Add`.
 
 ## Mapeamento de tipos
 
@@ -71,7 +69,7 @@ yarn testes-unitarios
 
 Os testes unitários verificam o CIL gerado e os erros de compilação. Eles precisam apenas das dependências Node.js do projeto.
 
-O teste de integração monta e executa os intervalos de vetores no .NET. Para incluí-lo na suíte, defina `ILASM` com o caminho do montador. O exemplo abaixo usa PowerShell.
+Os testes de integração conferem a saída de programas com intervalos de vetores, funções globais, recursão e dicionários após montar e executar o CIL no .NET. Para incluí-los na suíte, defina `ILASM` com o caminho do montador. O exemplo abaixo usa PowerShell.
 
 ```powershell
 $env:ILASM = 'C:\caminho\para\ilasm.exe'

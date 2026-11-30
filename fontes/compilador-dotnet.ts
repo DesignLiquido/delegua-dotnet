@@ -103,6 +103,7 @@ const MAPA_TIPOS_CIL: Record<string, string> = {
     vazio: 'void',
 };
 const TIPO_LISTA_CIL = 'class [mscorlib]System.Collections.Generic.List`1';
+const TIPO_DICIONARIO_CIL = 'class [mscorlib]System.Collections.Generic.Dictionary`2';
 
 /**
  * Compilador Delégua → CIL (.NET).
@@ -350,7 +351,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     private mapearTipoDicionarioCil(tipoChaveDelegua: string, tipoValorDelegua: string): string {
-        return `class [mscorlib]System.Collections.Generic.Dictionary\`2<${this.mapearTipoElementoCil(tipoChaveDelegua)}, ${this.mapearTipoElementoCil(tipoValorDelegua)}>`;
+        return `${TIPO_DICIONARIO_CIL}<${this.mapearTipoElementoCil(tipoChaveDelegua)}, ${this.mapearTipoElementoCil(tipoValorDelegua)}>`;
     }
 
     private mapearTipoColecaoChaves(tipoColecao: string): string {
@@ -381,20 +382,16 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         const tipos = this.obterTiposDicionario(tipoColecao);
         const tipoLista = this.mapearTipoVetorCil(tipos.chave);
         const tipoDicionario = this.mapearTipoDicionarioCil(tipos.chave, tipos.valor);
-        const tipoKeyCollection = `class [mscorlib]System.Collections.Generic.Dictionary\`2/KeyCollection<${this.mapearTipoElementoCil(tipos.chave)}, ${this.mapearTipoElementoCil(tipos.valor)}>`;
-
-        this.instrucoes.push(`callvirt instance ${tipoKeyCollection} ${tipoDicionario}::get_Keys()`);
-        this.instrucoes.push(`newobj instance void ${tipoLista}::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable\`1<${this.mapearTipoElementoCil(tipos.chave)}>)`);
+        this.instrucoes.push(`callvirt instance ${TIPO_DICIONARIO_CIL}/KeyCollection<!0, !1> ${tipoDicionario}::get_Keys()`);
+        this.instrucoes.push(`newobj instance void ${tipoLista}::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable\`1<!0>)`);
     }
 
     private emitirConstrucaoListaDeValoresDicionario(tipoColecao: string): void {
         const tipos = this.obterTiposDicionario(tipoColecao);
         const tipoLista = this.mapearTipoVetorCil(tipos.valor);
         const tipoDicionario = this.mapearTipoDicionarioCil(tipos.chave, tipos.valor);
-        const tipoValueCollection = `class [mscorlib]System.Collections.Generic.Dictionary\`2/ValueCollection<${this.mapearTipoElementoCil(tipos.chave)}, ${this.mapearTipoElementoCil(tipos.valor)}>`;
-
-        this.instrucoes.push(`callvirt instance ${tipoValueCollection} ${tipoDicionario}::get_Values()`);
-        this.instrucoes.push(`newobj instance void ${tipoLista}::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable\`1<${this.mapearTipoElementoCil(tipos.valor)}>)`);
+        this.instrucoes.push(`callvirt instance ${TIPO_DICIONARIO_CIL}/ValueCollection<!0, !1> ${tipoDicionario}::get_Values()`);
+        this.instrucoes.push(`newobj instance void ${tipoLista}::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable\`1<!0>)`);
     }
 
     private emitirCarregamentoTamanhoColecao(tipoColecao: string): void {
@@ -1401,8 +1398,6 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         const tipoDicionario = this.resolverTipoConstruto(expressao);
         const tipos = this.obterTiposDicionario(tipoDicionario);
         const tipoDicionarioCil = this.mapearTipoDicionarioCil(tipos.chave, tipos.valor);
-        const tipoChaveCil = this.mapearTipoElementoCil(tipos.chave);
-        const tipoValorCil = this.mapearTipoElementoCil(tipos.valor);
 
         this.instrucoes.push(`newobj instance void ${tipoDicionarioCil}::.ctor()`);
 
@@ -1413,7 +1408,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             const valor = expressao.valores[indice];
             await this.emitirConstrutoParaTipoEsperado(valor, tipos.valor);
 
-            this.instrucoes.push(`callvirt instance void ${tipoDicionarioCil}::Add(${tipoChaveCil}, ${tipoValorCil})`);
+            this.instrucoes.push(`callvirt instance void ${tipoDicionarioCil}::Add(!0, !1)`);
         }
 
         return tipoDicionario;
@@ -1482,9 +1477,8 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
             await expressao.entidadeChamada.aceitar(this as any);
             await this.emitirConstrutoParaTipoEsperado(expressao.indice, tipos.chave);
-            this.instrucoes.push(
-                `callvirt instance ${this.mapearTipoElementoCil(tipos.valor)} ${this.mapearTipoDicionarioCil(tipos.chave, tipos.valor)}::get_Item(${this.mapearTipoElementoCil(tipos.chave)})`
-            );
+            const tipoDicionarioCil = this.mapearTipoDicionarioCil(tipos.chave, tipos.valor);
+            this.instrucoes.push(`callvirt instance !1 ${tipoDicionarioCil}::get_Item(!0)`);
             return tipos.valor;
         }
 
@@ -1761,14 +1755,12 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             }
 
             const tipoDicionarioCil = this.mapearTipoDicionarioCil(tipos.chave, tipos.valor);
-            const tipoChaveCil = this.mapearTipoElementoCil(tipos.chave);
-            const tipoValorCil = this.mapearTipoElementoCil(tipos.valor);
 
             await expressao.objeto.aceitar(this as any);
             await this.emitirConstrutoParaTipoEsperado(expressao.indice, tipos.chave);
             await this.emitirConstrutoParaTipoEsperado(expressao.valor, tipos.valor);
 
-            this.instrucoes.push(`callvirt instance void ${tipoDicionarioCil}::set_Item(${tipoChaveCil}, ${tipoValorCil})`);
+            this.instrucoes.push(`callvirt instance void ${tipoDicionarioCil}::set_Item(!0, !1)`);
             return;
         }
 
