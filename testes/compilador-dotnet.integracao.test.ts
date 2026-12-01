@@ -88,3 +88,39 @@ testarComIlasm('Lê chaves e valores de um dicionário com chaves lógicas', asy
     ];
     expect(await executar(codigo)).toEqual(['8', '4', '1', '1']);
 });
+
+testarComIlasm('Preserva a última ocorrência de uma chave em um literal de dicionário', async () => {
+    const codigo = [
+        'var mapa = { "a": 1, "a": 2 }',
+        'escreva(mapa["a"])',
+        'escreva(mapa.tamanho())',
+    ];
+    expect(await executar(codigo)).toEqual(['2', '1']);
+});
+
+testarComIlasm('Executa funções globais com nomes reservados no CIL', async () => {
+    const codigo = [
+        'funcao ret(): inteiro { retorna 1 }',
+        'funcao identidade(add: inteiro): inteiro { retorna add }',
+        'funcao Main(): vazio { escreva(identidade(ret())) }',
+        'funcao funcao_Main(): inteiro { retorna 2 }',
+        'Main()',
+        'escreva(funcao_Main())',
+    ];
+    expect(await executar(codigo)).toEqual(['1', '2']);
+});
+
+testarComIlasm('Executa chamadas que exigem mais de oito posições na pilha', async () => {
+    const parametros = Array.from({ length: 9 }, (_, indice) => `p${indice + 1}: inteiro`).join(', ');
+    const chamada = 'nono(1, 2, 3, 4, 5, 6, 7, 8, 9)';
+    const codigo = [
+        `funcao nono(${parametros}): inteiro { retorna p9 }`,
+        `funcao calcular(): inteiro { retorna 2 + ${chamada} }`,
+        `classe Calculadora { valor(): inteiro { retorna 3 + ${chamada} } }`,
+        'var calculadora = Calculadora()',
+        `escreva(1 + ${chamada})`,
+        'escreva(calcular())',
+        'escreva(calculadora.valor())',
+    ];
+    expect(await executar(codigo)).toEqual(['10', '11', '12']);
+});

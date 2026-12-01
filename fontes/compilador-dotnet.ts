@@ -223,7 +223,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             `.method public static void Main() cil managed\n` +
             `{\n` +
             `    .entrypoint\n` +
-            `    .maxstack 8\n` +
+            `    .maxstack ${this.calcularLimitePilha()}\n` +
             linhaLocais +
             (corpo ? corpo + '\n' : '') +
             `    ret\n` +
@@ -231,6 +231,14 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             (this.metodosCompilados.length ? `\n${this.metodosCompilados.join('\n\n')}\n` : '') +
             (this.classesCompiladas.length ? `\n${this.classesCompiladas.join('\n\n')}\n` : '')
         );
+    }
+
+    private calcularLimitePilha(): number {
+        // Cada instrução que aumenta a pilha acrescenta no máximo um valor.
+        // A entrada de um bloco catch também pode colocar uma exceção na pilha.
+        const carregamentos = this.instrucoes.filter((instrucao) => /^(ld|dup$|call |newobj )/.test(instrucao)).length;
+        const limite = 1 + carregamentos;
+        return Math.min(0xffff, Math.max(8, limite));
     }
 
     private normalizarTipo(tipo: string): string {
@@ -690,7 +698,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         const tipoRetornoDelegua = this.extrairTipoRetornoFuncao(declaracao);
         this.funcoes.set(nome, {
             nome,
-            nomeCil: nome,
+            nomeCil: `'funcao_${nome}'`,
             tipoRetornoDelegua,
             tipoRetornoCil: this.mapearTipoCil(tipoRetornoDelegua),
             parametros,
@@ -1408,7 +1416,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             const valor = expressao.valores[indice];
             await this.emitirConstrutoParaTipoEsperado(valor, tipos.valor);
 
-            this.instrucoes.push(`callvirt instance void ${tipoDicionarioCil}::Add(!0, !1)`);
+            this.instrucoes.push(`callvirt instance void ${tipoDicionarioCil}::set_Item(!0, !1)`);
         }
 
         return tipoDicionario;
@@ -3021,7 +3029,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             return (
                 `${cabecalhoMetodo}\n` +
                 `  {\n` +
-                `    .maxstack 8\n` +
+                `    .maxstack ${this.calcularLimitePilha()}\n` +
                 linhaLocais +
                 (corpo ? corpo + '\n' : '') +
                 `  }`
@@ -3154,10 +3162,10 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
             this.metodosCompilados.push(
                 `.method public static ${funcao.tipoRetornoCil} ${funcao.nomeCil}(${funcao.parametros
-                    .map((parametro) => `${parametro.tipoCil} ${parametro.nome}`)
+                    .map((parametro) => `${parametro.tipoCil} '${parametro.nome}'`)
                     .join(', ')}) cil managed\n` +
                     `{\n` +
-                    `    .maxstack 8\n` +
+                    `    .maxstack ${this.calcularLimitePilha()}\n` +
                     linhaLocais +
                     (corpo ? corpo + '\n' : '') +
                     `}`

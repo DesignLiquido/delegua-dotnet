@@ -201,10 +201,10 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(soma(1, 2))',
         ]);
 
-        expect(resultado).toContain('.method public static int32 soma(int32 a, int32 b) cil managed');
+        expect(resultado).toContain(".method public static int32 'funcao_soma'(int32 'a', int32 'b') cil managed");
         expect(resultado).toContain('ldarg 0');
         expect(resultado).toContain('ldarg 1');
-        expect(resultado).toContain('call int32 soma(int32, int32)');
+        expect(resultado).toContain("call int32 'funcao_soma'(int32, int32)");
         expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(int32)');
     });
 
@@ -215,7 +215,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(dobro(3))',
         ]);
 
-        expect(resultado).toContain('.method public static int32 dobro(int32 a) cil managed');
+        expect(resultado).toContain(".method public static int32 'funcao_dobro'(int32 'a') cil managed");
         expect(resultado).toContain('.locals init (int32 V_0)');
         expect(resultado).toContain('stloc 0');
         expect(resultado).toContain('ldloc 0');
@@ -228,8 +228,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(valor())',
         ]);
 
-        expect(resultado).toContain('.method public static int32 valor() cil managed');
-        expect(resultado).toContain('call int32 valor()');
+        expect(resultado).toContain(".method public static int32 'funcao_valor'() cil managed");
+        expect(resultado).toContain("call int32 'funcao_valor'()");
     });
 
     it('Funcao vazia pode ser chamada como expressão', async () => {
@@ -239,9 +239,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'nada()',
         ]);
 
-        expect(resultado).toContain('.method public static void nada() cil managed');
-        expect(resultado).toContain('call void nada()');
-        expect(resultado).not.toContain('pop\n    ret\n\n.method public static void nada()');
+        expect(resultado).toContain(".method public static void 'funcao_nada'() cil managed");
+        expect(resultado).toContain("call void 'funcao_nada'()\n    ret");
     });
 
     it('Funcao numero aceita argumentos inteiros com promoção', async () => {
@@ -251,9 +250,9 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(media(1, 2))',
         ]);
 
-        expect(resultado).toContain('.method public static float64 media(float64 a, float64 b) cil managed');
+        expect(resultado).toContain(".method public static float64 'funcao_media'(float64 'a', float64 'b') cil managed");
         expect(resultado).toContain('conv.r8');
-        expect(resultado).toContain('call float64 media(float64, float64)');
+        expect(resultado).toContain("call float64 'funcao_media'(float64, float64)");
         expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(float64)');
     });
 
@@ -264,8 +263,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(fib(3))',
         ]);
 
-        expect(resultado).toContain('.method public static int32 fib(int32 n) cil managed');
-        expect(resultado.match(/call int32 fib\(int32\)/g)?.length).toBeGreaterThanOrEqual(2);
+        expect(resultado).toContain(".method public static int32 'funcao_fib'(int32 'n') cil managed");
+        expect(resultado.match(/call int32 'funcao_fib'\(int32\)/g)?.length).toBeGreaterThanOrEqual(2);
     });
 
     it('Funções podem encadear chamadas entre si', async () => {
@@ -276,10 +275,10 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(somaDobro(2))',
         ]);
 
-        expect(resultado).toContain('.method public static int32 dobro(int32 x) cil managed');
-        expect(resultado).toContain('.method public static int32 somaDobro(int32 x) cil managed');
-        expect(resultado.match(/call int32 dobro\(int32\)/g)?.length).toBeGreaterThanOrEqual(2);
-        expect(resultado).toContain('call int32 somaDobro(int32)');
+        expect(resultado).toContain(".method public static int32 'funcao_dobro'(int32 'x') cil managed");
+        expect(resultado).toContain(".method public static int32 'funcao_somaDobro'(int32 'x') cil managed");
+        expect(resultado.match(/call int32 'funcao_dobro'\(int32\)/g)?.length).toBeGreaterThanOrEqual(2);
+        expect(resultado).toContain("call int32 'funcao_somaDobro'(int32)");
     });
 
     it('Funcao aninhada falha na compilação', async () => {
@@ -432,7 +431,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('System.Collections.Generic.Dictionary`2<string, int32>');
         expect(resultado).toContain('newobj instance void class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::.ctor()');
-        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::Add(!0, !1)');
+        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::set_Item(!0, !1)');
         expect(resultado).toContain('callvirt instance !1 class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::get_Item(!0)');
     });
 
@@ -527,7 +526,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado).toContain('System.Collections.Generic.Dictionary`2<int32, string>');
-        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<int32, string>::Add(!0, !1)');
+        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<int32, string>::set_Item(!0, !1)');
         expect(resultado).toContain('callvirt instance !1 class [mscorlib]System.Collections.Generic.Dictionary`2<int32, string>::get_Item(!0)');
     });
 
@@ -539,7 +538,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado).toContain('System.Collections.Generic.Dictionary`2<bool, int32>');
-        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<bool, int32>::Add(!0, !1)');
+        expect(resultado).toContain('callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<bool, int32>::set_Item(!0, !1)');
         expect(resultado).toContain('callvirt instance !1 class [mscorlib]System.Collections.Generic.Dictionary`2<bool, int32>::get_Item(!0)');
     });
 
