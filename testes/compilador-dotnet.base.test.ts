@@ -16,12 +16,19 @@ describe('CompiladorDotnet - Base', () => {
         ['sintático recuperável', 'var x = )', 'Esperado expressão.'],
         ['sintático lançado pelo parser', '@', "Esperado nome de decorador após '@'."],
         ['fim inesperado do arquivo', 'escreva(', 'Fim inesperado do arquivo.'],
+        ['fim após anotação de tipo', 'funcao soma(a:', 'Fim inesperado do arquivo.'],
     ])('Reporta erro %s com a linha da entrada', async (_tipo, trecho, mensagem) => {
         const compilador = new CompiladorDotnet();
         const resultado = compilador.compilar(['escreva(1)', trecho]);
 
         await expect(resultado).rejects.toBeInstanceOf(ErroCompilador);
         await expect(resultado).rejects.toMatchObject({ linha: 2, message: mensagem });
+    });
+
+    it('Reporta fim inesperado após ponto de acesso a um membro', async () => {
+        const compilador = new CompiladorDotnet();
+        await expect(compilador.compilar(['var v = [1]', 'escreva(v.']))
+            .rejects.toMatchObject({ name: 'ErroCompilador', linha: 2, message: 'Fim inesperado do arquivo.' });
     });
 
     it('Escreva com inteiro', async () => {

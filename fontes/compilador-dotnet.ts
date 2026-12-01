@@ -38,6 +38,7 @@ import {
 } from '@designliquido/delegua';
 
 import { ErroCompilador } from './erros/erro-compilador';
+import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
 import { VisitanteBaseNaoImplementado } from './visitante-base-nao-implementado';
 
 interface VariavelLocal {
@@ -45,6 +46,7 @@ interface VariavelLocal {
     tipoCil: string;
     tipoDelegua: string;
     armazenamento: 'argumento' | 'local';
+    presenca?: VariavelLocal;
 }
 
 interface ParametroCompilado {
@@ -128,6 +130,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     private classes: Map<string, ClasseCompilada>;
     private metodosCompilados: string[];
     private classesCompiladas: string[];
+    private usaOrdenacaoChaves: boolean;
     private funcaoAtual: FuncaoCompilada | null;
     private classeAtual: ClasseCompilada | null;
     private metodoClasseAtual: MetodoClasseCompilado | null;
@@ -149,6 +152,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         this.classes = new Map();
         this.metodosCompilados = [];
         this.classesCompiladas = [];
+        this.usaOrdenacaoChaves = false;
         this.funcaoAtual = null;
         this.classeAtual = null;
         this.metodoClasseAtual = null;
@@ -194,7 +198,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             const { simbolos } = retornoLexador;
             if (
                 erro instanceof TypeError &&
-                erro.message === "Cannot read properties of undefined (reading 'tipo')" &&
+                /^Cannot read properties of undefined \(reading '(tipo|lexema|hashArquivo)'\)$/.test(erro.message) &&
                 this.avaliadorSintatico.atual === simbolos.length &&
                 simbolos.length > 0
             ) {
@@ -229,7 +233,8 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             `    ret\n` +
             `}\n` +
             (this.metodosCompilados.length ? `\n${this.metodosCompilados.join('\n\n')}\n` : '') +
-            (this.classesCompiladas.length ? `\n${this.classesCompiladas.join('\n\n')}\n` : '')
+            (this.classesCompiladas.length ? `\n${this.classesCompiladas.join('\n\n')}\n` : '') +
+            (this.usaOrdenacaoChaves ? ORDENAR_CHAVES_CIL : '')
         );
     }
 
@@ -358,8 +363,8 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         return `${this.mapearTipoElementoCil(tipoElementoDelegua)}[]`;
     }
 
-    private mapearTipoDicionarioCil(tipoChaveDelegua: string, tipoValorDelegua: string): string {
-        return `${TIPO_DICIONARIO_CIL}<${this.mapearTipoElementoCil(tipoChaveDelegua)}, ${this.mapearTipoElementoCil(tipoValorDelegua)}>`;
+    private mapearTipoDicionarioCil(tipoValorDelegua: string): string {
+        return `${TIPO_DICIONARIO_CIL}<string, ${this.mapearTipoElementoCil(tipoValorDelegua)}>`;
     }
 
     private mapearTipoColecaoChaves(tipoColecao: string): string {
@@ -368,7 +373,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         if (this.tipoEhDicionario(tipoColecao)) {
-            return `${this.obterTiposDicionario(tipoColecao).chave}[]`;
+            return 'texto[]';
         }
 
         throw new ErroCompilador(`Tipo '${tipoColecao}' não possui chaves.`);
@@ -386,20 +391,59 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         throw new ErroCompilador(`Tipo '${tipoColecao}' não possui valores.`);
     }
 
-    private emitirConstrucaoListaDeChavesDicionario(tipoColecao: string): void {
-        const tipos = this.obterTiposDicionario(tipoColecao);
-        const tipoLista = this.mapearTipoVetorCil(tipos.chave);
-        const tipoDicionario = this.mapearTipoDicionarioCil(tipos.chave, tipos.valor);
+    private emitirChavesOrdenadas(tipoDicionario: string): void {
+        this.usaOrdenacaoChaves = true;
+        const tipoLista = this.mapearTipoVetorCil('texto');
         this.instrucoes.push(`callvirt instance ${TIPO_DICIONARIO_CIL}/KeyCollection<!0, !1> ${tipoDicionario}::get_Keys()`);
+        this.instrucoes.push(`newobj instance void ${tipoLista}::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable\`1<!0>)`);
+        this.instrucoes.push(`callvirt instance !0[] ${tipoLista}::ToArray()`);
+        this.instrucoes.push('dup', "call void 'ordenar_chaves_dicionario'(string[])");
+    }
+
+    private emitirConstrucaoListaDeChavesDicionario(tipoColecao: string): void {
+        this.emitirChavesOrdenadas(this.mapearTipoCil(tipoColecao));
+        const tipoLista = this.mapearTipoVetorCil('texto');
         this.instrucoes.push(`newobj instance void ${tipoLista}::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable\`1<!0>)`);
     }
 
     private emitirConstrucaoListaDeValoresDicionario(tipoColecao: string): void {
-        const tipos = this.obterTiposDicionario(tipoColecao);
-        const tipoLista = this.mapearTipoVetorCil(tipos.valor);
-        const tipoDicionario = this.mapearTipoDicionarioCil(tipos.chave, tipos.valor);
-        this.instrucoes.push(`callvirt instance ${TIPO_DICIONARIO_CIL}/ValueCollection<!0, !1> ${tipoDicionario}::get_Values()`);
-        this.instrucoes.push(`newobj instance void ${tipoLista}::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable\`1<!0>)`);
+        const tipoValores = this.mapearTipoColecaoValores(tipoColecao);
+        const tipoLista = this.mapearTipoCil(tipoValores);
+        const tipoDicionario = this.mapearTipoCil(tipoColecao);
+        const dicionario = this.reservarLocalTemporario(tipoColecao);
+        const chaves = this.reservarLocalTemporario('texto()');
+        const indice = this.reservarLocalTemporario('inteiro');
+        const valores = this.reservarLocalTemporario(tipoValores);
+        const adicionarValor = this.gerarRotulo();
+        const testarIndice = this.gerarRotulo();
+
+        this.instrucoes.push('dup');
+        this.emitirArmazenamentoVariavel(dicionario);
+        this.emitirChavesOrdenadas(tipoDicionario);
+        this.emitirArmazenamentoVariavel(chaves);
+        this.instrucoes.push(`newobj instance void ${tipoLista}::.ctor()`);
+        this.emitirArmazenamentoVariavel(valores);
+        this.instrucoes.push('ldc.i4.0');
+        this.emitirArmazenamentoVariavel(indice);
+        this.instrucoes.push(`br ${testarIndice}`);
+
+        this.emitirRotulo(adicionarValor);
+        this.emitirCarregamentoVariavel(valores);
+        this.emitirCarregamentoVariavel(dicionario);
+        this.emitirCarregamentoVariavel(chaves);
+        this.emitirCarregamentoVariavel(indice);
+        this.instrucoes.push('ldelem.ref');
+        this.instrucoes.push(`callvirt instance !1 ${tipoDicionario}::get_Item(!0)`);
+        this.instrucoes.push(`callvirt instance void ${tipoLista}::Add(!0)`);
+        this.emitirCarregamentoVariavel(indice);
+        this.instrucoes.push('ldc.i4.1', 'add');
+        this.emitirArmazenamentoVariavel(indice);
+
+        this.emitirRotulo(testarIndice);
+        this.emitirCarregamentoVariavel(indice);
+        this.emitirCarregamentoVariavel(chaves);
+        this.instrucoes.push('ldlen', 'conv.i4', `blt ${adicionarValor}`);
+        this.emitirCarregamentoVariavel(valores);
     }
 
     private emitirCarregamentoTamanhoColecao(tipoColecao: string): void {
@@ -422,9 +466,8 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         if (this.tipoEhDicionario(tipoColecao)) {
-            const tipos = this.obterTiposDicionario(tipoColecao);
             this.instrucoes.push(
-                `callvirt instance int32 ${this.mapearTipoDicionarioCil(tipos.chave, tipos.valor)}::get_Count()`
+                `callvirt instance int32 ${this.mapearTipoCil(tipoColecao)}::get_Count()`
             );
             return;
         }
@@ -438,6 +481,38 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
     private emitirArmazenamentoVariavel(local: VariavelLocal): void {
         this.instrucoes.push(`${local.armazenamento === 'argumento' ? 'starg' : 'stloc'} ${local.indice}`);
+    }
+
+    private async emitirChaveDicionario(chave: any, tipo: string): Promise<void> {
+        await this.emitirConstrutoParaTipoEsperado(chave, tipo);
+        if (tipo === 'logico') {
+            const falso = this.gerarRotulo();
+            const fim = this.gerarRotulo();
+            this.instrucoes.push(`brfalse ${falso}`, 'ldstr "verdadeiro"', `br ${fim}`);
+            this.emitirRotulo(falso);
+            this.instrucoes.push('ldstr "falso"');
+            this.emitirRotulo(fim);
+        } else if (this.tipoEhNumerico(tipo)) {
+            if (tipo === 'numero') {
+                const diferenteDeZero = this.gerarRotulo();
+                this.instrucoes.push('dup', 'ldc.r8 0.0', `bne.un ${diferenteDeZero}`, 'pop', 'ldc.r8 0.0');
+                this.emitirRotulo(diferenteDeZero);
+            }
+            this.instrucoes.push(`box ${this.mapearTipoCil(tipo)}`);
+            this.instrucoes.push('call class [mscorlib]System.Globalization.CultureInfo [mscorlib]System.Globalization.CultureInfo::get_InvariantCulture()');
+            this.instrucoes.push('call string [mscorlib]System.Convert::ToString(object, class [mscorlib]System.IFormatProvider)');
+        }
+    }
+
+    private resolverTipoIndiceDicionario(indice: any, tipoChave: string): string {
+        const tipoIndice = this.resolverTipoConstruto(indice);
+        if (tipoIndice === 'texto') {
+            return 'texto';
+        }
+        if (tipoIndice === tipoChave || (tipoChave === 'numero' && tipoIndice === 'inteiro')) {
+            return tipoChave;
+        }
+        throw new ErroCompilador(`Índice de dicionário deve ser '${tipoChave}' ou texto.`);
     }
 
     private emitirConversaoParaTexto(tipoDelegua: string): void {
@@ -651,7 +726,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
         if (this.tipoEhDicionario(tipoDelegua)) {
             const tipos = this.obterTiposDicionario(tipoDelegua);
-            return this.mapearTipoDicionarioCil(tipos.chave, tipos.valor);
+            return this.mapearTipoDicionarioCil(tipos.valor);
         }
 
         const tipoCil = MAPA_TIPOS_CIL[tipoDelegua];
@@ -1320,11 +1395,22 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             ? this.normalizarTipo(declaracao.tipo)
             : this.resolverTipoConstruto(declaracao.inicializador);
 
-        await declaracao.inicializador.aceitar(this as any);
+        const opcional = await this.emitirLeituraOpcional(declaracao.inicializador);
+        let presenca: VariavelLocal | undefined;
+        if (opcional) {
+            presenca = this.reservarLocalTemporario('logico');
+            this.emitirArmazenamentoVariavel(presenca);
+            this.emitirCarregamentoVariavel(opcional);
+            if (tipoDelegua === 'numero' && opcional.tipoDelegua === 'inteiro') {
+                this.instrucoes.push('conv.r8');
+            }
+        } else {
+            await declaracao.inicializador.aceitar(this as any);
+        }
 
         const indice = this.proximoIndiceLocal++;
         const tipoCil = this.mapearTipoCil(tipoDelegua);
-        const local = { indice, tipoCil, tipoDelegua, armazenamento: 'local' as const };
+        const local = { indice, tipoCil, tipoDelegua, armazenamento: 'local' as const, presenca };
         this.variaveis.set(declaracao.simbolo.lexema, local);
         this.emitirArmazenamentoVariavel(local);
     }
@@ -1405,13 +1491,13 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     async visitarExpressaoDicionario(expressao: Dicionario): Promise<string> {
         const tipoDicionario = this.resolverTipoConstruto(expressao);
         const tipos = this.obterTiposDicionario(tipoDicionario);
-        const tipoDicionarioCil = this.mapearTipoDicionarioCil(tipos.chave, tipos.valor);
+        const tipoDicionarioCil = this.mapearTipoCil(tipoDicionario);
 
         this.instrucoes.push(`newobj instance void ${tipoDicionarioCil}::.ctor()`);
 
         for (let indice = 0; indice < expressao.chaves.length; indice++) {
             this.instrucoes.push('dup');
-            await this.emitirConstrutoParaTipoEsperado(expressao.chaves[indice], tipos.chave);
+            await this.emitirChaveDicionario(expressao.chaves[indice], tipos.chave);
 
             const valor = expressao.valores[indice];
             await this.emitirConstrutoParaTipoEsperado(valor, tipos.valor);
@@ -1420,6 +1506,40 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         return tipoDicionario;
+    }
+
+    private async emitirBuscaDicionario(expressao: AcessoIndiceVariavel, tipoEntidade: string): Promise<VariavelLocal> {
+        const tipos = this.obterTiposDicionario(tipoEntidade);
+        const tipoIndice = this.resolverTipoIndiceDicionario(expressao.indice, tipos.chave);
+
+        const valor = this.reservarLocalTemporario(tipos.valor);
+        await expressao.entidadeChamada.aceitar(this);
+        await this.emitirChaveDicionario(expressao.indice, tipoIndice);
+        this.instrucoes.push(`ldloca ${valor.indice}`);
+        this.instrucoes.push(`callvirt instance bool ${this.mapearTipoCil(tipoEntidade)}::TryGetValue(!0, !1&)`);
+        return valor;
+    }
+
+    // Deixa a presença na pilha e retorna o local que guarda o valor da leitura.
+    private async emitirLeituraOpcional(expressao: any): Promise<VariavelLocal | undefined> {
+        while (expressao instanceof Agrupamento) {
+            expressao = expressao.expressao;
+        }
+
+        if (expressao instanceof Variavel) {
+            const local = this.variaveis.get(expressao.simbolo.lexema);
+            if (local?.presenca) {
+                this.emitirCarregamentoVariavel(local.presenca);
+                return local;
+            }
+        }
+
+        if (expressao instanceof AcessoIndiceVariavel) {
+            const tipoEntidade = this.resolverTipoConstruto(expressao.entidadeChamada);
+            if (this.tipoEhDicionario(tipoEntidade)) {
+                return this.emitirBuscaDicionario(expressao, tipoEntidade);
+            }
+        }
     }
 
     async visitarExpressaoDeVariavel(expressao: Variavel): Promise<string> {
@@ -1476,18 +1596,10 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         if (this.tipoEhDicionario(tipoEntidade)) {
-            const tipos = this.obterTiposDicionario(tipoEntidade);
-            const tipoIndice = this.resolverTipoConstruto(expressao.indice);
-            const indiceCompativel = tipoIndice === tipos.chave || (tipos.chave === 'numero' && tipoIndice === 'inteiro');
-            if (!indiceCompativel) {
-                throw new ErroCompilador(`Índice de dicionário deve ser '${tipos.chave}'.`);
-            }
-
-            await expressao.entidadeChamada.aceitar(this as any);
-            await this.emitirConstrutoParaTipoEsperado(expressao.indice, tipos.chave);
-            const tipoDicionarioCil = this.mapearTipoDicionarioCil(tipos.chave, tipos.valor);
-            this.instrucoes.push(`callvirt instance !1 ${tipoDicionarioCil}::get_Item(!0)`);
-            return tipos.valor;
+            const valor = await this.emitirBuscaDicionario(expressao, tipoEntidade);
+            this.instrucoes.push('pop');
+            this.emitirCarregamentoVariavel(valor);
+            return valor.tipoDelegua;
         }
 
         throw new ErroCompilador('Acesso por índice suportado apenas para vetores, tuplas e dicionários nesta fase do compilador.');
@@ -1668,7 +1780,17 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             );
         }
 
-        await expressao.valor.aceitar(this as any);
+        const opcional = local.presenca && await this.emitirLeituraOpcional(expressao.valor);
+        if (opcional) {
+            this.emitirArmazenamentoVariavel(local.presenca);
+            this.emitirCarregamentoVariavel(opcional);
+        } else {
+            await expressao.valor.aceitar(this as any);
+            if (local.presenca) {
+                this.instrucoes.push('ldc.i4.1');
+                this.emitirArmazenamentoVariavel(local.presenca);
+            }
+        }
         if (local.tipoDelegua === 'numero' && tipoValor === 'inteiro') {
             this.instrucoes.push('conv.r8');
         }
@@ -1747,11 +1869,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
         if (this.tipoEhDicionario(tipoObjeto)) {
             const tipos = this.obterTiposDicionario(tipoObjeto);
-            const tipoIndice = this.resolverTipoConstruto(expressao.indice);
-            const indiceCompativel = tipoIndice === tipos.chave || (tipos.chave === 'numero' && tipoIndice === 'inteiro');
-            if (!indiceCompativel) {
-                throw new ErroCompilador(`Índice de dicionário deve ser '${tipos.chave}'.`);
-            }
+            const tipoIndice = this.resolverTipoIndiceDicionario(expressao.indice, tipos.chave);
 
             const tipoValor = this.resolverTipoConstruto(expressao.valor);
             const tipoCompativel =
@@ -1762,10 +1880,10 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 );
             }
 
-            const tipoDicionarioCil = this.mapearTipoDicionarioCil(tipos.chave, tipos.valor);
+            const tipoDicionarioCil = this.mapearTipoCil(tipoObjeto);
 
             await expressao.objeto.aceitar(this as any);
-            await this.emitirConstrutoParaTipoEsperado(expressao.indice, tipos.chave);
+            await this.emitirChaveDicionario(expressao.indice, tipoIndice);
             await this.emitirConstrutoParaTipoEsperado(expressao.valor, tipos.valor);
 
             this.instrucoes.push(`callvirt instance void ${tipoDicionarioCil}::set_Item(!0, !1)`);
@@ -3369,6 +3487,19 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
     async visitarDeclaracaoEscreva(declaracao: Escreva): Promise<any> {
         for (const argumento of declaracao.argumentos) {
+            const opcional = await this.emitirLeituraOpcional(argumento);
+            if (opcional) {
+                const presente = this.gerarRotulo();
+                const fim = this.gerarRotulo();
+                this.instrucoes.push(`brtrue ${presente}`, 'ldstr "nulo"');
+                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)', `br ${fim}`);
+                this.emitirRotulo(presente);
+                this.emitirCarregamentoVariavel(opcional);
+                this.instrucoes.push(`call void [mscorlib]System.Console::WriteLine(${opcional.tipoCil})`);
+                this.emitirRotulo(fim);
+                continue;
+            }
+
             const tipo: string = await (argumento as any).aceitar(this as any);
             switch (tipo) {
                 case 'inteiro':

@@ -82,11 +82,12 @@ testarComIlasm('Lê chaves e valores de um dicionário com chaves lógicas', asy
         'var valores = mapa.valores()',
         'mapa[falso] = 8',
         'escreva(mapa[falso])',
-        'se (chaves[0]) { escreva(valores[0]) }',
+        'escreva(chaves[0])',
+        'escreva(valores[0])',
         'escreva(chaves.tamanho())',
         'escreva(valores.tamanho())',
     ];
-    expect(await executar(codigo)).toEqual(['8', '4', '1', '1']);
+    expect(await executar(codigo)).toEqual(['8', 'verdadeiro', '4', '1', '1']);
 });
 
 testarComIlasm('Preserva a última ocorrência de uma chave em um literal de dicionário', async () => {
@@ -96,6 +97,55 @@ testarComIlasm('Preserva a última ocorrência de uma chave em um literal de dic
         'escreva(mapa.tamanho())',
     ];
     expect(await executar(codigo)).toEqual(['2', '1']);
+});
+
+testarComIlasm('Enumera índices antes das outras chaves e mantém os valores correspondentes', async () => {
+    const codigo = [
+        'var mapa = { "z": 10, "2": 20, "01": 30, "4294967295": 40, "4294967294": 50, "a": 60 }',
+        'mapa["1"] = 70',
+        'mapa["z"] = 80',
+        'var chaves = mapa.chaves()',
+        'var valores = mapa.valores()',
+        ...Array.from({ length: 7 }, (_, i) => [`escreva(chaves[${i}])`, `escreva(valores[${i}])`]).flat(),
+        'var numeros = { 2.0: "dois", 1: "um", 1.5: "fracionário" }',
+        'var chavesNumericas = numeros.chaves()',
+        'var valoresNumericos = numeros.valores()',
+        'escreva(chavesNumericas[0].tamanho())',
+        'escreva(valoresNumericos[0])',
+        'escreva(numeros[2])',
+        'escreva(numeros[chavesNumericas[0]])',
+        'numeros[chavesNumericas[0]] = "atualizado"',
+        'escreva(numeros[1])',
+    ];
+    expect(await executar(codigo)).toEqual([
+        '1', '70', '2', '20', '4294967294', '50', 'z', '80', '01', '30', '4294967295', '40', 'a', '60',
+        '1', 'um', 'dois', 'um', 'atualizado',
+    ]);
+});
+
+testarComIlasm('Escreve nulo para chave ausente sem entrar no pegue', async () => {
+    const codigo = [
+        'var numeros = { "a": 0 }',
+        'var textos = { "a": "" }',
+        'var logicos = { "a": falso }',
+        'tente {',
+        '    escreva(numeros["b"])',
+        '    escreva((textos["b"]))',
+        '    escreva(logicos["b"])',
+        '    escreva(numeros["a"])',
+        '    escreva(logicos["a"])',
+        '    var leitura = numeros["b"]',
+        '    var copia = leitura',
+        '    escreva(copia)',
+        '    leitura = numeros["a"]',
+        '    escreva(leitura)',
+        '    leitura = numeros["b"]',
+        '    escreva(leitura)',
+        '    leitura = 3',
+        '    escreva(leitura)',
+        '} pegue { escreva("capturado") }',
+    ];
+    expect(await executar(codigo)).toEqual(['nulo', 'nulo', 'nulo', '0', 'False', 'nulo', '0', 'nulo', '3']);
 });
 
 testarComIlasm('Executa funções globais com nomes reservados no CIL', async () => {

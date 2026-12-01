@@ -53,9 +53,11 @@ Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= iníci
 | `vazio` | `void` |
 | Vetor de `T` | `List<T>` |
 | Tupla de `T` | `T[]` |
-| Dicionário de `K` para `V` | `Dictionary<K, V>` |
+| Dicionário com valores de tipo `V` | `Dictionary<string, V>` |
 
 O CIL gerado usa tipos estáticos. Os inteiros têm 32 bits.
+
+Em dicionários, `chaves()` retorna textos. As chaves que representam índices de vetor aparecem primeiro, em ordem numérica. As demais seguem a ordem de inserção. `valores()` acompanha essa ordem. Uma chave ausente é exibida como `nulo` por `escreva()`, inclusive através de uma variável inicializada com essa leitura. Em operações que exigem um valor do tipo estático, a leitura usa o valor padrão do tipo no .NET.
 
 ## Arquitetura
 
