@@ -1089,13 +1089,13 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         }
 
         if (!(expressao.entidadeChamada instanceof Variavel)) {
+            // `super(...)` executa o construtor da classe base (o da mais próxima que tiver
+            // um) sobre `isto` e deixa `isto` na pilha, com o tipo da base, para
+            // `super(...).metodo()`. Como no interpretador, vale em qualquer método.
             if (expressao.entidadeChamada instanceof Super) {
-                if (expressao.argumentos.length !== 0) {
-                    throw new ErroCompilador("'super()' não aceita argumentos nesta fase do compilador.");
-                }
-
                 const tipoSuper = this.resolverTipoConstruto(expressao.entidadeChamada);
                 this.instrucoes.push('ldarg 0');
+                await this.emitirChamadaConstrutor(tipoSuper, expressao.argumentos);
                 return tipoSuper;
             }
 
@@ -1104,32 +1104,8 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
         const classe = this.classes.get(expressao.entidadeChamada.simbolo.lexema);
         if (classe) {
-            const construtor = classe.metodos.get('construtor');
-            const parametros = construtor?.parametros || [];
-            if (expressao.argumentos.length !== parametros.length) {
-                throw new ErroCompilador(
-                    `Construtor '${classe.nome}' espera ${parametros.length} argumento(s), mas recebeu ${expressao.argumentos.length}.`
-                );
-            }
-
-            for (let indice = 0; indice < expressao.argumentos.length; indice++) {
-                const argumento = expressao.argumentos[indice];
-                const parametro = parametros[indice];
-                const tipoArgumento = this.resolverTipoParaDestino(argumento, parametro.tipoDelegua);
-                const compativel =
-                    this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
-                if (!compativel) {
-                    throw new ErroCompilador(
-                        `Argumento ${indice + 1} do construtor '${classe.nome}' deve ser '${parametro.tipoDelegua}', mas recebeu '${tipoArgumento}'.`
-                    );
-                }
-
-                await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua);
-            }
-
-            this.instrucoes.push(
-                `newobj instance void class ${classe.nome}::.ctor(${parametros.map((parametro) => parametro.tipoCil).join(', ')})`
-            );
+            this.instrucoes.push(`newobj instance void class ${classe.nome}::.ctor()`);
+            await this.emitirChamadaConstrutor(classe.nome, expressao.argumentos);
             return classe.nome;
         }
 
@@ -1169,6 +1145,44 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             `call ${funcao.tipoRetornoCil} ${funcao.nomeCil}(${funcao.parametros.map((p) => p.tipoCil).join(', ')})`
         );
         return funcao.tipoRetornoDelegua;
+    }
+
+    /**
+     * Com uma instância de `nomeClasse` (ou de uma subclasse) no topo da pilha, executa
+     * sobre ela o construtor do usuário: o da própria classe ou, se ela não tiver, o da
+     * base mais próxima que tiver, como no interpretador. Sem construtor na cadeia, não
+     * há chamada, e o construtor não aceita argumentos. A instância continua na pilha.
+     */
+    private async emitirChamadaConstrutor(nomeClasse: string, argumentos: any[]): Promise<void> {
+        const localizacao = this.localizarMetodoClasse(nomeClasse, 'construtor');
+        const parametros = localizacao?.metodo.parametros || [];
+        if (argumentos.length !== parametros.length) {
+            throw new ErroCompilador(
+                `Construtor '${nomeClasse}' espera ${parametros.length} argumento(s), mas recebeu ${argumentos.length}.`
+            );
+        }
+
+        if (!localizacao) return;
+
+        this.instrucoes.push('dup');
+        for (let indice = 0; indice < argumentos.length; indice++) {
+            const argumento = argumentos[indice];
+            const parametro = parametros[indice];
+            const tipoArgumento = this.resolverTipoParaDestino(argumento, parametro.tipoDelegua);
+            if (!this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua)) {
+                throw new ErroCompilador(
+                    `Argumento ${indice + 1} do construtor '${nomeClasse}' deve ser '${parametro.tipoDelegua}', mas recebeu '${tipoArgumento}'.`
+                );
+            }
+
+            await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua);
+        }
+
+        this.instrucoes.push(
+            `call instance void class ${localizacao.classeDona.nome}::${localizacao.metodo.nomeCil}(${parametros
+                .map((parametro) => parametro.tipoCil)
+                .join(', ')})`
+        );
     }
 
     /**

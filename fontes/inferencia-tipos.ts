@@ -572,10 +572,6 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
             if (!(construto.entidadeChamada instanceof Variavel)) {
                 if (construto.entidadeChamada instanceof Super) {
-                    if (construto.argumentos.length !== 0) {
-                        throw new ErroCompilador("'super()' não aceita argumentos nesta fase do compilador.");
-                    }
-
                     return this.resolverTipoConstruto(construto.entidadeChamada);
                 }
 

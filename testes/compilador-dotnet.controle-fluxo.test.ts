@@ -1209,8 +1209,11 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('.class public auto ansi beforefieldinit Pessoa');
         expect(resultado).toContain('.field public string nome');
-        expect(resultado).toContain('.method public hidebysig specialname rtspecialname instance void .ctor(string nome) cil managed');
-        expect(resultado).toContain('newobj instance void class Pessoa::.ctor(string)');
+        expect(resultado).toContain('.method public hidebysig specialname rtspecialname instance void .ctor() cil managed');
+        expect(resultado).toContain(".method public hidebysig instance void 'construtor'(string nome) cil managed");
+        expect(resultado).toMatch(
+            /newobj instance void class Pessoa::\.ctor\(\)\s+dup\s+ldstr "Ada"\s+call instance void class Pessoa::'construtor'\(string\)/
+        );
         expect(resultado).toContain('callvirt instance string class Pessoa::falar()');
     });
 
@@ -1226,7 +1229,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado).toContain('.field public string nome');
-        expect(resultado).toContain('newobj instance void class Pessoa::.ctor(string)');
+        expect(resultado).toContain("call instance void class Pessoa::'construtor'(string)");
         expect(resultado).toContain('ldfld string class Pessoa::nome');
     });
 
@@ -1494,7 +1497,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         });
     });
 
-    it('Uso de super() com argumentos falha na compilação', async () => {
+    it('super() com mais argumentos que o construtor da base falha na compilação', async () => {
         const compilador = new CompiladorDotnet();
 
         await expect(
@@ -1507,20 +1510,99 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 '  valorBase(): inteiro { retorna super(1).valor() }',
                 '}',
             ])
-        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 6 });
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 6,
+            message: "Construtor 'Base' espera 0 argumento(s), mas recebeu 1.",
+        });
     });
 
-    it('Herança com construtor da base com parâmetros falha nesta fase', async () => {
-        const compilador = new CompiladorDotnet();
-
+    it('super() sem construtor na cadeia da base não aceita argumentos', async () => {
         await expect(
-            compilador.compilar([
+            new CompiladorDotnet().compilar([
+                'classe Base { }',
+                'classe Derivada herda Base {',
+                '  construtor() {',
+                '    super(2)',
+                '  }',
+                '}',
+            ])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 4,
+            message: "Construtor 'Base' espera 0 argumento(s), mas recebeu 1.",
+        });
+    });
+
+    it('super() com argumento de tipo errado falha na compilação', async () => {
+        await expect(
+            new CompiladorDotnet().compilar([
                 'classe Base {',
-                '  construtor(nome: texto) { isto.nome = nome }',
+                '  construtor(n: inteiro) { }',
+                '}',
+                'classe Derivada herda Base {',
+                '  construtor(t: texto) {',
+                '    escreva(t)',
+                '    super(t)',
+                '  }',
+                '}',
+            ])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 7,
+            message: "Argumento 1 do construtor 'Base' deve ser 'inteiro', mas recebeu 'texto'.",
+        });
+    });
+
+    it('Classe derivada sem construtor recebe os argumentos do construtor da base', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe Base {',
+            '  nome: texto',
+            '  construtor(nome: texto) { isto.nome = nome }',
+            '}',
+            'classe Derivada herda Base {}',
+            'var d = Derivada("a")',
+        ]);
+
+        expect(resultado).toMatch(
+            /newobj instance void class Derivada::\.ctor\(\)\s+dup\s+ldstr "a"\s+call instance void class Base::'construtor'\(string\)/
+        );
+        expect(resultado).toMatch(/instance void \.ctor\(\) cil managed\s+\{\s+\.maxstack 8\s+ldarg 0\s+call instance void class Base::\.ctor\(\)\s+ret/);
+    });
+
+    it('Derivada sem construtor exige os argumentos do construtor da base', async () => {
+        await expect(
+            new CompiladorDotnet().compilar([
+                'classe Base {',
+                '  construtor(nome: texto) { }',
                 '}',
                 'classe Derivada herda Base {}',
+                'var d = Derivada()',
             ])
-        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 4 });
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 5,
+            message: "Construtor 'Derivada' espera 1 argumento(s), mas recebeu 0.",
+        });
+    });
+
+    it('super(...) com argumentos chama o construtor da base sobre isto, com promoção de inteiro para numero', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe Base {',
+            '  construtor(n: numero) { }',
+            '}',
+            'classe Derivada herda Base {',
+            '  construtor(i: inteiro) {',
+            '    escreva(i)',
+            '    super(i)',
+            '  }',
+            '}',
+        ]);
+
+        expect(resultado).toMatch(/ldarg 0\s+dup\s+ldarg 1\s+conv\.r8\s+call instance void class Base::'construtor'\(float64\)\s+pop/);
+        // O construtor do usuário não chama o `.ctor` da base: só `super(...)` executa o da base.
+        const construtor = resultado.slice(resultado.indexOf(".method public hidebysig instance void 'construtor'(int32 i)"));
+        expect(construtor.slice(0, construtor.indexOf('}'))).not.toContain('.ctor');
     });
 
     it('Implementação de interface ainda não é suportada', async () => {

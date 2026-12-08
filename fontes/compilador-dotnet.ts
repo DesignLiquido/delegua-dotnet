@@ -479,26 +479,16 @@ ${metodo.corpo}`).join('') +
                 };
             });
 
+            // O construtor do usuário vira o método de instância `'construtor'`, chamado
+            // depois do `.ctor()` (ver `visitarDeclaracaoClasse`).
             const tipoRetornoDelegua = this.extrairTipoRetornoMetodoClasse(metodo);
             metodos.set(nomeMetodoOriginal, {
                 nome: nomeMetodoOriginal,
-                nomeCil: nomeMetodoOriginal === 'construtor' ? '.ctor' : nomeMetodoOriginal,
+                nomeCil: nomeMetodoOriginal === 'construtor' ? "'construtor'" : nomeMetodoOriginal,
                 tipoRetornoDelegua,
                 tipoRetornoCil: this.mapearTipoCil(tipoRetornoDelegua),
                 parametros,
                 eConstrutor: nomeMetodoOriginal === 'construtor',
-            });
-        }
-
-        if (!metodos.has('construtor')) {
-            metodos.set('construtor', {
-                nome: 'construtor',
-                nomeCil: '.ctor',
-                tipoRetornoDelegua: 'vazio',
-                tipoRetornoCil: this.mapearTipoCil('vazio'),
-                parametros: [],
-                eConstrutor: true,
-                sintetico: true,
             });
         }
 
@@ -1080,27 +1070,6 @@ ${metodo.corpo}`).join('') +
             }
             this.criarPresencaDeParametros(metodoClasse.parametros);
 
-            if (metodoClasse.eConstrutor) {
-                this.instrucoes.push('ldarg 0');
-                if (this.classeAtual.superClasseNome) {
-                    const construtorBase = this.classes.get(this.classeAtual.superClasseNome)?.metodos.get('construtor');
-                    if (!construtorBase) {
-                        throw new ErroCompilador(`Classe base '${this.classeAtual.superClasseNome}' não possui construtor acessível.`);
-                    }
-
-                    if (construtorBase.parametros.length !== 0) {
-                        throw new ErroCompilador(
-                            `Construtor da classe base '${this.classeAtual.superClasseNome}' deve ser sem parâmetros para herança nesta fase do compilador.`
-                        );
-                    }
-
-                    this.instrucoes.push(`call instance void class ${this.classeAtual.superClasseNome}::.ctor()`);
-                } else {
-                    this.instrucoes.push('call instance void [mscorlib]System.Object::.ctor()');
-                }
-                this.instrucoes.push(...this.instrucoesIniciarCamposTexto(this.classeAtual));
-            }
-
             for (const item of declaracaoMetodo.funcao.corpo) {
                 await item.aceitar(this as any);
             }
@@ -1112,13 +1081,11 @@ ${metodo.corpo}`).join('') +
                 ? `    .locals init (${locaisOrdenados.map((local) => `${local.tipoCil} V_${local.indice}`).join(', ')})\n`
                 : '';
             const corpo = this.instrucoes.map((instrucao) => `    ${instrucao}`).join('\n');
-            const cabecalhoMetodo = metodoClasse.eConstrutor
-                ? `.method public hidebysig specialname rtspecialname instance void ${metodoClasse.nomeCil}(${metodoClasse.parametros
-                      .map((parametro) => `${parametro.tipoCil} ${parametro.nome}`)
-                      .join(', ')}) cil managed`
-                : `.method public hidebysig ${modificadoresVirtuais} instance ${metodoClasse.tipoRetornoCil} ${metodoClasse.nomeCil}(${metodoClasse.parametros
-                      .map((parametro) => `${parametro.tipoCil} ${parametro.nome}`)
-                      .join(', ')}) cil managed`;
+            // O construtor não é virtual: `super(...)` e a criação do objeto o chamam com `call`.
+            const modificadores = metodoClasse.eConstrutor ? '' : `${modificadoresVirtuais} `;
+            const cabecalhoMetodo = `.method public hidebysig ${modificadores}instance ${metodoClasse.tipoRetornoCil} ${metodoClasse.nomeCil}(${metodoClasse.parametros
+                .map((parametro) => `${parametro.tipoCil} ${parametro.nome}`)
+                .join(', ')}) cil managed`;
 
             return (
                 `${cabecalhoMetodo}\n` +
@@ -1155,37 +1122,25 @@ ${metodo.corpo}`).join('') +
                 return 0;
             });
 
-            const metodosCompilados: string[] = [];
-            const possuiConstrutorDeclarado = declaracao.metodos.some((metodo) => metodo.simbolo.lexema === 'construtor');
-            if (!possuiConstrutorDeclarado) {
-                if (classe.superClasseNome) {
-                    const construtorBase = this.classes.get(classe.superClasseNome)?.metodos.get('construtor');
-                    if (!construtorBase) {
-                        throw new ErroCompilador(`Classe base '${classe.superClasseNome}' não possui construtor acessível.`);
-                    }
-
-                    if (construtorBase.parametros.length !== 0) {
-                        throw new ErroCompilador(
-                            `Construtor da classe base '${classe.superClasseNome}' deve ser sem parâmetros para herança nesta fase do compilador.`
-                        );
-                    }
-                }
-
-                const chamadaBase = classe.superClasseNome
-                    ? `call instance void class ${classe.superClasseNome}::.ctor()`
-                    : 'call instance void [mscorlib]System.Object::.ctor()';
-
-                metodosCompilados.push(
-                    `.method public hidebysig specialname rtspecialname instance void .ctor() cil managed\n` +
-                        `  {\n` +
-                        `    .maxstack 8\n` +
-                        `    ldarg 0\n` +
-                        `    ${chamadaBase}\n` +
-                        this.instrucoesIniciarCamposTexto(classe).map((instrucao) => `    ${instrucao}\n`).join('') +
-                        `    ret\n` +
-                        `  }`
-                );
-            }
+            // Toda classe tem um `.ctor()` sem parâmetros, que só chama o da base e dá às
+            // propriedades de texto o valor inicial. O construtor do usuário é o método
+            // `'construtor'`, que a criação do objeto chama depois do `.ctor()` (ver
+            // `emitirChamadaConstrutor`). Assim, como no interpretador, o construtor da base
+            // só executa por `super(...)`, em qualquer ponto e quantas vezes for chamado, e
+            // a classe sem construtor usa o da base mais próxima que tiver um.
+            const chamadaBase = classe.superClasseNome
+                ? `call instance void class ${classe.superClasseNome}::.ctor()`
+                : 'call instance void [mscorlib]System.Object::.ctor()';
+            const metodosCompilados: string[] = [
+                `.method public hidebysig specialname rtspecialname instance void .ctor() cil managed\n` +
+                    `  {\n` +
+                    `    .maxstack 8\n` +
+                    `    ldarg 0\n` +
+                    `    ${chamadaBase}\n` +
+                    this.instrucoesIniciarCamposTexto(classe).map((instrucao) => `    ${instrucao}\n`).join('') +
+                    `    ret\n` +
+                    `  }`,
+            ];
 
             for (const metodo of metodosOrdenados) {
                 metodosCompilados.push(await this.compilarMetodoClasse(metodo));

@@ -36,7 +36,6 @@ export interface MetodoClasseCompilado {
     tipoRetornoCil: string;
     parametros: ParametroCompilado[];
     eConstrutor: boolean;
-    sintetico?: boolean;
 }
 
 export interface CampoClasseCompilado {
