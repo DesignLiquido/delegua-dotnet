@@ -565,6 +565,28 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva(lido)',
         ],
     ],
+    [
+        'Constantes de topo, em bloco e em função',
+        [
+            'const a = 1',
+            'constante nome: texto = "Ada"',
+            'fixo taxa = 2.5',
+            'const v = [1, 2]',
+            'v[0] = 5',
+            'escreva(a + taxa)',
+            'escreva(nome)',
+            'escreva(v[0])',
+            'funcao f(): inteiro { const k = 3',
+            ' retorna a + k }',
+            'escreva(f())',
+            'se (verdadeiro) { var a = 2',
+            ' escreva(a) }',
+            'escreva(a)',
+            'const b = 1',
+            'const b = 10',
+            'escreva(b)',
+        ],
+    ],
 ];
 
 testarComIlasm.each(casosComparadosComInterpretador)('%s', async (_nome, codigo) => {

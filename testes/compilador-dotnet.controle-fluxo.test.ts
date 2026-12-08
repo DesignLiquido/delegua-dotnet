@@ -1541,4 +1541,49 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(erro.message).toBe("Variável 'x' é 'inteiro', mas recebeu 'texto'.");
         expect(erro.linha).toBe(1);
     });
+
+    it('Const, constante e fixo compilam como var', async () => {
+        const comConst = await new CompiladorDotnet().compilar(['const a = 1', 'constante b: numero = 2', 'fixo c = "x"', 'escreva(a + b)']);
+        const comVar = await new CompiladorDotnet().compilar(['var a = 1', 'var b: numero = 2', 'var c = "x"', 'escreva(a + b)']);
+
+        expect(comConst).toBe(comVar);
+    });
+
+    it('Const de topo usada em função vira campo estático', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['const limite = 3', 'funcao f(): inteiro { retorna limite }']);
+
+        expect(resultado).toContain(".field public static int32 'global_limite'");
+        expect(resultado).toContain("ldsfld int32 'global_limite'");
+    });
+
+    it.each([
+        ['atribuição', 'a = 2'],
+        ['atribuição composta', 'a += 2'],
+        ['incremento', 'a++'],
+        ['decremento prefixo', '--a'],
+    ])('Constante não aceita %s', async (_nome, linha) => {
+        const erro = await new CompiladorDotnet().compilar(['const a = 1', linha]).catch((e) => e);
+
+        expect(erro).toBeInstanceOf(ErroCompilador);
+        expect(erro.message).toBe("Constante 'a' não pode receber novos valores.");
+        expect(erro.linha).toBe(2);
+    });
+
+    it('Constante de topo não aceita atribuição dentro de função', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['const a = 1', 'funcao f(): vazio { a = 2 }'])
+        ).rejects.toThrow("Constante 'a' não pode receber novos valores.");
+    });
+
+    it('Elemento de vetor constante pode ser alterado', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['const v = [1]', 'v[0] = 5', 'v[0] += 1']);
+
+        expect(resultado).toContain('set_Item(int32, !0)');
+    });
+
+    it('Var em bloco sombreia a constante e aceita atribuição', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['const a = 1', 'se (verdadeiro) { var a = 2', ' a = 3 }', 'const a = 4']);
+
+        expect(resultado).toContain('stloc 1');
+    });
 });

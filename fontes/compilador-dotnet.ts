@@ -11,6 +11,7 @@ import {
     Bloco,
     Chamada,
     Classe,
+    Const,
     Declaracao,
     DefinirValor,
     Dicionario,
@@ -51,6 +52,8 @@ interface VariavelLocal {
     // Nome do campo estático, para armazenamento global.
     nomeCampo?: string;
     presenca?: VariavelLocal;
+    // Declarada com `const`, `constante` ou `fixo`.
+    constante?: boolean;
 }
 
 interface ParametroCompilado {
@@ -175,7 +178,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     private classeAtual: ClasseCompilada | null;
     private metodoClasseAtual: MetodoClasseCompilado | null;
     // `var` de topo que viram campos estáticos (ver `marcarVariaveisGlobais`).
-    private declaracoesGlobais: Set<Var>;
+    private declaracoesGlobais: Set<Var | Const>;
     // Variáveis globais visíveis por nome no início de funções e métodos.
     private globais: Map<string, VariavelLocal>;
     // Todos os campos estáticos do módulo, na ordem de criação.
@@ -1530,7 +1533,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         return `ldstr bytearray (${bytes.join(' ')})`;
     }
 
-    async visitarDeclaracaoVar(declaracao: Var): Promise<any> {
+    async visitarDeclaracaoVar(declaracao: Var | Const): Promise<any> {
         if (!declaracao.inicializador) {
             this.declararVariavelSemValor(declaracao);
             return;
@@ -1570,15 +1573,23 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         this.emitirArmazenamentoVariavel(variavel);
     }
 
+    // `const`, `constante` e `fixo` compilam como `var`, mas a variável não aceita
+    // atribuição nem incremento (ver `verificarAtribuivel`).
+    async visitarDeclaracaoConst(declaracao: Const): Promise<any> {
+        await this.visitarDeclaracaoVar(declaracao);
+    }
+
     /**
-     * Declara a variável de uma `var`. As de topo usadas dentro de funções ou métodos
-     * viram campos estáticos do módulo, para que esses corpos as enxerguem; as demais
-     * são locais do método em compilação.
+     * Declara a variável de uma `var` ou `const`. As de topo usadas dentro de funções ou
+     * métodos viram campos estáticos do módulo, para que esses corpos as enxerguem; as
+     * demais são locais do método em compilação.
      */
-    private declararVariavel(declaracao: Var, tipoDelegua: string): VariavelLocal {
+    private declararVariavel(declaracao: Var | Const, tipoDelegua: string): VariavelLocal {
         const nome = declaracao.simbolo.lexema;
+        const constante = declaracao instanceof Const;
         if (this.declaracoesGlobais.has(declaracao)) {
             const variavel = this.criarCampoGlobal(nome, tipoDelegua);
+            variavel.constante = constante;
             this.globais.set(nome, variavel);
             this.variaveis.set(nome, variavel);
             return variavel;
@@ -1589,9 +1600,17 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             tipoCil: this.mapearTipoCil(tipoDelegua),
             tipoDelegua,
             armazenamento: 'local',
+            constante,
         };
         this.declararLocal(nome, local);
         return local;
+    }
+
+    // Recusa atribuir a uma constante, como o interpretador faz em tempo de execução.
+    private verificarAtribuivel(nome: string, variavel: VariavelLocal, linha?: number): void {
+        if (variavel.constante) {
+            throw new ErroCompilador(`Constante '${nome}' não pode receber novos valores.`, linha);
+        }
     }
 
     // Cria um campo estático com nome único; uma redeclaração ganha um campo novo.
@@ -1638,7 +1657,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         for (const declaracao of declaracoes) {
-            if (declaracao instanceof Var && nomesUsadosEmCorpos.has(declaracao.simbolo.lexema)) {
+            if ((declaracao instanceof Var || declaracao instanceof Const) && nomesUsadosEmCorpos.has(declaracao.simbolo.lexema)) {
                 this.declaracoesGlobais.add(declaracao);
             }
         }
@@ -1646,7 +1665,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
     // O `.locals init` zera o local, e o campo estático também começa zerado:
     // a variável começa com o valor padrão do tipo no .NET.
-    private declararVariavelSemValor(declaracao: Var): void {
+    private declararVariavelSemValor(declaracao: Var | Const): void {
         const nome = declaracao.simbolo.lexema;
         const tipoDelegua = declaracao.tipoExplicito ? this.normalizarTipo(declaracao.tipo) : 'qualquer';
         if (tipoDelegua === 'qualquer') {
@@ -2179,6 +2198,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         const nome = expressao.operando.simbolo.lexema;
         const local = this.variaveis.get(nome);
         if (!local) throw new ErroCompilador(`Variável '${nome}' não declarada.`, expressao.linha);
+        this.verificarAtribuivel(nome, local, expressao.linha);
         if (!this.tipoEhNumerico(tipoOperando)) {
             throw new ErroCompilador(`Operador '${lexema}' requer variável numérica, mas '${nome}' é '${tipoOperando}'.`, expressao.linha);
         }
@@ -2253,6 +2273,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
         const local = this.variaveis.get(expressao.alvo.simbolo.lexema);
         if (!local) throw new ErroCompilador(`Variável '${expressao.alvo.simbolo.lexema}' não declarada.`);
+        this.verificarAtribuivel(expressao.alvo.simbolo.lexema, local, expressao.linha);
 
         const tipoValor = this.resolverTipoConstruto(expressao.valor);
         const atribuicaoValida =
