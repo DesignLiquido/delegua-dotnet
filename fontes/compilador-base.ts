@@ -238,16 +238,37 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
         };
     }
 
+    /**
+     * Recusa uma classe que, subindo pelas classes base, volta a si mesma. Roda depois do
+     * registro de todas as classes, porque a base pode ser declarada depois da derivada.
+     * Uma classe que só herda de um ciclo sem fazer parte dele passa: o erro sai na
+     * classe do ciclo. Com o ciclo recusado aqui, as buscas de membros pela cadeia de
+     * herança sempre terminam.
+     */
+    protected verificarHerancaSemCiclo(nomeClasse: string): void {
+        const cadeia: string[] = [];
+        let classeAtual = this.classes.get(nomeClasse);
+        while (classeAtual?.superClasseNome && !cadeia.includes(classeAtual.nome)) {
+            cadeia.push(classeAtual.nome);
+            if (classeAtual.superClasseNome === nomeClasse) {
+                if (cadeia.length === 1) {
+                    throw new ErroCompilador(`Classe '${nomeClasse}' não pode herdar de si mesma.`);
+                }
+
+                const passos = cadeia.map((nome, posicao) => `${nome} herda ${cadeia[posicao + 1] ?? nomeClasse}`);
+                throw new ErroCompilador(
+                    `Ciclo de herança detectado na classe '${nomeClasse}': ${passos.slice(0, -1).join(', ')} e ${passos[passos.length - 1]}.`
+                );
+            }
+
+            classeAtual = this.classes.get(classeAtual.superClasseNome);
+        }
+    }
+
     protected localizarMetodoClasse(nomeClasse: string, nomeMetodo: string): { classeDona: ClasseCompilada; metodo: MetodoClasseCompilado } | null {
-        const visitados = new Set<string>();
         let classeAtual = this.classes.get(nomeClasse);
 
         while (classeAtual) {
-            if (visitados.has(classeAtual.nome)) {
-                throw new ErroCompilador(`Ciclo de herança detectado na classe '${nomeClasse}'.`);
-            }
-
-            visitados.add(classeAtual.nome);
             const metodo = classeAtual.metodos.get(nomeMetodo);
             if (metodo) {
                 return { classeDona: classeAtual, metodo };
@@ -260,15 +281,9 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     }
 
     protected localizarCampoClasse(nomeClasse: string, nomeCampo: string): { classeDona: ClasseCompilada; campo: CampoClasseCompilado } | null {
-        const visitados = new Set<string>();
         let classeAtual = this.classes.get(nomeClasse);
 
         while (classeAtual) {
-            if (visitados.has(classeAtual.nome)) {
-                throw new ErroCompilador(`Ciclo de herança detectado na classe '${nomeClasse}'.`);
-            }
-
-            visitados.add(classeAtual.nome);
             const campo = classeAtual.campos.get(nomeCampo);
             if (campo) {
                 return { classeDona: classeAtual, campo };

@@ -154,6 +154,15 @@ export class CompiladorDotnet extends CompiladorExpressoes {
             }
         }
 
+        for (const declaracao of declaracoes) {
+            if (!(declaracao instanceof Classe)) continue;
+            try {
+                this.verificarHerancaSemCiclo(declaracao.simbolo.lexema);
+            } catch (erro) {
+                throw anotarLinha(erro, declaracao);
+            }
+        }
+
         this.marcarVariaveisGlobais(declaracoes);
         this.marcarVariaveisQueRecebemNulo(declaracoes);
         this.marcarPrimeirasAtribuicoesDeNulo(declaracoes);
@@ -477,11 +486,9 @@ ${metodo.corpo}`).join('') +
             });
         }
 
+        // Herança cíclica, inclusive de si mesma, é recusada depois do registro de todas as
+        // classes (`verificarHerancaSemCiclo`).
         const superClasseNome = declaracao.superClasses?.[0]?.simbolo?.lexema || declaracao.superClasses?.[0]?.lexema || null;
-        if (superClasseNome === nome) {
-            throw new ErroCompilador(`Classe '${nome}' não pode herdar de si mesma.`);
-        }
-
         this.classes.set(nome, {
             nome,
             superClasseNome,

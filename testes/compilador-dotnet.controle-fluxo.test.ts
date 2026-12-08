@@ -1299,6 +1299,44 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         });
     });
 
+    it('Classe que herda de si mesma falha na compilação', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['escreva(1)', 'classe A herda A { }'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Classe 'A' não pode herdar de si mesma.",
+        });
+    });
+
+    it('Herança cíclica entre duas classes falha na compilação, mesmo sem uso de membros', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['escreva(1)', 'classe A herda B { }', 'classe B herda A { }'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Ciclo de herança detectado na classe 'A': A herda B e B herda A.",
+        });
+    });
+
+    it('Herança cíclica entre três classes acusa a primeira classe do ciclo', async () => {
+        await expect(
+            new CompiladorDotnet().compilar([
+                'classe D herda A { }',
+                'classe A herda C {',
+                '  f(): inteiro { retorna 1 }',
+                '}',
+                'classe B herda A { }',
+                'classe C herda B { }',
+                'escreva(D().f())',
+            ])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Ciclo de herança detectado na classe 'A': A herda C, C herda B e B herda A.",
+        });
+    });
+
     it('Argumento de classe sem relação de herança falha na compilação', async () => {
         const compilador = new CompiladorDotnet();
         await expect(
