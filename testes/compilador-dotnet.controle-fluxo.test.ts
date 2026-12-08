@@ -676,6 +676,50 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
+    const DICIONARIO_DE_VETORES = 'class [mscorlib]System.Collections.Generic.Dictionary`2<string, class [mscorlib]System.Collections.Generic.List`1<int32>>';
+
+    it('Dicionário com valores vetor compila para Dictionary de List', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var d = {"a": [1], "b": nulo}',
+            'var dd = {"x": {"y": 1}}',
+            'dd["z"] = {}',
+            'escreva(d["a"][0])',
+        ]);
+
+        expect(resultado).toContain('.locals init (' + DICIONARIO_DE_VETORES + ' V_0');
+        expect(resultado).toMatch(/ldstr "b"\s+ldnull\s+callvirt instance void class \[mscorlib\]System\.Collections\.Generic\.Dictionary`2<string, class \[mscorlib\]System\.Collections\.Generic\.List`1<int32>>::set_Item\(!0, !1\)/);
+        expect(resultado).toMatch(
+            /ldloc 1\s+ldstr "z"\s+newobj instance void class \[mscorlib\]System\.Collections\.Generic\.Dictionary`2<string, int32>::\.ctor\(\)\s+callvirt instance void class \[mscorlib\]System\.Collections\.Generic\.Dictionary`2<string, class \[mscorlib\]System\.Collections\.Generic\.Dictionary`2<string, int32>>::set_Item/
+        );
+        expect(resultado).toContain(`callvirt instance bool ${DICIONARIO_DE_VETORES}::TryGetValue(!0, !1&)`);
+    });
+
+    it('Escrever dicionário de vetores escreve os valores em JSON por um auxiliar próprio', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var d = {"a": ["x"]}', 'escreva(d)']);
+        const auxiliarJson = resultado.slice(resultado.indexOf(".method assembly static string 'texto_de_colecao_1'"));
+
+        expect(resultado).toContain(
+            "call string 'texto_de_colecao_1'(class [mscorlib]System.Collections.Generic.List`1<string>)"
+        );
+        expect(auxiliarJson).toMatch(/ldarg 0\s+brtrue nao_nulo\s+ldstr "null"\s+ret/);
+        expect(auxiliarJson).toMatch(/ldloc 0\s+ldstr ","\s+callvirt/);
+        expect(auxiliarJson).toMatch(/get_Item\(int32\)\s+call string 'texto_json'\(string\)/);
+        expect(auxiliarJson).not.toContain(`ldstr "'"`);
+    });
+
+    it.each([
+        ['escreva({"t": (1, 2)})', "Não sabe como escrever valor de tipo 'dicionario<texto,inteiro()>'."],
+        ['escreva({"a": [1], "b": 2})', 'dicionário com tipos incompatíveis não é suportado nesta fase do compilador.'],
+        ['funcao f(x: dicionario) { }', "Tipo 'dicionário' sem os tipos da chave e do valor não é suportado nesta fase do compilador."],
+        ['classe C { d: dicionário }', "Tipo 'dicionário' sem os tipos da chave e do valor não é suportado nesta fase do compilador."],
+    ])('Dicionário sem suporte: %s', async (codigo, message) => {
+        await expect(new CompiladorDotnet().compilar(['escreva(0)', codigo])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message,
+        });
+    });
+
     it('Texto maiusculo e minusculo compilam para ToUpper/ToLower', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([

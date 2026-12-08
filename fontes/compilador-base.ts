@@ -287,6 +287,14 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
             return this.mapearTipoDicionarioCil(tipos.valor);
         }
 
+        // A anotação `dicionario` não diz os tipos da chave e do valor, e o parser de Delégua
+        // recusa a forma `dicionario<texto, inteiro>`.
+        if (tipoDelegua === 'dicionario' || tipoDelegua === 'dicionário') {
+            throw new ErroCompilador(
+                "Tipo 'dicionário' sem os tipos da chave e do valor não é suportado nesta fase do compilador."
+            );
+        }
+
         const tipoCil = MAPA_TIPOS_CIL[tipoDelegua];
         if (!tipoCil) {
             throw new ErroCompilador(`Tipo '${tipoDelegua}' não implementado para .NET.`);

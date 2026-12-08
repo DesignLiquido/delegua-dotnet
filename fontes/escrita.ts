@@ -298,15 +298,19 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
      * interpretador: vetor `[1, 'a', verdadeiro]`, com textos entre aspas simples e
      * vetores aninhados; tupla `(1, a, true)`, com textos sem aspas e lógicos como no
      * JavaScript; dicionário em JSON (`{"a":1,"b":"verdadeiro"}`), com as chaves na ordem
-     * de `chaves()` e lógicos como texto. Os locais são fixos: 0 é o `StringBuilder`, 1 a
-     * posição e 2 as chaves do dicionário; o argumento 0 é a coleção.
+     * de `chaves()` e lógicos como texto. Valores vetor ou dicionário de um dicionário, e
+     * dicionários dentro de vetores, saem em JSON puro (`[1,2]`, `{"b":true}`), por um
+     * auxiliar próprio do tipo (`json`, que escreve a coleção nula como `null`). Os locais
+     * são fixos: 0 é o `StringBuilder`, 1 a posição e 2 as chaves do dicionário; o
+     * argumento 0 é a coleção.
      */
-    private obterMetodoTextoDeColecao(tipo: string): string {
-        const existente = this.metodosTextoDeColecao.get(tipo);
+    private obterMetodoTextoDeColecao(tipo: string, json = false): string {
+        const chave = json ? `json:${tipo}` : tipo;
+        const existente = this.metodosTextoDeColecao.get(chave);
         if (existente) return existente.nome;
 
         const ehVetor = tipoEhVetor(tipo);
-        const ehTupla = tipoEhTupla(tipo);
+        const ehTupla = tipoEhTupla(tipo) && !json;
         const ehDicionario = tipoEhDicionario(tipo);
         const tipoElemento = ehVetor
             ? obterTipoElementoVetor(tipo)
@@ -315,15 +319,22 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
               : ehDicionario
                 ? obterTiposDicionario(tipo).valor
                 : undefined;
+        // Vetores e dicionários dentro de dicionários, e dicionários dentro de vetores, saem
+        // em JSON (`elementoEmJson`), como o `JSON.stringify` que o interpretador usa.
+        const elementoEmJson =
+            tipoElemento !== undefined &&
+            (tipoEhDicionario(tipoElemento) || ((json || ehDicionario) && tipoEhVetor(tipoElemento)));
         const elementoAceito =
             tipoElemento !== undefined &&
-            (tipoEhPrimitivoSuportado(tipoElemento) || (ehVetor && tipoEhVetor(tipoElemento)));
+            (tipoEhPrimitivoSuportado(tipoElemento) ||
+                (ehVetor && tipoEhVetor(tipoElemento)) ||
+                (!ehTupla && elementoEmJson));
         if (!elementoAceito) {
             throw new ErroCompilador(`Não sabe como escrever valor de tipo '${tipo}'.`);
         }
 
         const metodo = { nome: `'texto_de_colecao_${this.metodosTextoDeColecao.size}'`, corpo: '' };
-        this.metodosTextoDeColecao.set(tipo, metodo);
+        this.metodosTextoDeColecao.set(chave, metodo);
         const tipoCil = this.mapearTipoCil(tipo);
         const instrucoesAnteriores = this.instrucoes;
         this.instrucoes = [];
@@ -332,7 +343,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 this.instrucoes.push('ldloc 0', ...carregar);
                 this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
             };
-            const [abre, fecha, separador] = ehVetor ? ['[', ']', ', '] : ehTupla ? ['(', ')', ', '] : ['{', '}', ','];
+            const [abre, fecha, separador] = ehVetor ? ['[', ']', json ? ',' : ', '] : ehTupla ? ['(', ')', ', '] : ['{', '}', ','];
             const corpoLaco = this.gerarRotulo();
             const testarPosicao = this.gerarRotulo();
             const semSeparador = this.gerarRotulo();
@@ -349,8 +360,8 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 if (elementoPodeSerNulo) this.instrucoes.push('elemento_escrito:');
             };
 
-            // A coleção nula é escrita como `nulo`.
-            this.instrucoes.push('ldarg 0', 'brtrue nao_nulo', 'ldstr "nulo"', 'ret', 'nao_nulo:');
+            // A coleção nula é escrita como `nulo` (em JSON, `null`).
+            this.instrucoes.push('ldarg 0', 'brtrue nao_nulo', json ? 'ldstr "null"' : 'ldstr "nulo"', 'ret', 'nao_nulo:');
             this.instrucoes.push('newobj instance void [mscorlib]System.Text.StringBuilder::.ctor()', 'stloc 0');
             acrescentar(instrucaoCarregarTexto(abre));
             if (ehDicionario) {
@@ -367,11 +378,16 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
             if (ehVetor) {
                 const carregarElemento = ['ldarg 0', 'ldloc 1', `callvirt instance !0 ${tipoCil}::get_Item(int32)`];
                 abrirTesteElementoNulo(...carregarElemento);
-                if (tipoElemento === 'texto') acrescentar(`ldstr "'"`);
+                const entreAspasSimples = tipoElemento === 'texto' && !json;
+                if (entreAspasSimples) acrescentar(`ldstr "'"`);
                 this.instrucoes.push('ldloc 0', ...carregarElemento);
-                this.emitirConversaoParaTextoDeEscrita(tipoElemento);
+                if (json || elementoEmJson) {
+                    this.emitirValorJson(tipoElemento);
+                } else {
+                    this.emitirConversaoParaTextoDeEscrita(tipoElemento);
+                }
                 this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
-                if (tipoElemento === 'texto') acrescentar(`ldstr "'"`);
+                if (entreAspasSimples) acrescentar(`ldstr "'"`);
                 fecharTesteElementoNulo();
             } else if (ehTupla) {
                 const carregarElemento = ['ldarg 0', 'ldloc 1', this.instrucaoCarregarElementoTupla(tipoElemento)];
@@ -387,9 +403,14 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 const carregarElemento = ['ldarg 0', 'ldloc 2', 'ldloc 1', 'ldelem.ref', `callvirt instance !1 ${tipoCil}::get_Item(!0)`];
                 abrirTesteElementoNulo(...carregarElemento);
                 this.instrucoes.push('ldloc 0', ...carregarElemento);
-                this.emitirConversaoParaTexto(tipoElemento);
-                if (tipoElemento === 'texto' || tipoElemento === 'logico') {
-                    this.instrucoes.push("call string 'texto_json'(string)");
+                if (json || elementoEmJson) {
+                    this.emitirValorJson(tipoElemento);
+                } else {
+                    // No primeiro nível, o interpretador escreve os lógicos como texto.
+                    this.emitirConversaoParaTexto(tipoElemento);
+                    if (tipoElemento === 'texto' || tipoElemento === 'logico') {
+                        this.instrucoes.push("call string 'texto_json'(string)");
+                    }
                 }
                 this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
                 fecharTesteElementoNulo();
@@ -421,6 +442,25 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         }
 
         return metodo.nome;
+    }
+
+    /**
+     * Troca o valor (não nulo) do topo da pilha pelo seu texto em JSON, como o
+     * `JSON.stringify` do JavaScript: lógicos como `true`/`false`, textos entre aspas duplas
+     * e com escapes, vetores sem espaço depois da vírgula e dicionários como objetos.
+     */
+    private emitirValorJson(tipo: string): void {
+        if (tipo === 'texto') {
+            this.usaTextoJson = true;
+            this.instrucoes.push("call string 'texto_json'(string)");
+        } else if (tipoEhVetor(tipo) || tipoEhDicionario(tipo)) {
+            const nome = this.obterMetodoTextoDeColecao(tipo, true);
+            this.instrucoes.push(`call string ${nome}(${this.mapearTipoCil(tipo)})`);
+        } else if (tipoEhPrimitivoSuportado(tipo)) {
+            this.emitirConversaoParaTextoComoJavaScript(tipo);
+        } else {
+            throw new ErroCompilador(`Não sabe como escrever valor de tipo '${tipo}'.`);
+        }
     }
 
     // Texto entre aspas duplas com os escapes de `JSON.stringify` para os caracteres comuns.

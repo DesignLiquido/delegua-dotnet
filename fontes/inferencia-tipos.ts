@@ -239,10 +239,16 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         );
     }
 
+    // Dicionário vazio (`{}`), sem tipo próprio.
+    private ehDicionarioVazio(construto: any): boolean {
+        return construto instanceof Dicionario && !construto.chaves.length;
+    }
+
     /**
      * Tipo de um valor que vai ocupar um lugar do tipo `destino`. Igual a
-     * `resolverTipoConstruto`, exceto pelo vetor vazio (`[]`) e pelo vetor só com `nulo`,
-     * que não têm tipo próprio e assumem o do destino quando ele é um vetor.
+     * `resolverTipoConstruto`, exceto pelo vetor vazio (`[]`), pelo vetor só com `nulo` e
+     * pelo dicionário vazio (`{}`), que não têm tipo próprio e assumem o do destino quando
+     * ele é um vetor (ou um dicionário).
      */
     protected resolverTipoParaDestino(construto: any, destino: string): string {
         if (this.ehVetorSemTipo(construto) && tipoEhVetor(destino)) {
@@ -252,11 +258,16 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             return destino;
         }
 
+        if (this.ehDicionarioVazio(construto) && tipoEhDicionario(destino)) {
+            return destino;
+        }
+
         return this.resolverTipoConstruto(construto);
     }
 
     // Emite um valor para um lugar do tipo esperado: promove `inteiro` a `numero` e cria
-    // o vetor vazio (ou só com `nulo`) com o tipo do destino. Use com `resolverTipoParaDestino`.
+    // o vetor vazio (ou só com `nulo`) e o dicionário vazio com o tipo do destino. Use com
+    // `resolverTipoParaDestino`.
     protected async emitirConstrutoParaTipoEsperado(construto: any, tipoEsperado: string): Promise<void> {
         if (this.ehVetorSemTipo(construto) && tipoEhVetor(tipoEsperado)) {
             const tipoCil = this.mapearTipoCil(tipoEsperado);
@@ -264,6 +275,11 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             for (let indice = 0; indice < construto.elementos.length; indice++) {
                 this.instrucoes.push('dup', 'ldnull', `callvirt instance void ${tipoCil}::Add(!0)`);
             }
+            return;
+        }
+
+        if (this.ehDicionarioVazio(construto) && tipoEhDicionario(tipoEsperado)) {
+            this.instrucoes.push(`newobj instance void ${this.mapearTipoCil(tipoEsperado)}::.ctor()`);
             return;
         }
 
@@ -495,8 +511,16 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             return `${tipoElemento}()`;
         }
         if (construto instanceof Dicionario) {
+            // As chaves são primitivas; os valores seguem as regras dos elementos de vetor
+            // (vetores, dicionários, tuplas e objetos, com subclasse e base dando a base).
             const tipoChave = this.resolverTipoPrimitivoHomogeneo(construto.chaves, 'dicionário');
-            const tipoValor = this.resolverTipoPrimitivoHomogeneo(construto.valores, 'dicionário');
+            const tipoValor = this.resolverTipoElementos(
+                construto.valores,
+                'dicionário com tipos incompatíveis não é suportado nesta fase do compilador.'
+            );
+            if (tipoValor === 'nulo') {
+                throw new ErroCompilador('Não foi possível deduzir o tipo de dicionário só com nulo.');
+            }
             return criarTipoDicionario(tipoChave, tipoValor);
         }
         if (construto instanceof FormatacaoEscrita) {
