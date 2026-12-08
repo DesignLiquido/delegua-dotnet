@@ -21,13 +21,13 @@ dotnet exemplos/classe-pessoa.exe
 
 No Windows, use `where.exe ilasm` para conferir se o montador está no `PATH` e `dotnet --list-runtimes` para conferir se há um runtime `Microsoft.NETCore.App` instalado. Se precisar localizar o montador, consulte a documentação do Visual Studio ou o pacote de runtime para Windows x64. [Documentação do `ilasm`](https://learn.microsoft.com/dotnet/framework/tools/ilasm-exe-il-assembler) · [Pacote `runtime.win-x64.Microsoft.NETCore.ILAsm`](https://www.nuget.org/packages/runtime.win-x64.Microsoft.NETCore.ILAsm)
 
-Erros léxicos e sintáticos interrompem a compilação antes da geração do `.il`. A CLI exibe a linha e a mensagem do primeiro erro, como `erro: linha 2: Esperado expressão.`
+Erros léxicos, sintáticos e de geração de código interrompem a compilação antes da geração do `.il`. A CLI exibe a linha e a mensagem do primeiro erro, como `erro: linha 2: Esperado expressão.`
 
 ## Estado atual
 
 | Recurso | Emissão de CIL |
 | --- | --- |
-| Variáveis e expressões | `var`, inclusive tipada sem valor inicial, `const` (também `constante` e `fixo`), atribuição, atribuição composta (`+=`, `-=`, `*=`, `/=`, `%=`, `\=`), `++` e `--` em variáveis, aritmética com `+`, `-`, `*`, `/`, `%`, `**` e `\` (divisão inteira), comparações, `e`, `ou`, `não`, o ternário `condição ? a : b` e `escreva` com formatação. Blocos, casos de `escolha` e blocos de `tente` têm escopo próprio. Comentários `//` e `/* */` são aceitos. |
+| Variáveis e expressões | `var`, inclusive tipada sem valor inicial, `const` (também `constante` e `fixo`), atribuição (também como valor, em `var y = x = 1`), atribuição composta (`+=`, `-=`, `*=`, `/=`, `%=`, `\=`), `++` e `--` em variáveis, aritmética com `+`, `-`, `*`, `/`, `%`, `**` e `\` (divisão inteira), comparações, `e`, `ou`, `não`, o ternário `condição ? a : b` e `escreva` com formatação. Blocos, casos de `escolha` e blocos de `tente` têm escopo próprio. Comentários `//` e `/* */` são aceitos. |
 | Controle de fluxo | `se` / `senão`, `enquanto`, `fazer ... enquanto`, `para`, `para cada` (em vetores e textos), `escolha`, `continua` e `sustar`. |
 | Conversões | `texto()`, `inteiro()` e `numero()` entre valores primitivos. |
 | Funções | Funções com parâmetros tipados, chamadas, retornos e recursão. Funções e métodos leem e alteram as variáveis de topo. |
@@ -45,7 +45,8 @@ Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= iníci
 
 - Funções aninhadas, intervalos com passo, interfaces e classes abstratas ou estáticas estão fora do suporte atual.
 - `nulo`, `leia`, `tipo de`, listas por compreensão e `importar` ainda não são compilados.
-- `**` e `/` sempre produzem `número`. `%` e `\` entre inteiros com divisor zero lançam `DivideByZeroException`.
+- Atribuição por índice não pode ser usada como valor (`var w = v[0] = 1`).
+- `**` e `/` sempre produzem `número`, assim como literais com ponto decimal (`7.0`). `%` e `\` entre inteiros com divisor zero lançam `DivideByZeroException`.
 - `texto()` e `juntar()` escrevem lógicos como `true` e `false`, como o interpretador.
 
 ## Mapeamento de tipos
