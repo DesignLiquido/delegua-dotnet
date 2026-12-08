@@ -278,6 +278,47 @@ const casosComparadosComInterpretador: [string, string[]][] = [
         ],
     ],
     [
+        'Var em bloco sombreia a externa até o fim do bloco',
+        ['var x = 1', 'se (verdadeiro) { var x = 2', ' escreva(x) }', 'escreva(x)', '{ var x = 3', ' escreva(x) }', 'escreva(x)'],
+    ],
+    ['Atribuição em bloco altera a variável externa', ['var x = 1', 'se (verdadeiro) { x = 2 }', 'escreva(x)']],
+    [
+        'Mesmo nome declarado em blocos irmãos com tipos diferentes',
+        ['se (verdadeiro) { var y = 1', ' escreva(y) }', 'se (verdadeiro) { var y = "a"', ' escreva(y) }'],
+    ],
+    ['Redeclaração no mesmo escopo substitui a variável', ['var x = 1', 'var x = 2', 'escreva(x)']],
+    [
+        'Variável do inicializador do para continua visível depois do laço',
+        [
+            'para (var i = 0; i < 2; i = i + 1) { escreva(i) }',
+            'escreva(i)',
+            'para (var i = 5; i < 6; i = i + 1) { escreva(i) }',
+            'var j = 9',
+            'para (var j = 0; j < 2; j = j + 1) { }',
+            'escreva(j)',
+        ],
+    ],
+    [
+        'Var declarada dentro de laço a cada iteração',
+        ['var n = 0', 'enquanto (n < 3) { var t = n * 10', ' escreva(t)', ' n = n + 1 }'],
+    ],
+    [
+        'Casos de escolha e blocos de tente têm escopo próprio',
+        [
+            'escolha (2) { caso 1: var z = 3',
+            ' escreva(z) caso 2: var z = "b"',
+            ' escreva(z) }',
+            'tente { var w = 1',
+            ' escreva(w) } pegue { var w = 2',
+            ' escreva(w) } finalmente { var w = "f"',
+            ' escreva(w) }',
+        ],
+    ],
+    [
+        'Var local de função não altera a variável de topo',
+        ['var x = 1', 'funcao f(): inteiro { var x = 2', ' retorna x }', 'escreva(f())', 'escreva(x)'],
+    ],
+    [
         'Escreva números e lógicos como o interpretador',
         [
             'escreva(verdadeiro)',

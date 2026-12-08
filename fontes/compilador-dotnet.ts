@@ -91,6 +91,7 @@ interface ClasseCompilada {
 interface EstadoCompilacao {
     instrucoes: string[];
     variaveis: Map<string, VariavelLocal>;
+    locaisDeclarados: VariavelLocal[];
     locaisTemporarios: VariavelLocal[];
     proximoIndiceLocal: number;
     pilhaRotulosLoop: Array<{ continua: string; sustar: string }>;
@@ -144,7 +145,10 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     avaliadorSintatico: AvaliadorSintatico;
 
     private instrucoes: string[];
+    // Nomes visíveis no escopo atual. Cada bloco trabalha numa cópia (`emitirEmNovoEscopo`).
     private variaveis: Map<string, VariavelLocal>;
+    // Todos os locais declarados no método em compilação, inclusive os de escopos já fechados.
+    private locaisDeclarados: VariavelLocal[];
     private locaisTemporarios: VariavelLocal[];
     private proximoIndiceLocal: number;
     private proximoRotulo: number;
@@ -167,6 +171,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     async compilar(codigo: string[]): Promise<string> {
         this.instrucoes = [];
         this.variaveis = new Map();
+        this.locaisDeclarados = [];
         this.locaisTemporarios = [];
         this.proximoIndiceLocal = 0;
         this.proximoRotulo = 0;
@@ -236,9 +241,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     private montarModulo(): string {
-        const locaisOrdenados = [...Array.from(this.variaveis.values()), ...this.locaisTemporarios].sort(
-            (a, b) => a.indice - b.indice
-        );
+        const locaisOrdenados = [...this.locaisDeclarados, ...this.locaisTemporarios].sort((a, b) => a.indice - b.indice);
         const locais = locaisOrdenados.map((v) => `${v.tipoCil} V_${v.indice}`).join(', ');
         const linhaLocais = locais ? `    .locals init (${locais})\n` : '';
         const corpo = this.instrucoes.map((instrucao) => `    ${instrucao}`).join('\n');
@@ -967,6 +970,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         return {
             instrucoes: this.instrucoes,
             variaveis: this.variaveis,
+            locaisDeclarados: this.locaisDeclarados,
             locaisTemporarios: this.locaisTemporarios,
             proximoIndiceLocal: this.proximoIndiceLocal,
             pilhaRotulosLoop: this.pilhaRotulosLoop,
@@ -1021,6 +1025,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     private restaurarEstadoCompilacao(estado: EstadoCompilacao): void {
         this.instrucoes = estado.instrucoes;
         this.variaveis = estado.variaveis;
+        this.locaisDeclarados = estado.locaisDeclarados;
         this.locaisTemporarios = estado.locaisTemporarios;
         this.proximoIndiceLocal = estado.proximoIndiceLocal;
         this.pilhaRotulosLoop = estado.pilhaRotulosLoop;
@@ -1480,7 +1485,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         const indice = this.proximoIndiceLocal++;
         const tipoCil = this.mapearTipoCil(tipoDelegua);
         const local = { indice, tipoCil, tipoDelegua, armazenamento: 'local' as const, presenca };
-        this.variaveis.set(declaracao.simbolo.lexema, local);
+        this.declararLocal(declaracao.simbolo.lexema, local);
         this.emitirArmazenamentoVariavel(local);
     }
 
@@ -1501,7 +1506,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             tipoDelegua,
             armazenamento: 'local' as const,
         };
-        this.variaveis.set(nome, local);
+        this.declararLocal(nome, local);
     }
 
     /**
@@ -3180,8 +3185,28 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     async visitarExpressaoBloco(declaracao: Bloco): Promise<any> {
-        for (const item of declaracao.declaracoes) {
-            await item.aceitar(this as any);
+        await this.emitirDeclaracoesEmNovoEscopo(declaracao.declaracoes);
+    }
+
+    private declararLocal(nome: string, local: VariavelLocal): void {
+        this.locaisDeclarados.push(local);
+        this.variaveis.set(nome, local);
+    }
+
+    /**
+     * Compila declarações num escopo próprio, como o interpretador faz com blocos, casos
+     * de `escolha` e os blocos de `tente`. Uma `var` interna sombreia a externa até o fim
+     * do escopo; atribuições a variáveis externas continuam usando o local de fora.
+     */
+    private async emitirDeclaracoesEmNovoEscopo(declaracoes: Declaracao[]): Promise<void> {
+        const escopoAnterior = this.variaveis;
+        this.variaveis = new Map(escopoAnterior);
+        try {
+            for (const item of declaracoes) {
+                await item.aceitar(this as any);
+            }
+        } finally {
+            this.variaveis = escopoAnterior;
         }
     }
 
@@ -3237,18 +3262,14 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             this.instrucoes.push(`br ${rotuloProximoCaminho}`);
             this.emitirRotulo(rotuloExecutar);
 
-            for (const item of caminho.declaracoes) {
-                await item.aceitar(this as any);
-            }
+            await this.emitirDeclaracoesEmNovoEscopo(caminho.declaracoes);
 
             this.instrucoes.push(`br ${rotuloFim}`);
             this.emitirRotulo(rotuloProximoCaminho);
         }
 
         if (declaracao.caminhoPadrao?.declaracoes) {
-            for (const item of declaracao.caminhoPadrao.declaracoes) {
-                await item.aceitar(this as any);
-            }
+            await this.emitirDeclaracoesEmNovoEscopo(declaracao.caminhoPadrao.declaracoes);
         }
 
         this.emitirRotulo(rotuloFim);
@@ -3267,6 +3288,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         const estadoAnterior = this.capturarEstadoCompilacao();
         this.instrucoes = [];
         this.variaveis = new Map();
+        this.locaisDeclarados = [];
         this.locaisTemporarios = [];
         this.proximoIndiceLocal = 0;
         this.pilhaRotulosLoop = [];
@@ -3310,10 +3332,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
             this.emitirFimDeCorpo(`${this.classeAtual.nome}.${metodoClasse.nome}`, metodoClasse.tipoRetornoDelegua);
 
-            const locaisOrdenados = [
-                ...Array.from(this.variaveis.values()).filter((variavel) => variavel.armazenamento === 'local'),
-                ...this.locaisTemporarios,
-            ].sort((a, b) => a.indice - b.indice);
+            const locaisOrdenados = [...this.locaisDeclarados, ...this.locaisTemporarios].sort((a, b) => a.indice - b.indice);
             const linhaLocais = locaisOrdenados.length
                 ? `    .locals init (${locaisOrdenados.map((local) => `${local.tipoCil} V_${local.indice}`).join(', ')})\n`
                 : '';
@@ -3429,6 +3448,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         const estadoAnterior = this.capturarEstadoCompilacao();
         this.instrucoes = [];
         this.variaveis = new Map();
+        this.locaisDeclarados = [];
         this.locaisTemporarios = [];
         this.proximoIndiceLocal = 0;
         this.pilhaRotulosLoop = [];
@@ -3451,10 +3471,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
             this.emitirFimDeCorpo(funcao.nome, funcao.tipoRetornoDelegua);
 
-            const locaisOrdenados = [
-                ...Array.from(this.variaveis.values()).filter((variavel) => variavel.armazenamento === 'local'),
-                ...this.locaisTemporarios,
-            ].sort((a, b) => a.indice - b.indice);
+            const locaisOrdenados = [...this.locaisDeclarados, ...this.locaisTemporarios].sort((a, b) => a.indice - b.indice);
             const linhaLocais = locaisOrdenados.length
                 ? `    .locals init (${locaisOrdenados.map((local) => `${local.tipoCil} V_${local.indice}`).join(', ')})\n`
                 : '';
@@ -3514,9 +3531,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
         this.instrucoes.push('.try');
         this.instrucoes.push('{');
-        for (const item of declaracao.caminhoTente || []) {
-            await item.aceitar(this as any);
-        }
+        await this.emitirDeclaracoesEmNovoEscopo(declaracao.caminhoTente || []);
         this.instrucoes.push(`leave ${rotuloFim}`);
         this.instrucoes.push('}');
 
@@ -3528,9 +3543,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             this.instrucoes.push('catch [mscorlib]System.Exception');
             this.instrucoes.push('{');
             this.instrucoes.push('pop');
-            for (const item of blocoPegue.corpo || []) {
-                await item.aceitar(this as any);
-            }
+            await this.emitirDeclaracoesEmNovoEscopo(blocoPegue.corpo || []);
             this.instrucoes.push(`leave ${rotuloFim}`);
             this.instrucoes.push('}');
         }
@@ -3543,9 +3556,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         if (declaracao.caminhoFinalmente) {
             this.instrucoes.push('finally');
             this.instrucoes.push('{');
-            for (const item of declaracao.caminhoFinalmente) {
-                await item.aceitar(this as any);
-            }
+            await this.emitirDeclaracoesEmNovoEscopo(declaracao.caminhoFinalmente);
             this.instrucoes.push('endfinally');
             this.instrucoes.push('}');
         }

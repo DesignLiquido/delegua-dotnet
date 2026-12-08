@@ -47,6 +47,27 @@ describe('CompiladorDotnet - Var', () => {
         });
     });
 
+    it('Var sombreada em bloco ganha um local próprio e todos entram no .locals', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar([
+            'var x = 1',
+            'se (verdadeiro) { var x = "a"',
+            ' escreva(x) }',
+            'escreva(x)',
+        ]);
+
+        expect(resultado).toContain('.locals init (int32 V_0, string V_1)');
+        expect(resultado).toMatch(/stloc 1\s+ldloc 1\s+call void \[mscorlib\]System\.Console::WriteLine\(string\)/);
+        expect(resultado).toMatch(/ldloc 0\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)/);
+    });
+
+    it('Var de bloco não fica visível depois do bloco', async () => {
+        const compilador = new CompiladorDotnet();
+        await expect(
+            compilador.compilar(['escolha (1) { caso 1: var z = 3 }', 'escreva(z)'])
+        ).rejects.toMatchObject({ name: 'ErroCompilador' });
+    });
+
     it('Leitura de variável em escreva', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar(['var x = 10', 'escreva(x)']);
