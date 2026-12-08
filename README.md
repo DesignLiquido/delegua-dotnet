@@ -30,7 +30,7 @@ Erros léxicos, sintáticos e de geração de código interrompem a compilação
 | Variáveis e expressões | `var`, inclusive tipada sem valor inicial (começa nula, como no interpretador) e sem tipo recebendo um real depois de um inteiro (`var x = 1` e `x = 2.5`), `const` (também `constante` e `fixo`), atribuição (também como valor, em `var y = x = 1`), atribuição composta (`+=`, `-=`, `*=`, `/=`, `%=`, `\=`), `++` e `--` em variáveis e em elementos de vetor e de dicionário, aritmética com `+`, `-`, `*`, `/`, `%`, `**` e `\` (divisão inteira), comparações, `e`, `ou`, `não`, o ternário `condição ? a : b` e `escreva` com formatação. Blocos, casos de `escolha` e blocos de `tente` têm escopo próprio. Comentários `//` e `/* */` são aceitos. |
 | Controle de fluxo | `se` / `senão`, `enquanto`, `fazer ... enquanto`, `para`, `para cada` (em vetores e textos), `escolha`, `continua` e `sustar`. |
 | Conversões | `texto()`, `inteiro()`, `numero()` e `real()` entre valores primitivos. |
-| Funções | Funções com parâmetros tipados, chamadas, retornos e recursão. Funções e métodos leem e alteram as variáveis de topo. |
+| Funções | Funções com parâmetros tipados, chamadas, retornos e recursão. Parâmetros sem tipo valem quando o tipo de retorno é explícito ou a função não devolve valor: o tipo vem dos argumentos das chamadas, que precisam concordar. Funções e métodos leem e alteram as variáveis de topo. |
 | Vetores e tuplas | Literais, leitura e atribuição por índice (índice negativo conta do fim, como em `v[-1]`) e `tamanho()`. Vetores também aceitam `adicionar()`, `inclui()`, `ordenar()`, `juntar()`, `removerUltimo()`, `valores()`. Intervalos como `v[1:3]`, `v[:3]`, `v[-2:]` e `v[::2]` valem em vetores, tuplas e textos, com passo, inclusive negativo (`v[::-1]`). O vetor vazio `[]` assume o tipo do destino, como em `var v: inteiro[] = []`. |
 | Dicionários | Literais com chaves primitivas e valores primitivos, vetores, dicionários, tuplas ou objetos, leitura e atribuição por chave, `tamanho()`, `chaves()` e `valores()`. O dicionário vazio `{}` assume o tipo do destino. |
 | Texto | Concatenação com `+`, interpolação com `${expressão}`, comparação de ordem (`<`, `>`), leitura por índice (`t[0]`, `t[-1]`) e métodos como `tamanho()`, `aparar()`, `substituir()` (troca a primeira ocorrência), `dividir()` (devolve um vetor de textos), `fatiar()`, `encontrar()` e `maiusculo()`. |
@@ -48,9 +48,10 @@ Os intervalos retornam uma coleção nova do mesmo tipo e seguem o interpretador
 
 ### Limitações conhecidas
 
-- Funções aninhadas, parâmetros sem tipo, interfaces e classes abstratas ou estáticas estão fora do suporte atual.
+- Funções aninhadas, funções anônimas, interfaces e classes abstratas ou estáticas estão fora do suporte atual.
+- Uma função com parâmetro sem tipo não pode ser chamada com tipos diferentes (`fala("oi")` e `fala(3)`), e precisa do tipo de retorno explícito se devolver valor.
 - Uma variável declarada `inteiro` trunca o real que recebe (`var y: inteiro = 2.9` guarda `2`), como no interpretador. Parâmetros e propriedades `inteiro` não aceitam reais.
-- Dicionários não podem ser parâmetro, retorno nem propriedade, porque o parser de Delégua não aceita a anotação `dicionario<texto, inteiro>`.
+- Dicionários não podem ser retorno nem propriedade, porque o parser de Delégua não aceita a anotação `dicionario<texto, inteiro>`; como parâmetro, só sem tipo.
 - `leia`, `tipo de`, listas por compreensão e `importar` ainda não são compilados.
 - `nulo` em `inteiro`, `número` e `lógico` só vale em variáveis: o literal como argumento, retorno, propriedade ou elemento de coleção é erro de compilação, e uma variável nula entregue a um desses lugares lança um erro em execução (o interpretador entrega `nulo`). `var x = nulo` sem tipo assume o tipo da primeira atribuição, que precisa ser dedutível na declaração; senão, declare o tipo. Uma variável com tipo explícito só recebe `nulo` na declaração, como no interpretador. Chamar um método ou ler um índice de um valor nulo lança `NullReferenceException`.
 - Atribuição por índice não pode ser usada como valor (`var w = v[0] = 1`).
