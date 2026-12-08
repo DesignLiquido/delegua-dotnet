@@ -855,6 +855,20 @@ const casosComparadosComInterpretador: [string, string[]][] = [
         ],
     ],
     [
+        'Vetor de lógicos e comentário em dicionário, aceitos pelo parser desde o Delégua 1.29.1',
+        [
+            'var v: logico[] = [verdadeiro, falso]',
+            'escreva(v[1])',
+            'funcao f(): lógico[] { retorna [falso] }',
+            'escreva(f()[0])',
+            'var d = {',
+            '    // comentário',
+            '    "a": 1, /* outro */ "b": 2',
+            '}',
+            'escreva(d["b"])',
+        ],
+    ],
+    [
         'Tipos real e decimal compilam como numero',
         [
             'var x: real = 1',
