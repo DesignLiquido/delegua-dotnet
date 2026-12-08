@@ -200,7 +200,9 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 await objeto.aceitar(this as any);
                 await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
                 await this.emitirConstrutoParaTipoEsperado(argumentos[1], 'texto');
-                this.instrucoes.push('callvirt instance string [mscorlib]System.String::Replace(string, string)');
+                // Só a primeira ocorrência, como o `replace` do JavaScript no interpretador.
+                this.auxiliaresDeTexto.add('substituir_primeira');
+                this.instrucoes.push("call string 'substituir_primeira'(string, string, string)");
                 break;
             case 'divida':
                 if (argumentos.length < 1 || argumentos.length > 2) {

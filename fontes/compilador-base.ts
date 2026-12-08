@@ -67,6 +67,8 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected usaTextoOuNulo: boolean;
     protected usaExigenciaPresenca: boolean;
     protected usaNormalizacaoIndice: boolean;
+    // Nomes dos auxiliares de `AUXILIARES_DE_TEXTO_CIL` em uso, na ordem do primeiro uso.
+    protected auxiliaresDeTexto: Set<string>;
     protected funcaoAtual: FuncaoCompilada | null;
     protected classeAtual: ClasseCompilada | null;
     protected metodoClasseAtual: MetodoClasseCompilado | null;

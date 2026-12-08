@@ -689,14 +689,17 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado.match(/WriteLine\(string\)/g)?.length).toBeGreaterThanOrEqual(2);
     });
 
-    it('Texto substituir compila para String.Replace', async () => {
+    it('Texto substituir troca só a primeira ocorrência, como o interpretador', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
             'var t = "Delegua"',
             'escreva(t.substituir("gua", "dotnet"))',
         ]);
 
-        expect(resultado).toContain('callvirt instance string [mscorlib]System.String::Replace(string, string)');
+        expect(resultado).toMatch(/ldstr "gua"\s+ldstr "dotnet"\s+call string 'substituir_primeira'\(string, string, string\)/);
+        expect(resultado).toContain(".method assembly static string 'substituir_primeira'(string texto, string antigo, string novo) cil managed");
+        expect(resultado).toContain('IndexOf(string, valuetype [mscorlib]System.StringComparison)');
+        expect(resultado).not.toContain('String::Replace(string, string)');
     });
 
     it('Texto divida compila para String.Split e retorna array de texto', async () => {
