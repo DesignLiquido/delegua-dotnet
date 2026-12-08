@@ -93,4 +93,4 @@ $env:ILASM = 'C:\caminho\para\ilasm.exe'
 yarn testes-unitarios --runInBand
 ```
 
-O workflow `.github/workflows/testes.yml` roda as duas suítes a cada push em `principal` e em pull requests: no Linux com o `ilasm` moderno, e no Windows com o moderno e com o do .NET Framework.
+O workflow `.github/workflows/testes.yml` roda as duas suítes a cada push em `principal` e em pull requests: no Linux com o `ilasm` moderno, e no Windows com o moderno e com o do .NET Framework, cada um com os programas rodando no runtime 8 e no mais novo instalado. Localmente, a integração usa o runtime mais novo; para escolher uma linha, defina `RUNTIME_DOTNET` (por exemplo, `8.0`).

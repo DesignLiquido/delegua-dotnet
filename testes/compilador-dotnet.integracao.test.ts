@@ -33,14 +33,40 @@ async function compararComInterpretador(codigo: string[]): Promise<void> {
     expect(await executar(codigo)).toEqual(esperado);
 }
 
+let versaoRuntime: string | undefined;
+
+// Compara `maior.menor.patch`; com o mesmo número, a versão estável vem depois da prévia.
+function compararVersoes(a: string, b: string): number {
+    const [na, nb] = [a, b].map((versao) => versao.split('-')[0].split('.').map(Number));
+    for (let i = 0; i < 3; i++) {
+        if (na[i] !== nb[i]) return na[i] - nb[i];
+    }
+    return Number(!a.includes('-')) - Number(!b.includes('-'));
+}
+
+/**
+ * O runtime `Microsoft.NETCore.App` em que os programas rodam: o mais novo instalado ou,
+ * com `RUNTIME_DOTNET` definida (por exemplo `8.0` ou `8`), o mais novo dessa linha.
+ */
+function obterVersaoRuntime(): string {
+    if (versaoRuntime) return versaoRuntime;
+
+    const runtimes = execFileSync('dotnet', ['--list-runtimes'], { encoding: 'utf8', timeout: 10000 });
+    const versoes = [...runtimes.matchAll(/^Microsoft\.NETCore\.App (\S+)/gm)].map((linha) => linha[1]);
+    const prefixo = process.env.RUNTIME_DOTNET;
+    const candidatas = prefixo ? versoes.filter((versao) => versao === prefixo || versao.startsWith(`${prefixo}.`)) : versoes;
+    versaoRuntime = candidatas.sort(compararVersoes).pop();
+    if (!versaoRuntime) {
+        throw new Error(
+            `Nenhum runtime Microsoft.NETCore.App ${prefixo ? `${prefixo} ` : ''}encontrado. Instalados: ${versoes.join(', ') || 'nenhum'}.`
+        );
+    }
+    return versaoRuntime;
+}
+
 async function executar(codigo: string[]): Promise<string[]> {
     const cil = await new CompiladorDotnet().compilar(codigo);
-    const runtimes = execFileSync('dotnet', ['--list-runtimes'], { encoding: 'utf8', timeout: 10000 });
-    const versoes = runtimes.match(/^Microsoft\.NETCore\.App \d+\.\d+\.\d+/gm) ?? [];
-    const versao = versoes.pop()?.split(' ')[1];
-    if (!versao) {
-        throw new Error('Nenhum runtime Microsoft.NETCore.App encontrado.');
-    }
+    const versao = obterVersaoRuntime();
 
     const diretorio = mkdtempSync(join(tmpdir(), 'delegua-dotnet-'));
     const opcoes = { cwd: diretorio, encoding: 'utf8' as const, timeout: 10000, stdio: 'pipe' as const };

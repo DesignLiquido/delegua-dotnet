@@ -7,12 +7,12 @@ on:
 
 jobs:
   testes:
-    name: Testes (${{ matrix.so }}, ilasm ${{ matrix.montador }})
-    runs-on: ${{ matrix.so }}
+    name: Testes (${{ matrix.ambiente.so }}, ilasm ${{ matrix.ambiente.montador }}, runtime ${{ matrix.runtime }})
+    runs-on: ${{ matrix.ambiente.so }}
     strategy:
       fail-fast: false
       matrix:
-        include:
+        ambiente:
           # ilasm do .NET moderno, do pacote NuGet runtime.<rid>.Microsoft.NETCore.ILAsm.
           - so: ubuntu-latest
             montador: moderno
@@ -23,8 +23,12 @@ jobs:
           # ilasm do .NET Framework, que só existe no Windows.
           - so: windows-latest
             montador: framework
+        # Os programas rodam no runtime 8 (LTS) e no mais novo instalado no runner.
+        runtime: ['8.0', mais novo]
     env:
       VERSAO_ILASM: 10.0.15
+      # Lida por `obterVersaoRuntime` no teste de integração; vazia, usa o mais novo.
+      RUNTIME_DOTNET: ${{ matrix.runtime != 'mais novo' && matrix.runtime || '' }}
     defaults:
       run:
         shell: pwsh
@@ -44,29 +48,30 @@ jobs:
         run: yarn install --frozen-lockfile
 
       - name: Baixar o ilasm moderno
-        if: matrix.montador == 'moderno'
+        if: matrix.ambiente.montador == 'moderno'
         run: |
-          $pacote = 'runtime.${{ matrix.rid }}.microsoft.netcore.ilasm'
+          $pacote = 'runtime.${{ matrix.ambiente.rid }}.microsoft.netcore.ilasm'
           $url = "https://api.nuget.org/v3-flatcontainer/$pacote/$env:VERSAO_ILASM/$pacote.$env:VERSAO_ILASM.nupkg"
           $arquivo = Join-Path $env:RUNNER_TEMP 'ilasm.zip'
           $destino = Join-Path $env:RUNNER_TEMP 'ilasm'
           Invoke-WebRequest $url -OutFile $arquivo
           Expand-Archive $arquivo -DestinationPath $destino
-          $nativo = Join-Path $destino 'runtimes/${{ matrix.rid }}/native'
+          $nativo = Join-Path $destino 'runtimes/${{ matrix.ambiente.rid }}/native'
           $ilasm = Get-ChildItem $nativo -Filter 'ilasm*' | Select-Object -First 1 -ExpandProperty FullName
           if ($IsLinux) { chmod +x $ilasm }
           "ILASM=$ilasm" >> $env:GITHUB_ENV
 
       - name: Usar o ilasm do .NET Framework
-        if: matrix.montador == 'framework'
+        if: matrix.ambiente.montador == 'framework'
         run: |
           "ILASM=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\ilasm.exe" >> $env:GITHUB_ENV
 
       # Sem ILASM, os testes de integração seriam ignorados sem falhar.
-      - name: Conferir o montador
+      - name: Conferir o montador e o runtime
         run: |
           if (-not $env:ILASM -or -not (Test-Path $env:ILASM)) { throw "ilasm não encontrado: '$env:ILASM'" }
           dotnet --list-runtimes
+          "Runtime pedido: $(if ($env:RUNTIME_DOTNET) { $env:RUNTIME_DOTNET } else { 'o mais novo da lista' })"
 
       - name: Testes unitários e de integração
         run: yarn -s jest --runInBand --ci
