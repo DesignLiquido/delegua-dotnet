@@ -29,7 +29,7 @@ Erros léxicos, sintáticos e de geração de código interrompem a compilação
 | --- | --- |
 | Variáveis e expressões | `var`, inclusive tipada sem valor inicial, `const` (também `constante` e `fixo`), atribuição (também como valor, em `var y = x = 1`), atribuição composta (`+=`, `-=`, `*=`, `/=`, `%=`, `\=`), `++` e `--` em variáveis, aritmética com `+`, `-`, `*`, `/`, `%`, `**` e `\` (divisão inteira), comparações, `e`, `ou`, `não`, o ternário `condição ? a : b` e `escreva` com formatação. Blocos, casos de `escolha` e blocos de `tente` têm escopo próprio. Comentários `//` e `/* */` são aceitos. |
 | Controle de fluxo | `se` / `senão`, `enquanto`, `fazer ... enquanto`, `para`, `para cada` (em vetores e textos), `escolha`, `continua` e `sustar`. |
-| Conversões | `texto()`, `inteiro()` e `numero()` entre valores primitivos. |
+| Conversões | `texto()`, `inteiro()`, `numero()` e `real()` entre valores primitivos. |
 | Funções | Funções com parâmetros tipados, chamadas, retornos e recursão. Funções e métodos leem e alteram as variáveis de topo. |
 | Vetores e tuplas | Literais, leitura e atribuição por índice e `tamanho()`. Vetores também aceitam `adicionar()`, `inclui()`, `ordenar()`, `juntar()`, `removerUltimo()`, `valores()` e intervalos como `v[1:3]`, `v[:3]`, `v[1:]` e `v[:]`. O vetor vazio `[]` assume o tipo do destino, como em `var v: inteiro[] = []`. |
 | Dicionários | Literais com chaves e valores primitivos, leitura e atribuição por chave, `tamanho()`, `chaves()` e `valores()`. |
@@ -46,7 +46,8 @@ Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= iníci
 - Funções aninhadas, intervalos com passo, interfaces e classes abstratas ou estáticas estão fora do suporte atual.
 - `nulo`, `leia`, `tipo de`, listas por compreensão e `importar` ainda não são compilados.
 - Atribuição por índice não pode ser usada como valor (`var w = v[0] = 1`).
-- `**` e `/` sempre produzem `número`, assim como literais com ponto decimal (`7.0`). `%` e `\` entre inteiros com divisor zero lançam `DivideByZeroException`.
+- `**` e `/` sempre produzem `número`, assim como literais com ponto decimal (`7.0`). `%` dá o resto com o sinal do divisor (`-7 % 3` é `2`), como o interpretador. `%` e `\` entre inteiros com divisor zero lançam `DivideByZeroException`.
+- Numa condição, um número é falso só quando vale zero; textos, vetores e objetos são sempre verdadeiros.
 - `texto()` e `juntar()` escrevem lógicos como `true` e `false`, como o interpretador.
 
 ## Mapeamento de tipos
@@ -54,7 +55,7 @@ Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= iníci
 | Delégua | CIL |
 | --- | --- |
 | `inteiro` | `int32` |
-| `número` | `float64` |
+| `número`, `real`, `decimal` | `float64` |
 | `lógico` | `bool` |
 | `texto` | `string` |
 | `vazio` | `void` |
