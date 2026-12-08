@@ -677,7 +677,9 @@ ${metodo.corpo}`).join('') +
 
     /**
      * Marca os nomes das variáveis que recebem `nulo` numa declaração ou atribuição, seja
-     * o literal, seja outra variável marcada (`x = y`). As variáveis `inteiro`, `numero` e
+     * o literal, seja outra variável marcada (`x = y`). Uma declaração sem valor
+     * (`var n: inteiro`) também conta: como no interpretador, a variável começa nula. As
+     * variáveis `inteiro`, `numero` e
      * `logico` com esses nomes ganham um local (ou campo) de presença: na declaração, ou no
      * início da função ou método, para parâmetros. A marcação é por nome, em todo o
      * programa: uma variável homônima em outro escopo também ganha a presença, sem efeito
@@ -691,6 +693,8 @@ ${metodo.corpo}`).join('') +
             visitados.add(no);
             if ((no instanceof Var || no instanceof Const) && no.inicializador) {
                 atribuicoes.push({ nome: no.simbolo.lexema, valor: no.inicializador });
+            } else if (no instanceof Var || no instanceof Const) {
+                this.nomesQueRecebemNulo.add(no.simbolo.lexema);
             }
             if (no instanceof Atribuir && no.alvo instanceof Variavel && !no.indice) {
                 atribuicoes.push({ nome: no.alvo.simbolo.lexema, valor: no.valor });
@@ -839,9 +843,13 @@ ${metodo.corpo}`).join('') +
         }
     }
 
-    // O `.locals init` zera o local, e o campo estático também começa zerado:
-    // a variável começa com o valor padrão do tipo no .NET. A redeclaração de uma
-    // global reaproveita o campo, que então é zerado aqui.
+    /**
+     * `var n: inteiro` sem valor: como no interpretador, a variável começa nula, a cada vez
+     * que a declaração executa (num laço, a cada volta; numa redeclaração de topo, no campo
+     * compartilhado). Tipos de referência recebem `null`; `inteiro`, `numero` e `logico`
+     * recebem o valor padrão, com a presença desligada (`marcarVariaveisQueRecebemNulo`
+     * marca o nome, e a declaração cria a presença).
+     */
     private declararVariavelSemValor(declaracao: Var | Const): void {
         const nome = declaracao.simbolo.lexema;
         const tipoDelegua = declaracao.tipoExplicito ? normalizarTipo(declaracao.tipo) : 'qualquer';
@@ -852,15 +860,22 @@ ${metodo.corpo}`).join('') +
             );
         }
 
-        const redeclarada = this.declaracoesGlobais.has(declaracao) && this.globalRedeclarada(declaracao, tipoDelegua);
+        const global = this.declaracoesGlobais.has(declaracao);
+        const anterior = global ? this.globalRedeclarada(declaracao, tipoDelegua) : undefined;
+        let presenca: VariavelLocal | undefined;
+        if (tipoGuardaNuloEmPresenca(tipoDelegua)) {
+            presenca =
+                anterior?.presenca ??
+                (global ? this.criarCampoGlobal(`${nome}_presente`, 'logico') : this.reservarLocalTemporario('logico'));
+        }
+
         const variavel = this.declararVariavel(declaracao, tipoDelegua);
-        if (redeclarada) {
-            this.instrucoes.push(instrucaoValorPadrao(variavel.tipoCil));
-            this.emitirArmazenamentoVariavel(variavel);
-            if (variavel.presenca) {
-                this.instrucoes.push('ldc.i4.1');
-                this.emitirArmazenamentoVariavel(variavel.presenca);
-            }
+        this.instrucoes.push(instrucaoValorPadrao(variavel.tipoCil));
+        this.emitirArmazenamentoVariavel(variavel);
+        if (presenca) {
+            variavel.presenca = presenca;
+            this.instrucoes.push('ldc.i4.0');
+            this.emitirArmazenamentoVariavel(presenca);
         }
     }
 

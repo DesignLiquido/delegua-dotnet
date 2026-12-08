@@ -31,11 +31,18 @@ describe('CompiladorDotnet - Var', () => {
         expect(resultado).toContain('ldc.i4.0');
     });
 
-    it('Var tipada sem valor inicial reserva o local sem atribuição', async () => {
+    it('Var tipada sem valor inicial começa nula, com a presença desligada', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar(['var x: inteiro', 'x = 7']);
-        expect(resultado).toContain('.locals init (int32 V_0)');
-        expect(resultado.match(/stloc 0/g)).toHaveLength(1);
+        expect(resultado).toContain('.locals init (bool V_0, int32 V_1)');
+        expect(resultado).toMatch(/ldc\.i4\.0\s+stloc 1\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4 7\s+ldc\.i4\.1\s+stloc 0\s+stloc 1/);
+    });
+
+    it('Var de texto, vetor ou objeto sem valor inicial começa com null a cada execução', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar(['var t: texto', 'var v: inteiro[]']);
+        expect(resultado).toContain('.locals init (string V_0, class [mscorlib]System.Collections.Generic.List`1<int32> V_1)');
+        expect(resultado).toMatch(/ldnull\s+stloc 0\s+ldnull\s+stloc 1/);
     });
 
     it('Var sem valor inicial e sem tipo falha com a linha da declaração', async () => {
@@ -95,8 +102,12 @@ describe('CompiladorDotnet - Var', () => {
             'var x: inteiro',
         ]);
 
-        expect(resultado.match(/\.field/g)).toHaveLength(1);
-        expect(resultado).toMatch(/ldc\.i4 2\s+stsfld int32 'global_x'\s+ldc\.i4\.0\s+stsfld int32 'global_x'/);
+        // A redeclaração sem valor deixa a variável nula: zera o campo e desliga a presença.
+        expect(resultado.match(/\.field/g)).toHaveLength(2);
+        expect(resultado).toContain(".field public static bool 'global_x_presente'");
+        expect(resultado).toMatch(
+            /ldc\.i4 2\s+ldc\.i4\.1\s+stsfld bool 'global_x_presente'\s+stsfld int32 'global_x'\s+ldc\.i4\.0\s+stsfld int32 'global_x'\s+ldc\.i4\.0\s+stsfld bool 'global_x_presente'/
+        );
     });
 
     it('Redeclaração de var de topo com chave ausente reaproveita o campo de presença', async () => {
