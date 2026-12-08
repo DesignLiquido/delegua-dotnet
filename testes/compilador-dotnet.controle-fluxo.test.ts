@@ -490,6 +490,16 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('callvirt instance string [mscorlib]System.String::Replace(string, string)');
     });
 
+    it('Métodos auxiliares globais são visíveis aos métodos de classe', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe A { f(): texto { var d = {"a": 1}', ' escreva(d)', ' retorna d.chaves()[-1] } }',
+        ]);
+        const auxiliares = resultado.match(/^\.method \w+ static \w+(\[\])? '(ordenar_chaves_dicionario|texto_de_colecao_0|texto_json|normalizar_indice\w*)'/gm);
+
+        expect(auxiliares).toHaveLength(5);
+        expect(auxiliares.every((linha) => linha.startsWith('.method assembly static'))).toBe(true);
+    });
+
     it('Escreva com vários argumentos concatena os textos separados por espaço numa linha', async () => {
         const resultado = await new CompiladorDotnet().compilar(['escreva(1, verdadeiro)']);
 

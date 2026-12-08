@@ -1,7 +1,8 @@
 // O interpretador enumera índices de array antes das demais chaves de um objeto.
 // A metade inferior de cada chave de ordenação preserva a posição original.
+// `assembly`, e não `private`: os métodos de classe também chamam os auxiliares globais.
 export const ORDENAR_CHAVES_CIL = `
-.method private static void 'ordenar_chaves_dicionario'(string[] chaves) cil managed
+.method assembly static void 'ordenar_chaves_dicionario'(string[] chaves) cil managed
 {
     .maxstack 5
     .locals init (uint64[] ordem, int32 posicao, string chave, uint32 indice)

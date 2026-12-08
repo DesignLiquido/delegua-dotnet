@@ -1047,6 +1047,19 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva(g("ab"))',
         ],
     ],
+    [
+        'Chaves e valores de dicionário dentro de método de classe',
+        [
+            'classe A {',
+            '    f(): texto[] {',
+            '        var d = {"b": 1, "2": 3, "a": 2}',
+            '        escreva(d.valores())',
+            '        retorna d.chaves()',
+            '    }',
+            '}',
+            'escreva(A().f())',
+        ],
+    ],
 ];
 
 // A exceção não tratada é escrita pelo runtime na página de código do console, por isso
