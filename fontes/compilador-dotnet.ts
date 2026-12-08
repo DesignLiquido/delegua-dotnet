@@ -13,6 +13,7 @@ import {
     Expressao,
     Falhar,
     Fazer,
+    FuncaoConstruto,
     FuncaoDeclaracao,
     Lexador,
     Literal,
@@ -25,7 +26,7 @@ import {
     Variavel,
 } from '@designliquido/delegua';
 
-import { AlargamentoDeVariavel, anotarLinha } from './compilador-base';
+import { AlargamentoDeVariavel, Recompilacao, TipoDeParametroInferido, anotarLinha } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
 import { TEXTO_OU_NULO_CIL } from './escrita';
 import { CompiladorExpressoes } from './expressoes';
@@ -74,6 +75,23 @@ function contemSaidaDeBloco(no: any, dentroDeLaco: boolean, visitados = new Set<
 }
 
 /**
+ * Diz se o corpo de uma função devolve valor: um `retorna` com valor em qualquer ponto,
+ * fora de funções e classes aninhadas.
+ */
+function devolveValor(no: any, visitados = new Set<any>()): boolean {
+    if (!no || typeof no !== 'object' || visitados.has(no)) return false;
+    visitados.add(no);
+
+    if (no instanceof Retorna) return no.valor !== null && no.valor !== undefined;
+    if (no instanceof FuncaoDeclaracao || no instanceof FuncaoConstruto || no instanceof Classe) return false;
+    return Object.values(no).some((filho) => devolveValor(filho, visitados));
+}
+
+// Limite de tentativas de `compilar()`: proteção contra um defeito que faça a geração
+// recomeçar sem fim (ver `Recompilacao`).
+const LIMITE_TENTATIVAS_DE_COMPILACAO = 1000;
+
+/**
  * O parser de Delégua guarda em `erros`, além dos `ErroAvaliadorSintatico`, exceções
  * comuns lançadas durante a análise, sem linha: um `Error` do construtor de `Atribuir`
  * (`d["a"][0] += 1`) ou um `TypeError` em entrada truncada. Esta subclasse anota cada
@@ -112,6 +130,37 @@ class AvaliadorSintaticoComLinha extends AvaliadorSintatico {
     protected sincronizar(indiceInicioDeclaracao?: number): void {
         this.linhaAntesDeSincronizar = this.simbolos[this.atual - 1]?.linha;
         super.sincronizar(indiceInicioDeclaracao);
+    }
+
+    /**
+     * Nas funções, `funcao.tipoExplicito` diz se o tipo de retorno foi anotado; nos métodos
+     * de classe, o parser não o preenche. Aqui ele é preenchido também nos métodos: o
+     * método começa no nome (`this.atual`), e o tipo é anotado quando o `)` que fecha os
+     * parâmetros é seguido de `:`.
+     */
+    protected async analisarMembroMetodo(
+        ehEstatico: boolean,
+        modificadorAcesso: any,
+        ehAbstratoPadrao: boolean,
+        ehAbstrata: boolean,
+        ehEstrangeira: boolean,
+        metodos: FuncaoDeclaracao[],
+        docAtual: any
+    ): Promise<void> {
+        const inicio = this.atual;
+        const quantidade = metodos.length;
+        await super.analisarMembroMetodo(ehEstatico, modificadorAcesso, ehAbstratoPadrao, ehAbstrata, ehEstrangeira, metodos, docAtual);
+        if (metodos.length <= quantidade) return;
+
+        let profundidade = 0;
+        for (let indice = inicio + 1; indice < this.simbolos.length; indice++) {
+            const tipo = this.simbolos[indice].tipo;
+            if (tipo === 'PARENTESE_ESQUERDO') profundidade++;
+            if (tipo === 'PARENTESE_DIREITO' && --profundidade === 0) {
+                if (this.simbolos[indice + 1]?.tipo === 'DOIS_PONTOS') metodos[quantidade].funcao.tipoExplicito = true;
+                return;
+            }
+        }
     }
 }
 
@@ -186,21 +235,45 @@ export class CompiladorDotnet extends CompiladorExpressoes {
     async compilar(codigo: string[]): Promise<string> {
         this.declaracoesAlargadas = new Set();
         this.globaisAlargadas = new Set();
+        this.tiposDeParametros = new Map();
         const declaracoes = await this.analisarCodigo(codigo);
 
-        // Cada `var` sem tipo que se mostra `numero` durante a geração recomeça a geração,
-        // já com ela `numero` desde a declaração. Cada tentativa alarga uma declaração nova.
-        for (;;) {
+        // Cada `var` sem tipo que se mostra `numero` e cada parâmetro sem tipo cujo tipo uma
+        // chamada define ou alarga recomeça a geração, já com a descoberta aplicada
+        // (`Recompilacao`). Cada tentativa aplica uma descoberta nova, e as descobertas só
+        // definem ou alargam tipos, então o laço termina; o limite protege contra defeitos.
+        for (let tentativa = 1; ; tentativa++) {
             try {
                 return await this.compilarDeclaracoes(declaracoes);
             } catch (erro) {
-                if (!(erro instanceof AlargamentoDeVariavel) || this.declaracoesAlargadas.has(erro.declaracao)) {
+                if (!(erro instanceof Recompilacao) || !this.aplicarRecompilacao(erro)) {
                     throw erro;
                 }
-                this.declaracoesAlargadas.add(erro.declaracao);
-                if (erro.global) this.globaisAlargadas.add(erro.declaracao.simbolo.lexema);
+                if (tentativa >= LIMITE_TENTATIVAS_DE_COMPILACAO) {
+                    throw new ErroCompilador(
+                        `Erro interno do compilador: a geração do código não se estabilizou em ${LIMITE_TENTATIVAS_DE_COMPILACAO} tentativas.`
+                    );
+                }
             }
         }
+    }
+
+    // Guarda a descoberta de uma tentativa para as seguintes. Falso se ela não é nova.
+    private aplicarRecompilacao(sinal: Recompilacao): boolean {
+        if (sinal instanceof AlargamentoDeVariavel) {
+            if (this.declaracoesAlargadas.has(sinal.declaracao)) return false;
+            this.declaracoesAlargadas.add(sinal.declaracao);
+            if (sinal.global) this.globaisAlargadas.add(sinal.declaracao.simbolo.lexema);
+            return true;
+        }
+
+        if (sinal instanceof TipoDeParametroInferido) {
+            if (this.tiposDeParametros.get(sinal.parametro) === sinal.tipo) return false;
+            this.tiposDeParametros.set(sinal.parametro, sinal.tipo);
+            return true;
+        }
+
+        return false;
     }
 
     private async compilarDeclaracoes(declaracoes: Declaracao[]): Promise<string> {
@@ -234,6 +307,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.camposGlobais = [];
         this.nomesQueRecebemNulo = new Set();
         this.primeiraAtribuicaoDeNulo = new Map();
+        this.parametrosComArgumentoSemTipo = new Set();
 
         for (const declaracao of declaracoes) {
             if (declaracao instanceof Classe) {
@@ -279,7 +353,41 @@ export class CompiladorDotnet extends CompiladorExpressoes {
             await declaracao.aceitar(this as any);
         }
 
+        this.recusarParametrosSemTipoIndefinidos(declaracoes);
         return this.montarModulo();
+    }
+
+    /**
+     * Ao fim de uma tentativa sem descobertas, um parâmetro sem tipo explícito que continua
+     * sem tipo não recebeu, em nenhuma chamada compilada, um argumento de tipo conhecido. A
+     * função ou o método dele não foi compilado (nem as chamadas a ele), e o programa é
+     * recusado, apontando a declaração.
+     */
+    private recusarParametrosSemTipoIndefinidos(declaracoes: Declaracao[]): void {
+        const parametros: ParametroCompilado[] = [];
+        for (const declaracao of declaracoes) {
+            if (declaracao instanceof FuncaoDeclaracao) {
+                parametros.push(...(this.funcoes.get(declaracao.simbolo.lexema)?.parametros || []));
+            }
+            if (declaracao instanceof Classe) {
+                for (const metodo of this.classes.get(declaracao.simbolo.lexema)?.metodos.values() || []) {
+                    parametros.push(...metodo.parametros);
+                }
+            }
+        }
+
+        const parametro = parametros.find((candidato) => candidato.semTipo && candidato.tipoDelegua === undefined);
+        if (!parametro) return;
+
+        const { no, dono, linha } = parametro.semTipo;
+        const motivo = this.parametrosComArgumentoSemTipo.has(no)
+            ? 'as chamadas só passam a ele valores sem tipo próprio (nulo, [] ou {})'
+            : 'nenhuma chamada passa a ele um valor de tipo conhecido';
+        throw new ErroCompilador(
+            `Parâmetro '${parametro.nome}' ${dono} não tem tipo explícito, e ${motivo}; ` +
+                `declare o tipo, como em \`${parametro.nome}: texto\`.`,
+            linha
+        );
     }
 
     private async analisarCodigo(codigo: string[]): Promise<Declaracao[]> {
@@ -453,25 +561,60 @@ ${metodo.corpo}`).join('') +
         return 'vazio';
     }
 
+    /**
+     * Parâmetros de uma função ou método. Um parâmetro sem tipo explícito só é aceito
+     * quando o tipo de retorno é explícito ou a função não devolve valor (um construtor
+     * nunca devolve): o tipo de retorno não pode depender dele. O tipo do parâmetro vem dos
+     * argumentos das chamadas (`conferirParametrosSemTipo`); até uma delas o definir, fica
+     * `undefined`, e a função não é compilada. `nomeDescrito` abre a mensagem de erro
+     * (`Função 'f'`), `dono` descreve a função nas demais (`da função 'f'`), e
+     * `exemploRetorno` é o começo da declaração, antes dos parâmetros (`funcao f`).
+     */
+    private registrarParametros(
+        declaracao: FuncaoDeclaracao,
+        nomeDescrito: string,
+        dono: string,
+        exemploRetorno: string,
+        ehConstrutor = false
+    ): ParametroCompilado[] {
+        const { funcao } = declaracao;
+        const semTipo = (parametro: any) => normalizarTipo(parametro.tipoDado || 'qualquer') === 'qualquer';
+        const primeiroSemTipo = funcao.parametros.find(semTipo);
+        const retornoExplicito = funcao.tipoExplicito && normalizarTipo(funcao.tipo || 'qualquer') !== 'qualquer';
+        if (primeiroSemTipo && !retornoExplicito && !ehConstrutor && devolveValor(funcao.corpo)) {
+            const nomeParametro = primeiroSemTipo.nome.lexema;
+            throw new ErroCompilador(
+                `${nomeDescrito} tem parâmetro sem tipo explícito ('${nomeParametro}') e devolve valor sem tipo de retorno explícito; ` +
+                    `declare o tipo do parâmetro, como em \`${nomeParametro}: inteiro\`, ou o de retorno, como em ` +
+                    `\`${exemploRetorno}(${funcao.parametros.map((parametro: any) => parametro.nome.lexema).join(', ')}): inteiro\`.`,
+                declaracao.linha
+            );
+        }
+
+        return funcao.parametros.map((parametro: any) => {
+            const nome = parametro.nome.lexema;
+            if (!semTipo(parametro)) {
+                const tipoDelegua = normalizarTipo(parametro.tipoDado);
+                return { nome, tipoDelegua, tipoCil: this.mapearTipoCil(tipoDelegua) };
+            }
+
+            const tipoDelegua = this.tiposDeParametros.get(parametro);
+            return {
+                nome,
+                tipoDelegua,
+                tipoCil: tipoDelegua === undefined ? undefined : this.mapearTipoCil(tipoDelegua),
+                semTipo: { no: parametro, dono, linha: declaracao.linha },
+            };
+        });
+    }
+
     private registrarAssinaturaFuncao(declaracao: FuncaoDeclaracao): void {
         const nome = declaracao.simbolo.lexema;
         if (this.funcoes.has(nome)) {
             throw new ErroCompilador(`Função '${nome}' já declarada.`);
         }
 
-        const parametros = declaracao.funcao.parametros.map((parametro: any) => {
-            const tipoDelegua = normalizarTipo(parametro.tipoDado || 'qualquer');
-            if (tipoDelegua === 'qualquer') {
-                throw new ErroCompilador(`Função '${nome}' requer tipos explícitos de parâmetros nesta fase do compilador.`);
-            }
-
-            return {
-                nome: parametro.nome.lexema,
-                tipoDelegua,
-                tipoCil: this.mapearTipoCil(tipoDelegua),
-            };
-        });
-
+        const parametros = this.registrarParametros(declaracao, `Função '${nome}'`, `da função '${nome}'`, `funcao ${nome}`);
         const tipoRetornoDelegua = this.extrairTipoRetornoFuncao(declaracao);
         this.funcoes.set(nome, {
             nome,
@@ -566,18 +709,13 @@ ${metodo.corpo}`).join('') +
                 throw new ErroCompilador(`Métodos abstratos ainda não são suportados ('${nome}.${nomeMetodoOriginal}').`);
             }
 
-            const parametros = metodo.funcao.parametros.map((parametro: any) => {
-                const tipoDelegua = normalizarTipo(parametro.tipoDado || 'qualquer');
-                if (tipoDelegua === 'qualquer') {
-                    throw new ErroCompilador(`Método '${nomeMetodoOriginal}' da classe '${nome}' requer tipos explícitos de parâmetros.`);
-                }
-
-                return {
-                    nome: parametro.nome.lexema,
-                    tipoDelegua,
-                    tipoCil: this.mapearTipoCil(tipoDelegua),
-                };
-            });
+            const parametros = this.registrarParametros(
+                metodo,
+                `Método '${nome}.${nomeMetodoOriginal}'`,
+                nomeMetodoOriginal === 'construtor' ? `do construtor '${nome}'` : `do método '${nome}.${nomeMetodoOriginal}'`,
+                nomeMetodoOriginal,
+                nomeMetodoOriginal === 'construtor'
+            );
 
             // O construtor do usuário vira o método de instância `'construtor'`, chamado
             // depois do `.ctor()` (ver `visitarDeclaracaoClasse`).
@@ -1147,6 +1285,15 @@ ${metodo.corpo}`).join('') +
             return 'newslot virtual';
         }
 
+        // O tipo de um parâmetro sem tipo vem das chamadas ao próprio método, e as duas
+        // assinaturas poderiam divergir.
+        if ([metodo, metodoBase.metodo].some((alvo) => alvo.parametros.some((parametro) => parametro.semTipo))) {
+            throw new ErroCompilador(
+                `Método '${classe.nome}.${metodo.nome}' sobrescreve '${metodoBase.classeDona.nome}.${metodo.nome}', e parâmetros sem tipo ` +
+                    'explícito em métodos sobrescritos ainda não são suportados; declare os tipos dos parâmetros nos dois métodos.'
+            );
+        }
+
         const assinatura = (alvo: MetodoClasseCompilado) =>
             `${alvo.tipoRetornoCil}(${alvo.parametros.map((parametro) => parametro.tipoCil).join(', ')})`;
         if (assinatura(metodo) !== assinatura(metodoBase.metodo)) {
@@ -1180,6 +1327,11 @@ ${metodo.corpo}`).join('') +
         }
 
         const modificadoresVirtuais = metodoClasse.eConstrutor ? '' : this.resolverModificadoresVirtuais(metodoClasse);
+
+        // Parâmetro sem tipo que nenhuma chamada definiu ainda (`recusarParametrosSemTipoIndefinidos`).
+        if (metodoClasse.parametros.some((parametro) => parametro.tipoDelegua === undefined)) {
+            return '';
+        }
 
         const estadoAnterior = this.capturarEstadoCompilacao();
         this.instrucoes = [];
@@ -1309,6 +1461,11 @@ ${metodo.corpo}`).join('') +
         const funcao = this.funcoes.get(declaracao.simbolo.lexema);
         if (!funcao) {
             throw new ErroCompilador(`Função '${declaracao.simbolo.lexema}' não registrada.`);
+        }
+
+        // Parâmetro sem tipo que nenhuma chamada definiu ainda (`recusarParametrosSemTipoIndefinidos`).
+        if (funcao.parametros.some((parametro) => parametro.tipoDelegua === undefined)) {
+            return;
         }
 
         const estadoAnterior = this.capturarEstadoCompilacao();

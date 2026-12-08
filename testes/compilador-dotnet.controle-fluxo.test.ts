@@ -330,6 +330,90 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
+    it('Parâmetro sem tipo recebe o tipo dos argumentos das chamadas', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao soma(a, b): inteiro { retorna a + b }',
+            'escreva(soma(1, 2))',
+            'funcao fala(t) { escreva(t) }',
+            'fala(nulo)',
+            'fala("oi")',
+            'funcao primeiro(v, rotulo: texto) { escreva(rotulo, v[0]) }',
+            'primeiro([], "a")',
+            'primeiro([1.5], "b")',
+        ]);
+
+        expect(resultado).toContain(".method public static int32 'funcao_soma'(int32 'a', int32 'b') cil managed");
+        expect(resultado).toContain("call int32 'funcao_soma'(int32, int32)");
+        expect(resultado).toContain(".method public static void 'funcao_fala'(string 't') cil managed");
+        expect(resultado).toContain(
+            ".method public static void 'funcao_primeiro'(class [mscorlib]System.Collections.Generic.List`1<float64> 'v', string 'rotulo') cil managed"
+        );
+    });
+
+    it('Argumento numero alarga o parâmetro sem tipo inferido inteiro, também em chamadas de outras funções', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao media(a, b): numero { retorna (a + b) / 2 }',
+            'escreva(media(1, 2))',
+            'funcao usa() { escreva(media(1.5, 2)) }',
+            'usa()',
+            'funcao interna(y) { escreva(y) }',
+            'funcao externa(x) { interna(x) }',
+            'externa(verdadeiro)',
+        ]);
+
+        expect(resultado).toContain(".method public static float64 'funcao_media'(float64 'a', int32 'b') cil managed");
+        expect(resultado).toContain("ldc.i4 1\n    conv.r8\n    ldc.i4 2\n    call float64 'funcao_media'(float64, int32)");
+        expect(resultado).toContain(".method public static void 'funcao_interna'(bool 'y') cil managed");
+        expect(resultado).toContain(".method public static void 'funcao_externa'(bool 'x') cil managed");
+    });
+
+    it('Parâmetro sem tipo em métodos e construtores recebe o tipo dos argumentos, e a base alarga a subclasse', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe Animal {',
+            '    construtor(nome) { escreva(nome) }',
+            '    soma(a, b): inteiro { retorna a + b }',
+            '}',
+            'classe Cachorro herda Animal {',
+            '    construtor(nome) { super(nome) }',
+            '}',
+            'funcao apresenta(a) { escreva(a.soma(1, 2)) }',
+            'apresenta(Cachorro("Rex"))',
+            'apresenta(Animal("Mimi"))',
+            'funcao mostra(d) { escreva(d["a"]) }',
+            'mostra({"a": 1})',
+        ]);
+
+        expect(resultado).toContain("instance void 'construtor'(string nome) cil managed");
+        expect(resultado).toContain('newslot virtual instance int32 soma(int32 a, int32 b) cil managed');
+        expect(resultado).toContain(".method public static void 'funcao_apresenta'(class Animal 'a') cil managed");
+        expect(resultado).toContain(
+            ".method public static void 'funcao_mostra'(class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32> 'd') cil managed"
+        );
+    });
+
+    it.each([
+        [['funcao f(x) { escreva(x) }', 'escreva(1)'], 1,
+            "Parâmetro 'x' da função 'f' não tem tipo explícito, e nenhuma chamada passa a ele um valor de tipo conhecido; declare o tipo, como em `x: texto`."],
+        [['funcao f(x) {', '  se (x > 0) { f(x - 1) }', '}'], 1,
+            "Parâmetro 'x' da função 'f' não tem tipo explícito, e nenhuma chamada passa a ele um valor de tipo conhecido; declare o tipo, como em `x: texto`."],
+        [['escreva(1)', 'classe P {', '  construtor(x) { }', '}', 'var p = P(nulo)'], 3,
+            "Parâmetro 'x' do construtor 'P' não tem tipo explícito, e as chamadas só passam a ele valores sem tipo próprio (nulo, [] ou {}); declare o tipo, como em `x: texto`."],
+        [['funcao fala(t) { escreva(t) }', 'fala("oi")', 'fala(3)'], 3,
+            "Argumento 1 da função 'fala' é 'inteiro', mas o parâmetro 't' não tem tipo explícito e recebe 'texto' em outra chamada; declare o tipo do parâmetro."],
+        [['funcao f(x) { escreva(x) }', 'f(1)', 'f(nulo)'], 3,
+            "Nulo como valor do tipo 'inteiro' só é suportado em variáveis nesta fase do compilador."],
+        [['funcao v() { }', 'funcao f(x) { escreva(x) }', 'f(v())'], 3,
+            "Argumento 1 da função 'f' não tem valor (recebeu 'vazio')."],
+        [['escreva(1)', 'funcao dobro(x) {', '  retorna x * 2', '}', 'escreva(dobro(2))'], 2,
+            "Função 'dobro' tem parâmetro sem tipo explícito ('x') e devolve valor sem tipo de retorno explícito; declare o tipo do parâmetro, como em `x: inteiro`, ou o de retorno, como em `funcao dobro(x): inteiro`."],
+        [['classe P {', '  g(t) { retorna t }', '}', 'escreva(P().g(1))'], 2,
+            "Método 'P.g' tem parâmetro sem tipo explícito ('t') e devolve valor sem tipo de retorno explícito; declare o tipo do parâmetro, como em `t: inteiro`, ou o de retorno, como em `g(t): inteiro`."],
+        [['classe A { m(x: inteiro) { escreva(x) } }', 'classe B herda A { m(x) { escreva(x) } }', 'B().m(1)'], 2,
+            "Método 'B.m' sobrescreve 'A.m', e parâmetros sem tipo explícito em métodos sobrescritos ainda não são suportados; declare os tipos dos parâmetros nos dois métodos."],
+    ])('Parâmetro sem tipo que não pode ser inferido falha com a linha: %j', async (codigo, linha, message) => {
+        await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({ name: 'ErroCompilador', linha, message });
+    });
+
     it('Vetor literal compila para List com leituras por índice', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([

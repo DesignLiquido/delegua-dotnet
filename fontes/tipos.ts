@@ -23,8 +23,14 @@ export interface VariavelLocal {
 
 export interface ParametroCompilado {
     nome: string;
+    // Num parâmetro sem tipo explícito, `undefined` até uma chamada definir o tipo.
     tipoDelegua: string;
     tipoCil: string;
+    // Parâmetro sem tipo explícito: o tipo vem dos argumentos das chamadas
+    // (`conferirParametrosSemTipo`). `no` é o parâmetro na árvore do parser, chave de
+    // `tiposDeParametros`; `dono` descreve a função ou o método (`da função 'f'`), e
+    // `linha` é a da declaração dele.
+    semTipo?: { no: object; dono: string; linha: number };
 }
 
 export interface FuncaoCompilada {

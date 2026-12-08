@@ -1075,6 +1075,11 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                     );
                 }
 
+                const descricao = `do método '${classe.nome}.${metodoClasse.nome}'`;
+                if (!this.conferirParametrosSemTipo(expressao.argumentos, metodoClasse.parametros, descricao)) {
+                    return metodoClasse.tipoRetornoDelegua;
+                }
+
                 await objeto.aceitar(this as any);
                 for (let indice = 0; indice < expressao.argumentos.length; indice++) {
                     const argumento = expressao.argumentos[indice];
@@ -1146,6 +1151,10 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             );
         }
 
+        if (!this.conferirParametrosSemTipo(expressao.argumentos, funcao.parametros, `da função '${funcao.nome}'`)) {
+            return funcao.tipoRetornoDelegua;
+        }
+
         for (let indice = 0; indice < expressao.argumentos.length; indice++) {
             const argumento = expressao.argumentos[indice];
             const parametro = funcao.parametros[indice];
@@ -1183,7 +1192,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             );
         }
 
-        if (!localizacao) return;
+        if (!localizacao || !this.conferirParametrosSemTipo(argumentos, parametros, `do construtor '${nomeClasse}'`)) return;
 
         this.instrucoes.push('dup');
         for (let indice = 0; indice < argumentos.length; indice++) {

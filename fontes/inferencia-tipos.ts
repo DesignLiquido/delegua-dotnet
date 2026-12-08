@@ -22,9 +22,10 @@ import {
     Vetor,
 } from '@designliquido/delegua';
 
-import { CompiladorBase, anotarLinha } from './compilador-base';
+import { CompiladorBase, TipoDeParametroInferido, anotarLinha } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
 import {
+    ParametroCompilado,
     TIPO_EXCECAO,
     criarTipoDicionario,
     ehConcatenacaoDeTexto,
@@ -263,6 +264,54 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         }
 
         return this.resolverTipoConstruto(construto);
+    }
+
+    /**
+     * Confere, numa chamada, os argumentos dos parâmetros sem tipo explícito
+     * (`ParametroCompilado.semTipo`). O primeiro argumento de tipo conhecido define o tipo
+     * do parâmetro, e um argumento de tipo mais largo (`numero` onde o parâmetro é
+     * `inteiro`, a classe base onde ele é a subclasse) o alarga; nos dois casos,
+     * `compilar()` recomeça (`TipoDeParametroInferido`). Argumentos sem tipo próprio
+     * (`nulo`, `[]`, `{}`) não definem o tipo. Devolve falso quando algum parâmetro ainda
+     * não tem tipo: a chamada não pode ser emitida, e a tentativa não chega ao fim
+     * (`recusarParametrosSemTipoIndefinidos`). `descricao` diz o que é chamado, como nas
+     * demais mensagens de argumento (`da função 'f'`).
+     */
+    protected conferirParametrosSemTipo(argumentos: any[], parametros: ParametroCompilado[], descricao: string): boolean {
+        let completo = true;
+        parametros.forEach((parametro, indice) => {
+            if (!parametro.semTipo) return;
+
+            const argumento = argumentos[indice];
+            const tipoArgumento =
+                this.ehVetorSemTipo(argumento) || this.ehDicionarioVazio(argumento)
+                    ? 'nulo'
+                    : this.resolverTipoConstruto(argumento);
+            if (tipoArgumento === 'nulo') {
+                this.parametrosComArgumentoSemTipo.add(parametro.semTipo.no);
+                if (parametro.tipoDelegua === undefined) completo = false;
+                return;
+            }
+
+            if (tipoArgumento === 'vazio') {
+                throw new ErroCompilador(`Argumento ${indice + 1} ${descricao} não tem valor (recebeu 'vazio').`);
+            }
+
+            if (parametro.tipoDelegua === undefined || (
+                !this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua) &&
+                this.tipoAtribuivel(parametro.tipoDelegua, tipoArgumento)
+            )) {
+                throw new TipoDeParametroInferido(parametro.semTipo.no, tipoArgumento);
+            }
+
+            if (!this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua)) {
+                throw new ErroCompilador(
+                    `Argumento ${indice + 1} ${descricao} é '${tipoArgumento}', mas o parâmetro '${parametro.nome}' ` +
+                        `não tem tipo explícito e recebe '${parametro.tipoDelegua}' em outra chamada; declare o tipo do parâmetro.`
+                );
+            }
+        });
+        return completo;
     }
 
     // Emite um valor para um lugar do tipo esperado: promove `inteiro` a `numero` e cria

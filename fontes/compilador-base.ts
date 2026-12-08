@@ -41,14 +41,31 @@ export function anotarLinha(erro: unknown, no: any): unknown {
 }
 
 /**
- * Sinal interno, não um erro para o usuário: uma `var` sem tipo, inferida `inteiro`,
- * recebeu um `numero`. No interpretador, essa variável guarda números quaisquer; aqui ela
- * passa a ser `numero` desde a declaração, e `compilar()` recomeça a geração do código.
+ * Sinal interno, não um erro para o usuário: a geração do código descobriu o tipo de algo
+ * que já foi (ou seria) compilado com outro tipo. `compilar()` aplica a descoberta, que
+ * vale para as tentativas seguintes, e recomeça a geração do código.
  */
-export class AlargamentoDeVariavel extends Error {
+export abstract class Recompilacao extends Error {}
+
+/**
+ * Uma `var` sem tipo, inferida `inteiro`, recebeu um `numero`. No interpretador, essa
+ * variável guarda números quaisquer; aqui ela passa a ser `numero` desde a declaração.
+ */
+export class AlargamentoDeVariavel extends Recompilacao {
     constructor(readonly declaracao: Var | Const, readonly global: boolean) {
         super(`Variável '${declaracao.simbolo.lexema}' alargada para 'numero'.`);
         this.name = 'AlargamentoDeVariavel';
+    }
+}
+
+/**
+ * Uma chamada definiu o tipo de um parâmetro sem tipo explícito (o primeiro argumento de
+ * tipo conhecido) ou o alargou (`inteiro` para `numero`, subclasse para a classe base).
+ */
+export class TipoDeParametroInferido extends Recompilacao {
+    constructor(readonly parametro: object, readonly tipo: string) {
+        super(`Parâmetro sem tipo inferido como '${tipo}'.`);
+        this.name = 'TipoDeParametroInferido';
     }
 }
 
@@ -111,6 +128,13 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     // `AlargamentoDeVariavel`).
     protected declaracoesAlargadas: Set<Var | Const>;
     protected globaisAlargadas: Set<string>;
+    // Tipos dos parâmetros sem tipo explícito, definidos pelos argumentos das chamadas e
+    // indexados pelo parâmetro na árvore do parser. Também valem para todas as tentativas
+    // de um `compilar()` (ver `TipoDeParametroInferido`).
+    protected tiposDeParametros: Map<object, string>;
+    // Parâmetros sem tipo que receberam, na tentativa atual, um argumento sem tipo próprio
+    // (`nulo`, `[]`, `{}`), para a mensagem de erro quando nenhuma chamada define o tipo.
+    protected parametrosComArgumentoSemTipo: Set<object>;
 
     protected calcularLimitePilha(): number {
         // Cada instrução que aumenta a pilha acrescenta no máximo um valor.
