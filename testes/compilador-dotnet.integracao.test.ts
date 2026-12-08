@@ -682,6 +682,24 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva(caixa.itens.tamanho())',
         ],
     ],
+    [
+        'Comparação de ordem entre textos',
+        [
+            'escreva("a" < "b")',
+            'escreva("b" <= "a")',
+            'escreva("abc" > "abd")',
+            'escreva("Z" < "a")',
+            'escreva("á" > "b")',
+            'escreva("10" < "9")',
+            'escreva("a" >= "a")',
+            'escreva("ab" > "a")',
+            'escreva("" < "a")',
+            'var nomes = ["Carla", "ana", "Bruno"]',
+            'var menor = nomes[0]',
+            'para cada nome em nomes { se (nome < menor) { menor = nome } }',
+            'escreva(menor)',
+        ],
+    ],
 ];
 
 testarComIlasm.each(casosComparadosComInterpretador)('%s', async (_nome, codigo) => {

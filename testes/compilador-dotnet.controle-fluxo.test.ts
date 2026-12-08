@@ -1749,4 +1749,24 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'Vetor vazio requer um tipo conhecido nesta fase do compilador'
         );
     });
+
+    it.each([
+        ['<', 'clt'],
+        ['>', 'cgt'],
+        ['<=', 'cgt\n    ldc.i4.0\n    ceq'],
+        ['>=', 'clt\n    ldc.i4.0\n    ceq'],
+    ])('Comparação %s entre textos usa String.CompareOrdinal', async (operador, instrucoes) => {
+        const resultado = await new CompiladorDotnet().compilar([`escreva("a" ${operador} "b")`]);
+
+        expect(resultado).toContain(
+            `ldstr "a"\n    ldstr "b"\n    call int32 [mscorlib]System.String::CompareOrdinal(string, string)\n    ldc.i4.0\n    ${instrucoes}\n`
+        );
+    });
+
+    it('Comparação de ordem entre texto e número falha na compilação', async () => {
+        // Com um literal numérico, o próprio parser de Delégua recusa a comparação.
+        await expect(new CompiladorDotnet().compilar(['funcao n(): inteiro { retorna 1 }', 'escreva("a" < n())'])).rejects.toThrow(
+            "Comparação '<' não implementada para 'texto' e 'inteiro'."
+        );
+    });
 });

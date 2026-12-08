@@ -817,6 +817,28 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             return;
         }
 
+        // Ordem entre textos: o interpretador compara como o JavaScript, unidade UTF-16 a
+        // unidade UTF-16, que é o que `String.CompareOrdinal` faz.
+        if (['MAIOR', 'MAIOR_IGUAL', 'MENOR', 'MENOR_IGUAL'].includes(tipoComparacao) && tipoEsquerdo === 'texto' && tipoDireito === 'texto') {
+            await expressao.esquerda.aceitar(this as any);
+            await expressao.direita.aceitar(this as any);
+            this.instrucoes.push('call int32 [mscorlib]System.String::CompareOrdinal(string, string)', 'ldc.i4.0');
+            switch (tipoComparacao) {
+                case 'MAIOR':
+                    this.instrucoes.push('cgt');
+                    return;
+                case 'MAIOR_IGUAL':
+                    this.instrucoes.push('clt', 'ldc.i4.0', 'ceq');
+                    return;
+                case 'MENOR':
+                    this.instrucoes.push('clt');
+                    return;
+                case 'MENOR_IGUAL':
+                    this.instrucoes.push('cgt', 'ldc.i4.0', 'ceq');
+                    return;
+            }
+        }
+
         if ((tipoComparacao === 'IGUAL_IGUAL' || tipoComparacao === 'DIFERENTE') && tipoEsquerdo === 'logico' && tipoDireito === 'logico') {
             await expressao.esquerda.aceitar(this as any);
             await expressao.direita.aceitar(this as any);
