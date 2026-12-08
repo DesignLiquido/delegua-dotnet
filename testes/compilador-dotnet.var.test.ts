@@ -84,6 +84,42 @@ describe('CompiladorDotnet - Var', () => {
         expect(resultado).toContain('.locals init (int32 V_0)');
     });
 
+    it('Redeclaração de var de topo usada em função reaproveita o campo estático', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var x = 1',
+            'funcao f(): inteiro { retorna x }',
+            'escreva(f())',
+            'var x = 2',
+            'var x: inteiro',
+        ]);
+
+        expect(resultado.match(/\.field/g)).toHaveLength(1);
+        expect(resultado).toMatch(/ldc\.i4 2\s+stsfld int32 'global_x'\s+ldc\.i4\.0\s+stsfld int32 'global_x'/);
+    });
+
+    it('Redeclaração de var de topo com chave ausente reaproveita o campo de presença', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var d = { "a": 1 }',
+            'var x = 1',
+            'funcao f() { escreva(x) }',
+            'var x = d["b"]',
+        ]);
+
+        expect(resultado.match(/\.field public static bool 'global_x_presente'/g)).toHaveLength(1);
+        expect(resultado).toMatch(/\.entrypoint[\s\S]*?ldc\.i4\.1\s+stsfld bool 'global_x_presente'/);
+    });
+
+    it('Redeclaração de var de topo usada em função com outro tipo falha na compilação com a linha', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['var x = 1', 'funcao f(): inteiro { retorna x }', 'var x = "a"'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 3,
+            message:
+                "Variável 'x' é usada em funções ou métodos e não pode ser redeclarada com outro tipo ('texto'; era 'inteiro') nesta fase do compilador.",
+        });
+    });
+
     it('Var de bloco com o nome de uma variável usada em função continua local', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([

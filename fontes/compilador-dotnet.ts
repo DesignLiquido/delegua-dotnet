@@ -300,6 +300,14 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     private montarModulo(): string {
+        // O campo de presença de uma global começa "presente": só uma declaração que lê
+        // chave ausente o desliga, e a primeira declaração do nome pode não ser dessas.
+        for (const global of this.globais.values()) {
+            if (global.presenca) {
+                this.instrucoes.unshift('ldc.i4.1', `stsfld ${global.presenca.tipoCil} ${global.presenca.nomeCampo}`);
+            }
+        }
+
         const locaisOrdenados = [...this.locaisDeclarados, ...this.locaisTemporarios].sort((a, b) => a.indice - b.indice);
         const locais = locaisOrdenados.map((v) => `${v.tipoCil} V_${v.indice}`).join(', ');
         const linhaLocais = locais ? `    .locals init (${locais})\n` : '';
@@ -1695,11 +1703,13 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         const global = this.declaracoesGlobais.has(declaracao);
+        // Uma redeclaração de topo reaproveita o campo (e o de presença) da anterior.
+        const presencaGlobalAnterior = global ? this.globalRedeclarada(declaracao, tipoDelegua)?.presenca : undefined;
         const opcional = await this.emitirLeituraOpcional(declaracao.inicializador);
         let presenca: VariavelLocal | undefined;
         if (opcional) {
             presenca = global
-                ? this.criarCampoGlobal(`${declaracao.simbolo.lexema}_presente`, 'logico')
+                ? presencaGlobalAnterior ?? this.criarCampoGlobal(`${declaracao.simbolo.lexema}_presente`, 'logico')
                 : this.reservarLocalTemporario('logico');
             this.emitirArmazenamentoVariavel(presenca);
             this.emitirCarregamentoVariavel(opcional);
@@ -1708,6 +1718,11 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             }
         } else {
             await this.emitirConstrutoParaTipoEsperado(declaracao.inicializador, tipoDelegua);
+            presenca = presencaGlobalAnterior;
+            if (presenca) {
+                this.instrucoes.push('ldc.i4.1');
+                this.emitirArmazenamentoVariavel(presenca);
+            }
         }
 
         const variavel = this.declararVariavel(declaracao, tipoDelegua);
@@ -1730,7 +1745,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         const nome = declaracao.simbolo.lexema;
         const constante = declaracao instanceof Const;
         if (this.declaracoesGlobais.has(declaracao)) {
-            const variavel = this.criarCampoGlobal(nome, tipoDelegua);
+            const variavel = this.globalRedeclarada(declaracao, tipoDelegua) ?? this.criarCampoGlobal(nome, tipoDelegua);
             variavel.constante = constante;
             this.globais.set(nome, variavel);
             this.variaveis.set(nome, variavel);
@@ -1755,7 +1770,26 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
     }
 
-    // Cria um campo estático com nome único; uma redeclaração ganha um campo novo.
+    /**
+     * Campo de uma `var` de topo já declarada com o mesmo nome. A redeclaração usa o mesmo
+     * campo: as funções o leem durante toda a execução, e o interpretador as faz ver o
+     * valor da declaração mais recente no momento da chamada. Com outro tipo, a função
+     * não teria como ler os dois valores, e a redeclaração é recusada.
+     */
+    private globalRedeclarada(declaracao: Var | Const, tipoDelegua: string): VariavelLocal | undefined {
+        const nome = declaracao.simbolo.lexema;
+        const anterior = this.globais.get(nome);
+        if (anterior && anterior.tipoDelegua !== tipoDelegua) {
+            throw new ErroCompilador(
+                `Variável '${nome}' é usada em funções ou métodos e não pode ser redeclarada com outro tipo ` +
+                    `('${tipoDelegua}'; era '${anterior.tipoDelegua}') nesta fase do compilador.`,
+                declaracao.linha
+            );
+        }
+        return anterior;
+    }
+
+    // Cria um campo estático com nome único (`global_x_presente` não colide com `global_x`).
     private criarCampoGlobal(nome: string, tipoDelegua: string): VariavelLocal {
         const nomesUsados = new Set(this.camposGlobais.map((campo) => campo.nomeCampo));
         let nomeCampo = `'global_${nome}'`;
@@ -1806,7 +1840,8 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     // O `.locals init` zera o local, e o campo estático também começa zerado:
-    // a variável começa com o valor padrão do tipo no .NET.
+    // a variável começa com o valor padrão do tipo no .NET. A redeclaração de uma
+    // global reaproveita o campo, que então é zerado aqui.
     private declararVariavelSemValor(declaracao: Var | Const): void {
         const nome = declaracao.simbolo.lexema;
         const tipoDelegua = declaracao.tipoExplicito ? this.normalizarTipo(declaracao.tipo) : 'qualquer';
@@ -1817,7 +1852,19 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             );
         }
 
-        this.declararVariavel(declaracao, tipoDelegua);
+        const redeclarada = this.declaracoesGlobais.has(declaracao) && this.globalRedeclarada(declaracao, tipoDelegua);
+        const variavel = this.declararVariavel(declaracao, tipoDelegua);
+        if (redeclarada) {
+            const tipoCil = variavel.tipoCil;
+            this.instrucoes.push(
+                tipoCil === 'int32' || tipoCil === 'bool' ? 'ldc.i4.0' : tipoCil === 'float64' ? 'ldc.r8 0.0' : 'ldnull'
+            );
+            this.emitirArmazenamentoVariavel(variavel);
+            if (variavel.presenca) {
+                this.instrucoes.push('ldc.i4.1');
+                this.emitirArmazenamentoVariavel(variavel.presenca);
+            }
+        }
     }
 
     /**
