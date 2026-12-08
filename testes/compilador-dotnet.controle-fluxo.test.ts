@@ -1696,7 +1696,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'em construto sem suporte',
             ['escreva(1)', 'var n = nulo'],
             2,
-            "Variável 'n' declarada com nulo requer tipo explícito nesta fase do compilador, como em `var n: texto = nulo`.",
+            "Variável 'n' recebe nulo sem tipo explícito e sem atribuição posterior que defina o tipo; declare o tipo, como em `var n: texto = nulo`.",
         ],
     ])('Erro do gerador %s sai com a linha do construto', async (_onde, codigo, linha, mensagem) => {
         await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
@@ -2320,6 +2320,29 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toMatch(/ldloc 2\s+ldc\.i4\.0\s+ceq\s+brtrue/);
     });
 
+    it('Variável declarada com nulo sem tipo assume o tipo da primeira atribuição', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var x = nulo',
+            'escreva(x)',
+            'x = 5',
+            'var t = nulo',
+            't = "a"',
+        ]);
+
+        expect(resultado).toContain('.locals init (int32 V_0, bool V_1, string V_2)');
+        expect(resultado).toMatch(/saida_configurada:\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4\.0\s+stloc 1\s+ldloc 1\s+brtrue/);
+        expect(resultado).toMatch(/ldc\.i4 5\s+ldc\.i4\.1\s+stloc 1\s+stloc 0\s+ldnull\s+stloc 2\s+ldstr "a"\s+stloc 2/);
+        expect(resultado).not.toContain('// nulo');
+    });
+
+    it('Variável global declarada com nulo sem tipo assume o tipo da atribuição numa função', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var x = nulo', 'funcao f() {', '    x = "oi"', '}', 'escreva(x)']);
+
+        expect(resultado).toContain(".field public static string 'global_x'");
+        expect(resultado).toMatch(/ldnull\s+stsfld string 'global_x'/);
+        expect(resultado).toMatch(/ldstr "oi"\s+stsfld string 'global_x'/);
+    });
+
     it('Propriedade de texto declarada começa com o texto vazio no construtor', async () => {
         const resultado = await new CompiladorDotnet().compilar([
             'classe P { nome: texto',
@@ -2348,6 +2371,28 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         [['var n: inteiro = 3', 'n = nulo'], 2, "Variável 'n' é do tipo 'inteiro' e não pode receber um valor do tipo 'nulo'."],
         [['var n = 1', 'var m = n = nulo'], 2, "Nulo como valor do tipo 'inteiro' só é suportado em variáveis nesta fase do compilador."],
         [['escreva(nulo + 1)'], 1, "Operador '+' requer operandos numéricos, mas recebeu 'nulo' e 'inteiro'."],
+        [
+            ['escreva(1)', 'var x = nulo', 'escreva(x)'],
+            2,
+            "Variável 'x' recebe nulo sem tipo explícito e sem atribuição posterior que defina o tipo; declare o tipo, como em `var x: texto = nulo`.",
+        ],
+        [['var x = nulo', 'x = 5', 'x = "a"'], 3, "Não pode atribuir valor do tipo 'texto' à variável 'x' do tipo 'inteiro'."],
+        [
+            ['var y = nulo', 'funcao f(s: texto) {', '    y = s', '}', 'escreva(y)'],
+            5,
+            "Não foi possível deduzir o tipo da variável 'y' pela atribuição da linha 3; declare o tipo, como em `var y: texto = nulo`.",
+        ],
+        [
+            ['var r = nulo', 'escreva(r)', 'para (var i = 0; i < 2; i++) {', '    r = i', '}'],
+            2,
+            "Não foi possível deduzir o tipo da variável 'r' pela atribuição da linha 4; declare o tipo, como em `var r: texto = nulo`.",
+        ],
+        [
+            ['var x = nulo', 'x = [x]'],
+            2,
+            "Não foi possível deduzir o tipo da variável 'x' pela atribuição da linha 2; declare o tipo, como em `var x: texto = nulo`.",
+        ],
+        [['var a = verdadeiro ? nulo : nulo'], 1, "Variável 'a' declarada com nulo requer tipo explícito nesta fase do compilador, como em `var a: texto = nulo`."],
     ])('Nulo sem suporte em %j falha na compilação com a linha', async (codigo, linha, mensagem) => {
         await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
             name: 'ErroCompilador',

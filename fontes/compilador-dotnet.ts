@@ -72,6 +72,10 @@ const PROLOGO_SAIDA_UTF8 = [
  * (ver `VisitanteBaseNaoImplementado`).
  */
 export class CompiladorDotnet extends CompiladorExpressoes {
+    // `var x = nulo` sem tipo e a primeira atribuição a `x` (ver `marcarPrimeirasAtribuicoesDeNulo`).
+    private primeiraAtribuicaoDeNulo: Map<Var | Const, Atribuir>;
+    private proximoMarcadorNulo: number;
+
     constructor() {
         super();
         this.lexador = new Lexador();
@@ -133,6 +137,8 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.globais = new Map();
         this.camposGlobais = [];
         this.nomesQueRecebemNulo = new Set();
+        this.primeiraAtribuicaoDeNulo = new Map();
+        this.proximoMarcadorNulo = 0;
 
         const declaracoes = await this.analisarCodigo(codigo);
 
@@ -152,6 +158,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
 
         this.marcarVariaveisGlobais(declaracoes);
         this.marcarVariaveisQueRecebemNulo(declaracoes);
+        this.marcarPrimeirasAtribuicoesDeNulo(declaracoes);
 
         // Funções e classes são compiladas depois do código de topo, quando todas as
         // variáveis globais e seus tipos já estão registrados.
@@ -491,6 +498,11 @@ ${metodo.corpo}`).join('') +
             return;
         }
 
+        if (this.ehDeclaracaoNulaSemTipo(declaracao)) {
+            this.declararVariavelNulaSemTipo(declaracao);
+            return;
+        }
+
         // `declaracao.tipo` é preenchido pelo parser a partir do tipo do inicializador
         // quando não há anotação explícita — e sofre da mesma generalização de
         // 'número' descrita em `resolverTipoConstruto`. Só confia nele quando o
@@ -703,6 +715,180 @@ ${metodo.corpo}`).join('') +
                     mudou = true;
                 }
             }
+        }
+    }
+
+    // `var x = nulo` (ou `const`) sem tipo explícito.
+    private ehDeclaracaoNulaSemTipo(no: any): boolean {
+        return (no instanceof Var || no instanceof Const) && !no.tipoExplicito && this.ehLiteralNulo(no.inicializador);
+    }
+
+    private ehLiteralNulo(construto: any): boolean {
+        while (construto instanceof Agrupamento) construto = (construto as any).expressao;
+        return construto instanceof Literal && construto.valor === null;
+    }
+
+    /**
+     * Para cada `var x = nulo` sem tipo, acha a primeira atribuição de um valor (não nulo)
+     * a `x` na ordem do código, entre as declarações seguintes do mesmo bloco, inclusive em
+     * blocos aninhados e, para variável de topo, em funções e classes (as declaradas antes
+     * dela entram por último). Uma redeclaração de `x` esconde a variável até o fim do
+     * bloco, e um parâmetro ou variável de `para cada` chamado `x`, no corpo deles.
+     */
+    private marcarPrimeirasAtribuicoesDeNulo(declaracoes: Declaracao[]): void {
+        const buscar = (no: any, nome: string, visitados: Set<any>): Atribuir | undefined => {
+            if (!no || typeof no !== 'object' || visitados.has(no)) return undefined;
+            visitados.add(no);
+            if (Array.isArray(no)) {
+                for (const item of no) {
+                    const atribuicao = buscar(item, nome, visitados);
+                    if (atribuicao) return atribuicao;
+                    if ((item instanceof Var || item instanceof Const) && item.simbolo.lexema === nome) return undefined;
+                }
+                return undefined;
+            }
+
+            if (no instanceof Atribuir && no.alvo instanceof Variavel && no.alvo.simbolo.lexema === nome && !no.indice && !this.ehLiteralNulo(no.valor)) {
+                return no;
+            }
+            if (no instanceof FuncaoDeclaracao && no.funcao.parametros.some((parametro: any) => parametro.nome.lexema === nome)) {
+                return undefined;
+            }
+            if (no instanceof ParaCada && (no.variavelIteracao as any)?.simbolo?.lexema === nome) {
+                return undefined;
+            }
+
+            for (const valor of Object.values(no)) {
+                const atribuicao = buscar(valor, nome, visitados);
+                if (atribuicao) return atribuicao;
+            }
+            return undefined;
+        };
+
+        const percorrer = (no: any, visitados: Set<any>): void => {
+            if (!no || typeof no !== 'object' || visitados.has(no)) return;
+            visitados.add(no);
+            if (Array.isArray(no)) {
+                no.forEach((item, posicao) => {
+                    if (!this.ehDeclaracaoNulaSemTipo(item)) return;
+                    const nome = item.simbolo.lexema;
+                    const funcoesAnteriores = no === declaracoes
+                        ? no.slice(0, posicao).filter((anterior) => anterior instanceof FuncaoDeclaracao || anterior instanceof Classe)
+                        : [];
+                    const atribuicao =
+                        buscar(no.slice(posicao + 1), nome, new Set()) ?? buscar(funcoesAnteriores, nome, new Set());
+                    if (atribuicao) this.primeiraAtribuicaoDeNulo.set(item, atribuicao);
+                });
+            }
+            for (const valor of Object.values(no)) {
+                percorrer(valor, visitados);
+            }
+        };
+        percorrer(declaracoes, new Set());
+    }
+
+    /**
+     * `var x = nulo` sem tipo: como no interpretador, a variável assume o tipo do primeiro
+     * valor atribuído a ela (`marcarPrimeirasAtribuicoesDeNulo`). O tipo é deduzido no
+     * primeiro uso da variável que o exige (em geral, essa atribuição), com o escopo desse
+     * ponto: por isso a atribuição pode usar variáveis declaradas depois de `x`. Até lá, a
+     * declaração deixa um marcador nas instruções, trocado depois pelo valor nulo do tipo
+     * (`ldnull`, ou o valor padrão com a presença desligada).
+     */
+    private declararVariavelNulaSemTipo(declaracao: Var | Const): void {
+        const nome = declaracao.simbolo.lexema;
+        const atribuicao = this.primeiraAtribuicaoDeNulo.get(declaracao);
+        const exemplo = `declare o tipo, como em \`var ${nome}: texto = nulo\``;
+        const global = this.declaracoesGlobais.has(declaracao);
+        const anterior = global ? this.globais.get(nome) : undefined;
+        if (!atribuicao && !anterior) {
+            throw new ErroCompilador(
+                `Variável '${nome}' recebe nulo sem tipo explícito e sem atribuição posterior que defina o tipo; ${exemplo}.`,
+                declaracao.linha
+            );
+        }
+
+        const local = (anterior ?? {
+            indice: global ? -1 : this.proximoIndiceLocal++,
+            armazenamento: global ? 'global' : 'local',
+        }) as VariavelLocal;
+        local.constante = declaracao instanceof Const;
+        local.tipoExplicito = false;
+        if (global) {
+            this.globais.set(nome, local);
+            this.variaveis.set(nome, local);
+        } else {
+            this.declararLocal(nome, local);
+        }
+
+        const marcador = `// nulo de '${nome}' (${this.proximoMarcadorNulo++})`;
+        const instrucoesDeclaracao = this.instrucoes;
+        instrucoesDeclaracao.push(marcador);
+
+        // A redeclaração de uma global já tipada só precisa do valor nulo.
+        const trocarMarcador = () => {
+            const instrucoes = [instrucaoValorPadrao(local.tipoCil), this.instrucaoArmazenamentoVariavel(local)];
+            if (local.presenca) {
+                instrucoes.push('ldc.i4.0', this.instrucaoArmazenamentoVariavel(local.presenca));
+            }
+            instrucoesDeclaracao.splice(instrucoesDeclaracao.indexOf(marcador), 1, ...instrucoes);
+        };
+        if (anterior) {
+            if (tipoGuardaNuloEmPresenca(anterior.tipoDelegua) && !anterior.presenca) {
+                anterior.presenca = this.criarCampoGlobal(`${nome}_presente`, 'logico');
+            }
+            trocarMarcador();
+            return;
+        }
+
+        let deduzindo = false;
+        const fixarTipo = (): void => {
+            if (deduzindo) {
+                throw new ErroCompilador(
+                    `Não foi possível deduzir o tipo da variável '${nome}' pela atribuição da linha ${atribuicao.linha}; ${exemplo}.`
+                );
+            }
+
+            deduzindo = true;
+            let tipo: string;
+            try {
+                tipo = this.resolverTipoConstruto(atribuicao.valor);
+            } catch {
+                tipo = undefined;
+            } finally {
+                deduzindo = false;
+            }
+            if (!tipo || tipo === 'nulo' || tipo === 'vazio') {
+                throw new ErroCompilador(
+                    `Não foi possível deduzir o tipo da variável '${nome}' pela atribuição da linha ${atribuicao.linha}; ${exemplo}.`
+                );
+            }
+
+            const tipoCil = this.mapearTipoCil(tipo);
+            if (global) {
+                local.nomeCampo = this.criarCampoGlobal(nome, tipo).nomeCampo;
+                this.camposGlobais[this.camposGlobais.length - 1] = local;
+            }
+            const presenca = tipoGuardaNuloEmPresenca(tipo)
+                ? global
+                    ? this.criarCampoGlobal(`${nome}_presente`, 'logico')
+                    : this.reservarLocalTemporario('logico')
+                : undefined;
+            for (const [campo, valor] of [['tipoDelegua', tipo], ['tipoCil', tipoCil], ['presenca', presenca]] as const) {
+                Object.defineProperty(local, campo, { value: valor, writable: true, enumerable: true, configurable: true });
+            }
+            trocarMarcador();
+        };
+
+        for (const campo of ['tipoDelegua', 'tipoCil', 'presenca']) {
+            Object.defineProperty(local, campo, {
+                get: () => {
+                    fixarTipo();
+                    return (local as any)[campo];
+                },
+                enumerable: true,
+                configurable: true,
+            });
         }
     }
 
