@@ -587,6 +587,29 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva(b)',
         ],
     ],
+    [
+        'Fazer enquanto executa o corpo antes de testar a condição',
+        [
+            'var i = 5',
+            'fazer { escreva(i)',
+            ' i++ } enquanto (i < 3)',
+            'i = 0',
+            'fazer { i++',
+            ' se (i == 2) { continua }',
+            ' se (i == 4) { sustar }',
+            ' escreva(i) } enquanto (i < 10)',
+            'escreva(i)',
+            'var n = 0',
+            'fazer { var t = n * 2',
+            ' escreva(t)',
+            ' n += 1 } enquanto (n < 2 e verdadeiro)',
+            'funcao contar(limite: inteiro): inteiro { var total = 0',
+            ' fazer { total += limite',
+            '  limite-- } enquanto (limite > 0)',
+            ' retorna total }',
+            'escreva(contar(3))',
+        ],
+    ],
 ];
 
 testarComIlasm.each(casosComparadosComInterpretador)('%s', async (_nome, codigo) => {

@@ -21,6 +21,7 @@ import {
     Escreva,
     Expressao,
     Falhar,
+    Fazer,
     FormatacaoEscrita,
     FuncaoDeclaracao,
     Isto,
@@ -3855,6 +3856,26 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         this.instrucoes.push(`br ${rotuloInicio}`);
+        this.emitirRotulo(rotuloFim);
+    }
+
+    // `fazer { ... } enquanto (condição)`: o corpo roda antes do primeiro teste, e
+    // `continua` salta para o teste da condição, como no interpretador.
+    async visitarDeclaracaoFazer(declaracao: Fazer): Promise<any> {
+        const rotuloInicio = this.gerarRotulo();
+        const rotuloCondicao = this.gerarRotulo();
+        const rotuloFim = this.gerarRotulo();
+
+        this.emitirRotulo(rotuloInicio);
+        this.pilhaRotulosLoop.push({ continua: rotuloCondicao, sustar: rotuloFim });
+        try {
+            await declaracao.caminhoFazer.aceitar(this as any);
+        } finally {
+            this.pilhaRotulosLoop.pop();
+        }
+
+        this.emitirRotulo(rotuloCondicao);
+        await this.emitirSaltoCondicional(declaracao.condicaoEnquanto, rotuloInicio, true);
         this.emitirRotulo(rotuloFim);
     }
 

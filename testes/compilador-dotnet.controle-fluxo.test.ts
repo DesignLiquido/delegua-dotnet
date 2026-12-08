@@ -1586,4 +1586,28 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('stloc 1');
     });
-});
+
+    it('Fazer enquanto testa a condição depois do corpo e volta com brtrue', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var i = 0', 'fazer { i++ } enquanto (i < 3)']);
+
+        expect(resultado).toMatch(
+            /(IL_\d{4}):\n {4}ldloc 0\n {4}dup\n {4}ldc\.i4\.1\n {4}add\n {4}stloc 0\n {4}pop\n {4}IL_\d{4}:\n {4}ldloc 0\n {4}ldc\.i4 3\n {4}clt\n {4}brtrue \1\n/
+        );
+    });
+
+    it('Continua em fazer salta para a condição e sustar para o fim', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var i = 0',
+            'fazer { i++',
+            ' se (i == 2) { continua }',
+            ' se (i == 4) { sustar } } enquanto (i < 10)',
+        ]);
+        const rotulos = [...resultado.matchAll(/ {4}(IL_\d{4}):/g)].map((m) => m[1]);
+        const [inicio] = rotulos;
+        const condicao = resultado.match(/ {4}(IL_\d{4}):\n {4}ldloc 0\n {4}ldc\.i4 10/)?.[1];
+        const fim = rotulos[rotulos.length - 1];
+
+        expect(resultado).toContain(`brtrue ${inicio}`);
+        expect(resultado).toContain(`br ${condicao}`);
+        expect(resultado).toContain(`br ${fim}`);
+    });});
