@@ -112,6 +112,17 @@ const MAPA_TIPOS_CIL: Record<string, string> = {
 const TIPO_LISTA_CIL = 'class [mscorlib]System.Collections.Generic.List`1';
 const TIPO_DICIONARIO_CIL = 'class [mscorlib]System.Collections.Generic.Dictionary`2';
 
+// Operador aritmético de cada atribuição composta (`x += 1` equivale a `x = x + 1`).
+// `**=` não existe: o parser de Delégua recusa.
+const OPERADORES_COMPOSTOS: Record<string, string> = {
+    MAIS_IGUAL: 'ADICAO',
+    MENOS_IGUAL: 'SUBTRACAO',
+    MULTIPLICACAO_IGUAL: 'MULTIPLICACAO',
+    DIVISAO_IGUAL: 'DIVISAO',
+    MODULO_IGUAL: 'MODULO',
+    DIVISAO_INTEIRA_IGUAL: 'DIVISAO_INTEIRA',
+};
+
 // A mesma expressão regular que o interpretador de Delégua usa para achar `${...}` em textos.
 const REGEX_INTERPOLACAO = /\${(.*?)}/;
 
@@ -1195,6 +1206,11 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             return local.tipoDelegua;
         }
         if (construto instanceof Atribuir) {
+            const desdobrada = this.desdobrarAtribuicao(construto);
+            if (desdobrada !== construto) {
+                return this.resolverTipoConstruto(desdobrada);
+            }
+
             if (!(construto.alvo instanceof Variavel)) {
                 throw new ErroCompilador('Atribuição suportada apenas para variáveis locais.');
             }
@@ -1524,9 +1540,14 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         // quando não há anotação explícita — e sofre da mesma generalização de
         // 'número' descrita em `resolverTipoConstruto`. Só confia nele quando o
         // usuário anotou o tipo explicitamente (`var x: inteiro = 10`).
-        const tipoDelegua = declaracao.tipoExplicito
-            ? this.normalizarTipo(declaracao.tipo)
-            : this.resolverTipoConstruto(declaracao.inicializador);
+        const tipoInicializador = this.resolverTipoConstruto(declaracao.inicializador);
+        const tipoDelegua = declaracao.tipoExplicito ? this.normalizarTipo(declaracao.tipo) : tipoInicializador;
+        if (!this.tipoAtribuivel(tipoInicializador, tipoDelegua)) {
+            throw new ErroCompilador(
+                `Variável '${declaracao.simbolo.lexema}' é '${tipoDelegua}', mas recebeu '${tipoInicializador}'.`,
+                declaracao.linha
+            );
+        }
 
         const global = this.declaracoesGlobais.has(declaracao);
         const opcional = await this.emitirLeituraOpcional(declaracao.inicializador);
@@ -1541,7 +1562,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 this.instrucoes.push('conv.r8');
             }
         } else {
-            await declaracao.inicializador.aceitar(this as any);
+            await this.emitirConstrutoParaTipoEsperado(declaracao.inicializador, tipoDelegua);
         }
 
         const variavel = this.declararVariavel(declaracao, tipoDelegua);
@@ -2132,12 +2153,100 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 }
 
                 return 'logico';
+            case 'INCREMENTAR':
+            case 'DECREMENTAR':
+                return this.emitirIncremento(expressao, tipoOperando);
             default:
                 throw new ErroCompilador(`Operador unário '${expressao.operador.lexema}' não implementado.`);
         }
     }
 
+    /**
+     * `x++`, `x--`, `++x` e `--x`. Atualiza a variável e deixa na pilha o valor de antes
+     * (forma pós-fixa) ou o de depois (prefixa); numa declaração de expressão esse valor
+     * é descartado com `pop`. Só aceita variáveis: o interpretador não altera elementos
+     * de vetor nem propriedades com `++`.
+     */
+    private emitirIncremento(expressao: Unario, tipoOperando: string): string {
+        const lexema = expressao.operador.lexema;
+        if (!(expressao.operando instanceof Variavel)) {
+            throw new ErroCompilador(
+                `Operador '${lexema}' suportado apenas em variáveis nesta fase do compilador.`,
+                expressao.linha
+            );
+        }
+
+        const nome = expressao.operando.simbolo.lexema;
+        const local = this.variaveis.get(nome);
+        if (!local) throw new ErroCompilador(`Variável '${nome}' não declarada.`, expressao.linha);
+        if (!this.tipoEhNumerico(tipoOperando)) {
+            throw new ErroCompilador(`Operador '${lexema}' requer variável numérica, mas '${nome}' é '${tipoOperando}'.`, expressao.linha);
+        }
+
+        const posFixo = (expressao as any).incidenciaOperador === 'DEPOIS';
+        this.emitirCarregamentoVariavel(local);
+        if (posFixo) this.instrucoes.push('dup');
+        this.instrucoes.push(tipoOperando === 'numero' ? 'ldc.r8 1.0' : 'ldc.i4.1');
+        this.instrucoes.push(expressao.operador.tipo === 'INCREMENTAR' ? 'add' : 'sub');
+        if (!posFixo) this.instrucoes.push('dup');
+        this.emitirArmazenamentoVariavel(local);
+        if (local.presenca) {
+            this.instrucoes.push('ldc.i4.1');
+            this.emitirArmazenamentoVariavel(local.presenca);
+        }
+
+        return tipoOperando;
+    }
+
+    /**
+     * O parser representa `a op= b` como `Atribuir` cujo valor é um `Binario` com o
+     * operador composto (`MAIS_IGUAL` etc.) e o alvo lido à esquerda. Aqui a atribuição
+     * vira a forma simples equivalente (`a = a op b`), compilada pelos visitantes de
+     * atribuição de sempre: em variável (inclusive global e com local de presença), em
+     * índice ou em propriedade. Como no interpretador, o alvo é avaliado duas vezes.
+     * Devolve a própria expressão quando ela não é composta nem por índice.
+     */
+    private desdobrarAtribuicao(expressao: Atribuir): any {
+        const valor: any = expressao.valor;
+        const operadorBase = valor instanceof Binario ? OPERADORES_COMPOSTOS[valor.operador.tipo] : undefined;
+        if (!operadorBase && !expressao.indice) {
+            return expressao;
+        }
+
+        let novoValor = valor;
+        if (operadorBase) {
+            const tipoAlvo = this.resolverTipoConstruto(valor.esquerda);
+            const tipoDireito = this.resolverTipoConstruto(valor.direita);
+            if (tipoAlvo === 'texto' && (operadorBase !== 'ADICAO' || tipoDireito !== 'texto')) {
+                throw new ErroCompilador(
+                    operadorBase === 'ADICAO'
+                        ? `Operador '+=' não pode concatenar texto com '${tipoDireito}'. Use conversão explícita.`
+                        : `Operador '${valor.operador.lexema}' não pode ser aplicado a um texto.`,
+                    expressao.linha
+                );
+            }
+
+            novoValor = new Binario(valor.hashArquivo, valor.esquerda, { ...valor.operador, tipo: operadorBase }, valor.direita);
+        }
+
+        if (expressao.indice) {
+            return new AtribuicaoPorIndice(expressao.hashArquivo, expressao.linha, expressao.alvo, expressao.indice, novoValor);
+        }
+
+        const alvo: any = expressao.alvo;
+        if (alvo instanceof AcessoMetodoOuPropriedade) {
+            return new DefinirValor(expressao.hashArquivo, expressao.linha, alvo.objeto, alvo.simbolo, novoValor);
+        }
+
+        return new Atribuir(expressao.hashArquivo, expressao.alvo, novoValor);
+    }
+
     async visitarExpressaoDeAtribuicao(expressao: Atribuir): Promise<string> {
+        const desdobrada = this.desdobrarAtribuicao(expressao);
+        if (desdobrada !== expressao) {
+            return desdobrada.aceitar(this as any);
+        }
+
         if (!(expressao.alvo instanceof Variavel)) {
             throw new ErroCompilador('Atribuição suportada apenas para variáveis locais.');
         }

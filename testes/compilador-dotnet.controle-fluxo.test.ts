@@ -1424,4 +1424,121 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('callvirt instance int32 class A::g()');
     });
+
+    it('Incremento pós-fixo em declaração duplica o valor antigo e o descarta', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var x = 1', 'x++']);
+
+        expect(resultado).toContain('    ldloc 0\n    dup\n    ldc.i4.1\n    add\n    stloc 0\n    pop');
+    });
+
+    it('Decremento prefixo deixa o valor novo na pilha', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var x = 1', 'escreva(--x)']);
+
+        expect(resultado).toContain('    ldloc 0\n    ldc.i4.1\n    sub\n    dup\n    stloc 0\n    call void [mscorlib]System.Console::WriteLine(int32)');
+    });
+
+    it('Incremento de numero soma 1.0', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var x = 1.5', 'x++']);
+
+        expect(resultado).toContain('ldc.r8 1.0');
+    });
+
+    it('Incremento de variável de topo dentro de função usa o campo estático', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var contador = 0',
+            'funcao contar(): vazio { contador++ }',
+        ]);
+
+        expect(resultado).toContain("    ldsfld int32 'global_contador'\n    dup\n    ldc.i4.1\n    add\n    stsfld int32 'global_contador'");
+    });
+
+    it('Incremento de parâmetro usa starg', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['funcao f(n: inteiro): inteiro { ++n', ' retorna n }']);
+
+        expect(resultado).toContain('starg 0');
+    });
+
+    it('Incremento em elemento de vetor falha na compilação com a linha', async () => {
+        const erro = await new CompiladorDotnet().compilar(['var v = [1]', '++v[0]']).catch((e) => e);
+
+        expect(erro).toBeInstanceOf(ErroCompilador);
+        expect(erro.message).toBe("Operador '++' suportado apenas em variáveis nesta fase do compilador.");
+        expect(erro.linha).toBe(2);
+    });
+
+    it('Incremento de texto falha na compilação', async () => {
+        await expect(new CompiladorDotnet().compilar(['var t = "a"', 't++'])).rejects.toThrow(
+            "Operador '++' requer variável numérica, mas 't' é 'texto'."
+        );
+    });
+
+    it('Atribuição composta em variável reaproveita a atribuição simples', async () => {
+        const composta = await new CompiladorDotnet().compilar(['var x = 1', 'x += 2', 'x *= 3', 'x %= 4', 'x -= 1']);
+        const simples = await new CompiladorDotnet().compilar(['var x = 1', 'x = x + 2', 'x = x * 3', 'x = x % 4', 'x = x - 1']);
+
+        expect(composta).toBe(simples);
+    });
+
+    it('Atribuição composta em índice e propriedade reaproveita a atribuição simples', async () => {
+        const composta = await new CompiladorDotnet().compilar([
+            'var v = [1, 2]',
+            'v[0] += 2',
+            'var d = { "a": 1.5 }',
+            'd["a"] /= 2',
+            'classe C { n: inteiro }',
+            'var c = C()',
+            'c.n \\= 2',
+        ]);
+        const simples = await new CompiladorDotnet().compilar([
+            'var v = [1, 2]',
+            'v[0] = v[0] + 2',
+            'var d = { "a": 1.5 }',
+            'd["a"] = d["a"] / 2',
+            'classe C { n: inteiro }',
+            'var c = C()',
+            'c.n = c.n \\ 2',
+        ]);
+
+        expect(composta).toBe(simples);
+    });
+
+    it('Atribuição composta de texto concatena', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var t = "a"', 't += "b"']);
+
+        expect(resultado).toContain('call string [mscorlib]System.String::Concat(string, string)');
+    });
+
+    it('Atribuição composta de texto com número falha como no interpretador', async () => {
+        const erro = await new CompiladorDotnet().compilar(['var t = "a"', 't += 1']).catch((e) => e);
+
+        expect(erro).toBeInstanceOf(ErroCompilador);
+        expect(erro.message).toBe("Operador '+=' não pode concatenar texto com 'inteiro'. Use conversão explícita.");
+        expect(erro.linha).toBe(2);
+    });
+
+    it('Outras atribuições compostas em texto falham na compilação', async () => {
+        await expect(new CompiladorDotnet().compilar(['var t = "a"', 't *= "b"'])).rejects.toThrow(
+            "Operador '*=' não pode ser aplicado a um texto."
+        );
+    });
+
+    it('Divisão composta em variável inteira falha na compilação', async () => {
+        await expect(new CompiladorDotnet().compilar(['var x = 7', 'x /= 2'])).rejects.toThrow(
+            "Não pode atribuir valor do tipo 'numero' à variável 'x' do tipo 'inteiro'."
+        );
+    });
+
+    it('Var numero com valor inteiro converte para float64', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var r: numero = 7']);
+
+        expect(resultado).toContain('    ldc.i4 7\n    conv.r8\n    stloc 0');
+    });
+
+    it('Var com valor incompatível com o tipo declarado falha na compilação', async () => {
+        const erro = await new CompiladorDotnet().compilar(['var x: inteiro = "a"']).catch((e) => e);
+
+        expect(erro).toBeInstanceOf(ErroCompilador);
+        expect(erro.message).toBe("Variável 'x' é 'inteiro', mas recebeu 'texto'.");
+        expect(erro.linha).toBe(1);
+    });
 });
