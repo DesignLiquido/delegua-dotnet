@@ -27,12 +27,13 @@ Erros léxicos e sintáticos interrompem a compilação antes da geração do `.
 
 | Recurso | Emissão de CIL |
 | --- | --- |
-| Variáveis e expressões | `var`, inclusive tipada sem valor inicial, atribuição, aritmética básica, comparações, `e`, `ou`, `não` e `escreva` com formatação. Blocos, casos de `escolha` e blocos de `tente` têm escopo próprio. |
-| Controle de fluxo | `se` / `senão`, `enquanto`, `para`, `escolha`, `continua` e `sustar`. |
+| Variáveis e expressões | `var`, inclusive tipada sem valor inicial, `const` (também `constante` e `fixo`), atribuição, atribuição composta (`+=`, `-=`, `*=`, `/=`, `%=`, `\=`), `++` e `--` em variáveis, aritmética com `+`, `-`, `*`, `/`, `%`, `**` e `\` (divisão inteira), comparações, `e`, `ou`, `não`, o ternário `condição ? a : b` e `escreva` com formatação. Blocos, casos de `escolha` e blocos de `tente` têm escopo próprio. Comentários `//` e `/* */` são aceitos. |
+| Controle de fluxo | `se` / `senão`, `enquanto`, `fazer ... enquanto`, `para`, `para cada` (em vetores e textos), `escolha`, `continua` e `sustar`. |
+| Conversões | `texto()`, `inteiro()` e `numero()` entre valores primitivos. |
 | Funções | Funções com parâmetros tipados, chamadas, retornos e recursão. Funções e métodos leem e alteram as variáveis de topo. |
-| Vetores e tuplas | Literais, leitura e atribuição por índice e `tamanho()`. Vetores também aceitam `adicionar()`, `valores()` e intervalos como `v[1:3]`, `v[:3]`, `v[1:]` e `v[:]`. |
+| Vetores e tuplas | Literais, leitura e atribuição por índice e `tamanho()`. Vetores também aceitam `adicionar()`, `inclui()`, `ordenar()`, `juntar()`, `removerUltimo()`, `valores()` e intervalos como `v[1:3]`, `v[:3]`, `v[1:]` e `v[:]`. O vetor vazio `[]` assume o tipo do destino, como em `var v: inteiro[] = []`. |
 | Dicionários | Literais com chaves e valores primitivos, leitura e atribuição por chave, `tamanho()`, `chaves()` e `valores()`. |
-| Texto | Concatenação com `+`, interpolação com `${expressão}` e métodos como `tamanho()`, `aparar()`, `substituir()`, `dividir()`, `encontrar()` e `maiusculo()`. |
+| Texto | Concatenação com `+`, interpolação com `${expressão}`, comparação de ordem (`<`, `>`), leitura por índice (`t[0]`, `t[-1]`) e métodos como `tamanho()`, `aparar()`, `substituir()`, `dividir()`, `encontrar()` e `maiusculo()`. |
 | Exceções | `tente` com `pegue` sem parâmetro, `finalmente` ou os dois, e `falhar` com mensagem de texto. |
 | Classes | Campos, métodos de instância, `isto`, construtores explícitos ou padrão, herança simples, `super` e polimorfismo: uma instância de subclasse pode ser usada onde se espera a classe base, e a sobrescrita é executada. |
 
@@ -43,6 +44,9 @@ Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= iníci
 ### Limitações conhecidas
 
 - Funções aninhadas, intervalos com passo, interfaces e classes abstratas ou estáticas estão fora do suporte atual.
+- `nulo`, `leia`, `tipo de`, listas por compreensão e `importar` ainda não são compilados.
+- `**` e `/` sempre produzem `número`. `%` e `\` entre inteiros com divisor zero lançam `DivideByZeroException`.
+- `texto()` e `juntar()` escrevem lógicos como `true` e `false`, como o interpretador.
 
 ## Mapeamento de tipos
 
