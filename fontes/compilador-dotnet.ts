@@ -1352,29 +1352,67 @@ ${metodo.corpo}`).join('') +
         this.emitirRotulo(rotuloFim);
     }
 
+    /**
+     * `tente`, com `pegue`, `senão` e `finalmente`. No CIL, um bloco protegido tem catch ou
+     * finally, não os dois: com ambos, o try/catch fica dentro de um try/finally externo.
+     * Como no interpretador, o `senão` roda depois do `tente` só quando ele termina sem
+     * exceção (um `retorna`, `sustar` ou `continua` no `tente` salta por cima dele), antes do
+     * `finalmente` e fora do alcance dos `pegue`: uma exceção no `senão` passa pelo
+     * `finalmente` e segue adiante. Por isso ele fica depois do try/catch, ainda dentro do
+     * try/finally; sem `pegue`, logo depois do corpo do `tente`.
+     */
     async visitarDeclaracaoTente(declaracao: any): Promise<any> {
-        if (declaracao.caminhoSenao) {
-            throw new ErroCompilador("Bloco 'senão' em 'tente' ainda não é suportado neste compilador.");
-        }
-
-        if ((!declaracao.caminhoPegue || declaracao.caminhoPegue.length === 0) && !declaracao.caminhoFinalmente) {
-            throw new ErroCompilador("'tente' requer ao menos um bloco 'pegue' ou 'finalmente'.");
+        const blocosPegue = declaracao.caminhoPegue || [];
+        const caminhoSenao: Declaracao[] | null = declaracao.caminhoSenao;
+        const caminhoFinalmente: Declaracao[] | null = declaracao.caminhoFinalmente;
+        if (blocosPegue.length === 0 && !caminhoFinalmente && !caminhoSenao) {
+            throw new ErroCompilador("'tente' requer ao menos um bloco 'pegue', 'senão' ou 'finalmente'.");
         }
 
         const rotuloFim = this.gerarRotulo();
-        const blocosPegue = declaracao.caminhoPegue || [];
-        // No CIL, um bloco protegido tem catch ou finally, não os dois. Com ambos,
-        // o try/catch fica dentro de um try/finally externo.
-        const envolverEmFinally = blocosPegue.length > 0 && Boolean(declaracao.caminhoFinalmente);
-        if (envolverEmFinally) {
+        // Sem `finalmente`, o `tente` sem `pegue` e o `senão` ficam fora de bloco protegido.
+        const emitirBloco = (declaracoes: Declaracao[]) =>
+            caminhoFinalmente
+                ? this.emitirBlocoProtegido('tente', declaracoes)
+                : this.emitirDeclaracoesEmNovoEscopo(declaracoes);
+        if (caminhoFinalmente) {
             this.instrucoes.push('.try');
             this.instrucoes.push('{');
         }
 
+        if (blocosPegue.length === 0) {
+            await emitirBloco(declaracao.caminhoTente || []);
+        } else {
+            await this.emitirTenteComPegue(declaracao.caminhoTente || [], blocosPegue, rotuloFim, Boolean(caminhoSenao));
+        }
+
+        if (caminhoSenao) {
+            await emitirBloco(caminhoSenao);
+        }
+
+        if (caminhoFinalmente) {
+            this.instrucoes.push(`leave ${rotuloFim}`);
+            this.instrucoes.push('}');
+            this.instrucoes.push('finally');
+            this.instrucoes.push('{');
+            await this.emitirBlocoProtegido('finalmente', caminhoFinalmente);
+            this.instrucoes.push('endfinally');
+            this.instrucoes.push('}');
+        }
+
+        this.emitirRotulo(rotuloFim);
+    }
+
+    /**
+     * O try/catch do corpo do `tente` e dos `pegue`. Os `pegue` saem para `rotuloFim`; o
+     * corpo, com `senão`, para o rótulo logo depois do try/catch, onde ele começa.
+     */
+    private async emitirTenteComPegue(caminhoTente: Declaracao[], blocosPegue: any[], rotuloFim: string, comSenao: boolean): Promise<void> {
+        const rotuloSenao = comSenao ? this.gerarRotulo() : rotuloFim;
         this.instrucoes.push('.try');
         this.instrucoes.push('{');
-        await this.emitirBlocoProtegido('tente', declaracao.caminhoTente || []);
-        this.instrucoes.push(`leave ${rotuloFim}`);
+        await this.emitirBlocoProtegido('tente', caminhoTente);
+        this.instrucoes.push(`leave ${rotuloSenao}`);
         this.instrucoes.push('}');
 
         for (const blocoPegue of blocosPegue) {
@@ -1406,20 +1444,9 @@ ${metodo.corpo}`).join('') +
             this.instrucoes.push('}');
         }
 
-        if (envolverEmFinally) {
-            this.instrucoes.push(`leave ${rotuloFim}`);
-            this.instrucoes.push('}');
+        if (comSenao) {
+            this.emitirRotulo(rotuloSenao);
         }
-
-        if (declaracao.caminhoFinalmente) {
-            this.instrucoes.push('finally');
-            this.instrucoes.push('{');
-            await this.emitirBlocoProtegido('finalmente', declaracao.caminhoFinalmente);
-            this.instrucoes.push('endfinally');
-            this.instrucoes.push('}');
-        }
-
-        this.emitirRotulo(rotuloFim);
     }
 
     /**

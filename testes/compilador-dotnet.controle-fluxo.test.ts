@@ -1165,6 +1165,51 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toMatch(/finally\s+\{\s+IL_0001:\s+ldc\.i4\.1\s+brfalse IL_0002\s+br IL_0002\s+br IL_0001\s+IL_0002:\s+endfinally/);
     });
 
+    it('Senão de tente com pegue e finalmente fica depois do try/catch, dentro do try/finally', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'tente { escreva(1) } pegue { escreva(2) } senão { escreva(3) } finalmente { escreva(4) }',
+        ]);
+
+        expect(resultado).toMatch(
+            /\.try\s+\{\s+\.try\s+\{\s+ldc\.i4 1\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)\s+leave IL_0001\s+\}\s+catch \[mscorlib\]System\.Exception\s+\{\s+pop\s+ldc\.i4 2\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)\s+leave IL_0000\s+\}\s+IL_0001:\s+ldc\.i4 3\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)\s+leave IL_0000\s+\}\s+finally\s+\{\s+ldc\.i4 4\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)\s+endfinally\s+\}\s+IL_0000:/
+        );
+    });
+
+    it('Senão de tente sem finalmente fica fora de bloco protegido', async () => {
+        const comPegue = await new CompiladorDotnet().compilar([
+            'funcao f(): inteiro {',
+            '    tente { escreva(1) } pegue { escreva(2) } senão { retorna 3 }',
+            '    retorna 4',
+            '}',
+        ]);
+        const semPegue = await new CompiladorDotnet().compilar(['tente { escreva(1) } senão { escreva(3) }']);
+
+        expect(comPegue).toMatch(/leave IL_0000\s+\}\s+IL_0001:\s+ldc\.i4 3\s+ret\s+IL_0000:\s+ldc\.i4 4\s+ret/);
+        expect(semPegue).not.toContain('.try');
+        expect(semPegue).toMatch(/ldc\.i4 1\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)\s+ldc\.i4 3/);
+    });
+
+    it('Senão de tente com finalmente e sem pegue segue o corpo do tente no try/finally', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(): inteiro {',
+            '    tente { escreva(1) } senão { retorna 3 } finalmente { escreva(4) }',
+            '    retorna 5',
+            '}',
+        ]);
+
+        expect(resultado).toMatch(
+            /\.try\s+\{\s+ldc\.i4 1\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)\s+ldc\.i4 3\s+stloc 0\s+leave IL_0001\s+leave IL_0000\s+\}\s+finally/
+        );
+    });
+
+    it('Tente sem pegue, senão nem finalmente falha na compilação', async () => {
+        await expect(new CompiladorDotnet().compilar(['escreva(0)', 'tente { escreva(1) }'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "'tente' requer ao menos um bloco 'pegue', 'senão' ou 'finalmente'.",
+        });
+    });
+
     it('Pegue com parâmetro guarda a exceção num local e lê a mensagem', async () => {
         const resultado = await new CompiladorDotnet().compilar([
             'tente {',
