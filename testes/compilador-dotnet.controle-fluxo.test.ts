@@ -1707,4 +1707,46 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             new CompiladorDotnet().compilar(['funcao f(): vazio { }', 'verdadeiro ? f() : f()'])
         ).rejects.toThrow("Os ramos do operador ternário têm tipos incompatíveis: 'vazio' e 'vazio'.");
     });
+
+    it('Vetor vazio tipado cria a lista do tipo declarado', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v: numero[] = []']);
+        const lista = 'class [mscorlib]System.Collections.Generic.List`1<float64>';
+
+        expect(resultado).toContain(`newobj instance void ${lista}::.ctor()\n    stloc 0`);
+        expect(resultado).toContain(`.locals init (${lista} V_0)`);
+    });
+
+    it('Vetor vazio assume o tipo em atribuição, argumento, retorno, propriedade, índice e ternário', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var v: inteiro[] = [1]',
+            'v = []',
+            // O parser de Delégua não reconhece o tipo `logico[]`.
+            'funcao f(itens: texto[]): inteiro[] { retorna [] }',
+            'f([])',
+            'classe C { itens: numero[] }',
+            'var c = C()',
+            'c.itens = []',
+            'var listas = [[1]]',
+            'listas[0] = []',
+            'var w = verdadeiro ? [] : [2.5]',
+        ]);
+
+        for (const tipo of ['int32', 'string', 'float64']) {
+            expect(resultado).toContain(`newobj instance void class [mscorlib]System.Collections.Generic.List\`1<${tipo}>::.ctor()`);
+        }
+    });
+
+    it('Vetor vazio sem tipo conhecido falha na compilação com a linha', async () => {
+        const erro = await new CompiladorDotnet().compilar(['var a = 1', 'var v = []']).catch((e) => e);
+
+        expect(erro).toBeInstanceOf(ErroCompilador);
+        expect(erro.message).toBe('Vetor vazio requer um tipo conhecido nesta fase do compilador, como em `var v: inteiro[] = []`.');
+        expect(erro.linha).toBe(2);
+    });
+
+    it('Vetor vazio onde se espera um não vetor falha na compilação', async () => {
+        await expect(new CompiladorDotnet().compilar(['var x: inteiro = []'])).rejects.toThrow(
+            'Vetor vazio requer um tipo conhecido nesta fase do compilador'
+        );
+    });
 });

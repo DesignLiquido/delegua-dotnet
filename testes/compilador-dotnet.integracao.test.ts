@@ -657,6 +657,31 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva(a.f())',
         ],
     ],
+    [
+        'Vetor vazio recebe o tipo do destino',
+        [
+            'var v: inteiro[] = []',
+            'escreva(v.tamanho())',
+            'v.adicionar(3)',
+            'v.adicionar(4)',
+            'escreva(v[1])',
+            'var nomes: texto[] = []',
+            'nomes.adicionar("Ada")',
+            'escreva(nomes[0])',
+            'funcao vazio_de(n: inteiro): inteiro[] { var r: inteiro[] = []',
+            ' para (var i = 0; i < n; i++) { r.adicionar(i) }',
+            ' retorna r }',
+            'escreva(vazio_de(3).tamanho())',
+            'funcao contar(itens: numero[]): inteiro { retorna itens.tamanho() }',
+            'escreva(contar([]))',
+            'funcao nada(): texto[] { retorna [] }',
+            'escreva(nada().tamanho())',
+            'classe Caixa { itens: inteiro[] }',
+            'var caixa = Caixa()',
+            'caixa.itens = []',
+            'escreva(caixa.itens.tamanho())',
+        ],
+    ],
 ];
 
 testarComIlasm.each(casosComparadosComInterpretador)('%s', async (_nome, codigo) => {

@@ -415,7 +415,31 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         return tipo;
     }
 
+    private ehVetorVazio(construto: any): boolean {
+        return construto instanceof Vetor && construto.elementos.length === 0;
+    }
+
+    /**
+     * Tipo de um valor que vai ocupar um lugar do tipo `destino`. Igual a
+     * `resolverTipoConstruto`, exceto pelo vetor vazio (`[]`), que não tem tipo próprio
+     * e assume o do destino quando ele é um vetor.
+     */
+    private resolverTipoParaDestino(construto: any, destino: string): string {
+        if (this.ehVetorVazio(construto) && this.tipoEhVetor(destino)) {
+            return destino;
+        }
+
+        return this.resolverTipoConstruto(construto);
+    }
+
+    // Emite um valor para um lugar do tipo esperado: promove `inteiro` a `numero` e cria
+    // o vetor vazio com o tipo do destino. Use com `resolverTipoParaDestino`.
     private async emitirConstrutoParaTipoEsperado(construto: any, tipoEsperado: string): Promise<void> {
+        if (this.ehVetorVazio(construto) && this.tipoEhVetor(tipoEsperado)) {
+            this.instrucoes.push(`newobj instance void ${this.mapearTipoCil(tipoEsperado)}::.ctor()`);
+            return;
+        }
+
         const tipoAtual = this.resolverTipoConstruto(construto);
         await construto.aceitar(this as any);
 
@@ -1145,11 +1169,16 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         if (construto instanceof Vetor) {
             const elementos = construto.elementos || [];
             if (elementos.length === 0) {
-                if (construto.tipo) {
+                // O parser marca `[]` como `qualquer[]`; o tipo vem do destino
+                // (`resolverTipoParaDestino`).
+                if (construto.tipo && !construto.tipo.startsWith('qualquer')) {
                     return this.normalizarTipoVetor(construto.tipo);
                 }
 
-                throw new ErroCompilador('Não foi possível deduzir o tipo de um vetor vazio.');
+                throw new ErroCompilador(
+                    'Vetor vazio requer um tipo conhecido nesta fase do compilador, como em `var v: inteiro[] = []`.',
+                    construto.linha
+                );
             }
 
             const tipoElemento = this.resolverTipoConstruto(elementos[0]);
@@ -1482,9 +1511,11 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 throw new ErroCompilador('Definição de propriedade suportada apenas para instâncias de classe nesta fase do compilador.');
             }
 
-            const tipoValor = this.resolverTipoConstruto(construto.valor);
             const nomeCampo = construto.nome.lexema;
             const campoExistente = this.localizarCampoClasse(classe.nome, nomeCampo)?.campo;
+            const tipoValor = campoExistente
+                ? this.resolverTipoParaDestino(construto.valor, campoExistente.tipoDelegua)
+                : this.resolverTipoConstruto(construto.valor);
             if (campoExistente) {
                 const compativel =
                     this.tipoAtribuivel(tipoValor, campoExistente.tipoDelegua);
@@ -1524,8 +1555,11 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
      * dá `numero`, e uma subclasse com a base dá a base.
      */
     private resolverTipoTernario(expressao: SeTernario): string {
-        const tipoSe = this.resolverTipoConstruto(expressao.expressaoSe);
-        const tipoSenao = this.resolverTipoConstruto(expressao.expressaoSenao);
+        // Um ramo `[]` assume o tipo do outro.
+        const tipoSe = this.ehVetorVazio(expressao.expressaoSe)
+            ? this.resolverTipoParaDestino(expressao.expressaoSe, this.resolverTipoConstruto(expressao.expressaoSenao))
+            : this.resolverTipoConstruto(expressao.expressaoSe);
+        const tipoSenao = this.resolverTipoParaDestino(expressao.expressaoSenao, tipoSe);
         if (tipoSe !== 'vazio' && this.tipoAtribuivel(tipoSenao, tipoSe)) return tipoSe;
         if (tipoSenao !== 'vazio' && this.tipoAtribuivel(tipoSe, tipoSenao)) return tipoSenao;
 
@@ -1579,7 +1613,9 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         // quando não há anotação explícita — e sofre da mesma generalização de
         // 'número' descrita em `resolverTipoConstruto`. Só confia nele quando o
         // usuário anotou o tipo explicitamente (`var x: inteiro = 10`).
-        const tipoInicializador = this.resolverTipoConstruto(declaracao.inicializador);
+        const tipoInicializador = declaracao.tipoExplicito
+            ? this.resolverTipoParaDestino(declaracao.inicializador, this.normalizarTipo(declaracao.tipo))
+            : this.resolverTipoConstruto(declaracao.inicializador);
         const tipoDelegua = declaracao.tipoExplicito ? this.normalizarTipo(declaracao.tipo) : tipoInicializador;
         if (!this.tipoAtribuivel(tipoInicializador, tipoDelegua)) {
             throw new ErroCompilador(
@@ -2311,7 +2347,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         if (!local) throw new ErroCompilador(`Variável '${expressao.alvo.simbolo.lexema}' não declarada.`);
         this.verificarAtribuivel(expressao.alvo.simbolo.lexema, local, expressao.linha);
 
-        const tipoValor = this.resolverTipoConstruto(expressao.valor);
+        const tipoValor = this.resolverTipoParaDestino(expressao.valor, local.tipoDelegua);
         const atribuicaoValida =
             this.tipoAtribuivel(tipoValor, local.tipoDelegua);
 
@@ -2325,15 +2361,15 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         if (opcional) {
             this.emitirArmazenamentoVariavel(local.presenca);
             this.emitirCarregamentoVariavel(opcional);
+            if (local.tipoDelegua === 'numero' && tipoValor === 'inteiro') {
+                this.instrucoes.push('conv.r8');
+            }
         } else {
-            await expressao.valor.aceitar(this as any);
+            await this.emitirConstrutoParaTipoEsperado(expressao.valor, local.tipoDelegua);
             if (local.presenca) {
                 this.instrucoes.push('ldc.i4.1');
                 this.emitirArmazenamentoVariavel(local.presenca);
             }
-        }
-        if (local.tipoDelegua === 'numero' && tipoValor === 'inteiro') {
-            this.instrucoes.push('conv.r8');
         }
 
         this.emitirArmazenamentoVariavel(local);
@@ -2349,7 +2385,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 throw new ErroCompilador('Índice de vetor deve ser inteiro nesta fase do compilador.');
             }
 
-            const tipoValor = this.resolverTipoConstruto(expressao.valor);
+            const tipoValor = this.resolverTipoParaDestino(expressao.valor, tipoElemento);
             const tipoCompativel =
                 this.tipoAtribuivel(tipoValor, tipoElemento);
             if (!tipoCompativel) {
@@ -2362,10 +2398,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
             await expressao.objeto.aceitar(this as any);
             await expressao.indice.aceitar(this as any);
-            await expressao.valor.aceitar(this as any);
-            if (tipoElemento === 'numero' && tipoValor === 'inteiro') {
-                this.instrucoes.push('conv.r8');
-            }
+            await this.emitirConstrutoParaTipoEsperado(expressao.valor, tipoElemento);
 
             this.instrucoes.push(`callvirt instance void ${tipoVetorCil}::set_Item(int32, !0)`);
             return;
@@ -2378,7 +2411,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 throw new ErroCompilador('Índice de tupla deve ser inteiro nesta fase do compilador.');
             }
 
-            const tipoValor = this.resolverTipoConstruto(expressao.valor);
+            const tipoValor = this.resolverTipoParaDestino(expressao.valor, tipoElemento);
             const tipoCompativel =
                 this.tipoAtribuivel(tipoValor, tipoElemento);
             if (!tipoCompativel) {
@@ -2391,10 +2424,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
             await expressao.objeto.aceitar(this as any);
             await expressao.indice.aceitar(this as any);
-            await expressao.valor.aceitar(this as any);
-            if (tipoElemento === 'numero' && tipoValor === 'inteiro') {
-                this.instrucoes.push('conv.r8');
-            }
+            await this.emitirConstrutoParaTipoEsperado(expressao.valor, tipoElemento);
 
             this.instrucoes.push(
                 tipoElementoCil === 'int32' || tipoElementoCil === 'bool'
@@ -2412,7 +2442,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             const tipos = this.obterTiposDicionario(tipoObjeto);
             const tipoIndice = this.resolverTipoIndiceDicionario(expressao.indice, tipos.chave);
 
-            const tipoValor = this.resolverTipoConstruto(expressao.valor);
+            const tipoValor = this.resolverTipoParaDestino(expressao.valor, tipos.valor);
             const tipoCompativel =
                 this.tipoAtribuivel(tipoValor, tipos.valor);
             if (!tipoCompativel) {
@@ -2813,7 +2843,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                     }
 
                     const tipoElemento = this.obterTipoElementoVetor(tipoObjeto);
-                    const tipoArgumento = this.resolverTipoConstruto(expressao.argumentos[0]);
+                    const tipoArgumento = this.resolverTipoParaDestino(expressao.argumentos[0], tipoElemento);
                     const tipoCompativel =
                         this.tipoAtribuivel(tipoArgumento, tipoElemento);
                     if (!tipoCompativel) {
@@ -2875,7 +2905,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 for (let indice = 0; indice < expressao.argumentos.length; indice++) {
                     const argumento = expressao.argumentos[indice];
                     const parametro = metodoClasse.parametros[indice];
-                    const tipoArgumento = this.resolverTipoConstruto(argumento);
+                    const tipoArgumento = this.resolverTipoParaDestino(argumento, parametro.tipoDelegua);
                     const compativel =
                         this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
                     if (!compativel) {
@@ -2884,10 +2914,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                         );
                     }
 
-                    await argumento.aceitar(this as any);
-                    if (parametro.tipoDelegua === 'numero' && tipoArgumento === 'inteiro') {
-                        this.instrucoes.push('conv.r8');
-                    }
+                    await this.emitirConstrutoParaTipoEsperado(argumento, parametro.tipoDelegua);
                 }
 
                 // Métodos de classe são virtuais. Pela `super`, a chamada precisa ser não
@@ -3364,7 +3391,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             for (let indice = 0; indice < expressao.argumentos.length; indice++) {
                 const argumento = expressao.argumentos[indice];
                 const parametro = parametros[indice];
-                const tipoArgumento = this.resolverTipoConstruto(argumento);
+                const tipoArgumento = this.resolverTipoParaDestino(argumento, parametro.tipoDelegua);
                 const compativel =
                     this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
                 if (!compativel) {
@@ -3373,10 +3400,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                     );
                 }
 
-                await argumento.aceitar(this as any);
-                if (parametro.tipoDelegua === 'numero' && tipoArgumento === 'inteiro') {
-                    this.instrucoes.push('conv.r8');
-                }
+                await this.emitirConstrutoParaTipoEsperado(argumento, parametro.tipoDelegua);
             }
 
             this.instrucoes.push(
@@ -3399,7 +3423,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         for (let indice = 0; indice < expressao.argumentos.length; indice++) {
             const argumento = expressao.argumentos[indice];
             const parametro = funcao.parametros[indice];
-            const tipoArgumento = this.resolverTipoConstruto(argumento);
+            const tipoArgumento = this.resolverTipoParaDestino(argumento, parametro.tipoDelegua);
             const tipoCompativel =
                 this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
 
@@ -3409,10 +3433,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 );
             }
 
-            await argumento.aceitar(this as any);
-            if (parametro.tipoDelegua === 'numero' && tipoArgumento === 'inteiro') {
-                this.instrucoes.push('conv.r8');
-            }
+            await this.emitirConstrutoParaTipoEsperado(argumento, parametro.tipoDelegua);
         }
 
         this.instrucoes.push(
@@ -3516,7 +3537,9 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         const localizacaoCampo = this.localizarCampoClasse(classe.nome, nomeCampo);
         let campo = localizacaoCampo?.campo;
         const classeDonaCampo = localizacaoCampo?.classeDona || classe;
-        const tipoValor = this.resolverTipoConstruto(expressao.valor);
+        const tipoValor = campo
+            ? this.resolverTipoParaDestino(expressao.valor, campo.tipoDelegua)
+            : this.resolverTipoConstruto(expressao.valor);
 
         if (!campo) {
             campo = {
@@ -4120,7 +4143,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             throw new ErroCompilador(`'${escopoRetorno.nome}' deve retornar valor.`);
         }
 
-        const tipoValor = this.resolverTipoConstruto(declaracao.valor);
+        const tipoValor = this.resolverTipoParaDestino(declaracao.valor, escopoRetorno.tipoRetornoDelegua);
         const tipoCompativel =
             this.tipoAtribuivel(tipoValor, escopoRetorno.tipoRetornoDelegua);
 
@@ -4130,10 +4153,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             );
         }
 
-        await declaracao.valor.aceitar(this as any);
-        if (escopoRetorno.tipoRetornoDelegua === 'numero' && tipoValor === 'inteiro') {
-            this.instrucoes.push('conv.r8');
-        }
+        await this.emitirConstrutoParaTipoEsperado(declaracao.valor, escopoRetorno.tipoRetornoDelegua);
 
         this.instrucoes.push('ret');
     }
