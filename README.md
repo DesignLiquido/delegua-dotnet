@@ -27,11 +27,11 @@ Erros léxicos, sintáticos e de geração de código interrompem a compilação
 
 | Recurso | Emissão de CIL |
 | --- | --- |
-| Variáveis e expressões | `var`, inclusive tipada sem valor inicial, `const` (também `constante` e `fixo`), atribuição (também como valor, em `var y = x = 1`), atribuição composta (`+=`, `-=`, `*=`, `/=`, `%=`, `\=`), `++` e `--` em variáveis, aritmética com `+`, `-`, `*`, `/`, `%`, `**` e `\` (divisão inteira), comparações, `e`, `ou`, `não`, o ternário `condição ? a : b` e `escreva` com formatação. Blocos, casos de `escolha` e blocos de `tente` têm escopo próprio. Comentários `//` e `/* */` são aceitos. |
+| Variáveis e expressões | `var`, inclusive tipada sem valor inicial, `const` (também `constante` e `fixo`), atribuição (também como valor, em `var y = x = 1`), atribuição composta (`+=`, `-=`, `*=`, `/=`, `%=`, `\=`), `++` e `--` em variáveis e em elementos de vetor e de dicionário, aritmética com `+`, `-`, `*`, `/`, `%`, `**` e `\` (divisão inteira), comparações, `e`, `ou`, `não`, o ternário `condição ? a : b` e `escreva` com formatação. Blocos, casos de `escolha` e blocos de `tente` têm escopo próprio. Comentários `//` e `/* */` são aceitos. |
 | Controle de fluxo | `se` / `senão`, `enquanto`, `fazer ... enquanto`, `para`, `para cada` (em vetores e textos), `escolha`, `continua` e `sustar`. |
 | Conversões | `texto()`, `inteiro()`, `numero()` e `real()` entre valores primitivos. |
 | Funções | Funções com parâmetros tipados, chamadas, retornos e recursão. Funções e métodos leem e alteram as variáveis de topo. |
-| Vetores e tuplas | Literais, leitura e atribuição por índice e `tamanho()`. Vetores também aceitam `adicionar()`, `inclui()`, `ordenar()`, `juntar()`, `removerUltimo()`, `valores()` e intervalos como `v[1:3]`, `v[:3]`, `v[1:]` e `v[:]`. O vetor vazio `[]` assume o tipo do destino, como em `var v: inteiro[] = []`. |
+| Vetores e tuplas | Literais, leitura e atribuição por índice (índice negativo conta do fim, como em `v[-1]`) e `tamanho()`. Vetores também aceitam `adicionar()`, `inclui()`, `ordenar()`, `juntar()`, `removerUltimo()`, `valores()` e intervalos como `v[1:3]`, `v[:3]`, `v[1:]` e `v[:]`. O vetor vazio `[]` assume o tipo do destino, como em `var v: inteiro[] = []`. |
 | Dicionários | Literais com chaves e valores primitivos, leitura e atribuição por chave, `tamanho()`, `chaves()` e `valores()`. |
 | Texto | Concatenação com `+`, interpolação com `${expressão}`, comparação de ordem (`<`, `>`), leitura por índice (`t[0]`, `t[-1]`) e métodos como `tamanho()`, `aparar()`, `substituir()`, `dividir()`, `encontrar()` e `maiusculo()`. |
 | Exceções | `tente` com `pegue` sem parâmetro, `finalmente` ou os dois, e `falhar` com mensagem de texto. |
@@ -41,11 +41,18 @@ Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= iníci
 
 `escreva`, a concatenação e a interpolação convertem valores para texto como o interpretador de Delégua: lógicos aparecem como `verdadeiro` e `falso`, e números usam ponto decimal em qualquer cultura. Com a saída redirecionada para um arquivo ou outro programa, o executável escreve em UTF-8.
 
+`escreva` também mostra vetores, tuplas e dicionários como o interpretador: `[1, 'a', verdadeiro]`, `(1, a, true)` e `{"a":1}`. Com vários argumentos, como em `escreva(1, 2)`, escreve todos numa linha, separados por espaço.
+
+Índices de vetor, tupla e texto seguem o interpretador: um índice negativo conta do fim, e a escrita em `v[v.tamanho()]` acrescenta um elemento. Um índice fora do intervalo lança um erro com a mensagem do interpretador (por exemplo, `Índice do vetor fora do intervalo.`), que `tente ... pegue` captura.
+
 ### Limitações conhecidas
 
 - Funções aninhadas, intervalos com passo, interfaces e classes abstratas ou estáticas estão fora do suporte atual.
 - `nulo`, `leia`, `tipo de`, listas por compreensão e `importar` ainda não são compilados.
 - Atribuição por índice não pode ser usada como valor (`var w = v[0] = 1`).
+- `++` e `--` não valem em propriedades nem em elementos de tupla.
+- `escreva` não mostra instâncias de classe nem vetores de objetos, e a concatenação e a interpolação só aceitam valores primitivos.
+- Escrever num vetor além do fim (`v[5] = 9` num vetor de dois elementos) é erro; o interpretador preenche as posições intermediárias com `nulo`.
 - `**` e `/` sempre produzem `número`, assim como literais com ponto decimal (`7.0`). `%` dá o resto com o sinal do divisor (`-7 % 3` é `2`), como o interpretador. `%` e `\` entre inteiros com divisor zero lançam `DivideByZeroException`.
 - Numa condição, um número é falso só quando vale zero; textos, vetores e objetos são sempre verdadeiros.
 - `texto()` e `juntar()` escrevem lógicos como `true` e `false`, como o interpretador.
@@ -79,9 +86,11 @@ yarn testes-unitarios
 
 Os testes unitários verificam o CIL gerado e os erros de compilação. Eles precisam apenas das dependências Node.js do projeto.
 
-Os testes de integração montam e executam o CIL no .NET. A maioria compara a saída do executável com a do interpretador de Delégua para o mesmo programa. Para incluí-los na suíte, defina `ILASM` com o caminho do montador; o `ilasm.exe` do .NET Framework, em `C:\Windows\Microsoft.NET\Framework64\v4.0.30319`, também serve. O exemplo abaixo usa PowerShell.
+Os testes de integração montam e executam o CIL no .NET. A maioria compara a saída do executável com a do interpretador de Delégua para o mesmo programa. Para incluí-los na suíte, defina `ILASM` com o caminho do montador. Servem o `ilasm` do .NET moderno, dos pacotes NuGet `runtime.<rid>.Microsoft.NETCore.ILAsm` (como `runtime.linux-x64.Microsoft.NETCore.ILAsm` no Linux), e o `ilasm.exe` do .NET Framework, em `C:\Windows\Microsoft.NET\Framework64\v4.0.30319`. O exemplo abaixo usa PowerShell.
 
 ```powershell
 $env:ILASM = 'C:\caminho\para\ilasm.exe'
 yarn testes-unitarios --runInBand
 ```
+
+O workflow `.github/workflows/testes.yml` roda as duas suítes a cada push em `principal` e em pull requests: no Linux com o `ilasm` moderno, e no Windows com o moderno e com o do .NET Framework.
