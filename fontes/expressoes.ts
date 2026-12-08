@@ -945,7 +945,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
                 // Métodos de classe são virtuais. Pela `super`, a chamada precisa ser não
                 // virtual: com `callvirt`, voltaria para a sobrescrita da classe derivada.
-                const viaSuper =objeto instanceof Super || (objeto instanceof Chamada && objeto.entidadeChamada instanceof Super);
+                const viaSuper = objeto instanceof Super || (objeto instanceof Chamada && objeto.entidadeChamada instanceof Super);
                 this.instrucoes.push(
                     `${viaSuper ? 'call' : 'callvirt'} instance ${metodoClasse.tipoRetornoCil} class ${localizacaoMetodo?.classeDona.nome || classe.nome}::${metodoClasse.nomeCil}(${metodoClasse.parametros
                         .map((parametro) => parametro.tipoCil)
