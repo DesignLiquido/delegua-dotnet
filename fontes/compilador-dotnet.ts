@@ -31,6 +31,7 @@ import {
     MicroAvaliadorSintatico,
     MicroLexador,
     Para,
+    ParaCada,
     Retorna,
     Se,
     Super,
@@ -3855,6 +3856,88 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             this.pilhaRotulosLoop.pop();
         }
 
+        this.instrucoes.push(`br ${rotuloInicio}`);
+        this.emitirRotulo(rotuloFim);
+    }
+
+    /**
+     * `para cada x em v` (ou `de v`) sobre vetores e textos. Como no interpretador, o
+     * laço anda por índice e relê o tamanho a cada volta, então enxerga elementos
+     * adicionados durante a iteração; e a variável de iteração pertence ao escopo de
+     * fora: reaproveita uma variável já visível do mesmo tipo e continua visível depois
+     * do laço com o último valor.
+     */
+    async visitarDeclaracaoParaCada(declaracao: ParaCada): Promise<any> {
+        if (!(declaracao.variavelIteracao instanceof Variavel)) {
+            throw new ErroCompilador("'para cada' com par chave-valor ainda não é suportado.", declaracao.linha);
+        }
+
+        const tipoColecao = this.resolverTipoConstruto(declaracao.vetorOuDicionario);
+        let tipoElemento: string;
+        if (this.tipoEhVetor(tipoColecao)) {
+            tipoElemento = this.obterTipoElementoVetor(tipoColecao);
+        } else if (this.tipoEhTexto(tipoColecao)) {
+            tipoElemento = 'texto';
+        } else {
+            throw new ErroCompilador(
+                `'para cada' suportado apenas em vetores e textos nesta fase do compilador, mas recebeu '${tipoColecao}'.`,
+                declaracao.linha
+            );
+        }
+
+        const nome = declaracao.variavelIteracao.simbolo.lexema;
+        let variavel = this.variaveis.get(nome);
+        if (!variavel || variavel.tipoDelegua !== tipoElemento || variavel.constante) {
+            variavel = {
+                indice: this.proximoIndiceLocal++,
+                tipoCil: this.mapearTipoCil(tipoElemento),
+                tipoDelegua: tipoElemento,
+                armazenamento: 'local',
+            };
+            this.declararLocal(nome, variavel);
+        }
+
+        const colecao = this.reservarLocalTemporario(tipoColecao);
+        const indice = this.reservarLocalTemporario('inteiro');
+        const rotuloInicio = this.gerarRotulo();
+        const rotuloProximo = this.gerarRotulo();
+        const rotuloFim = this.gerarRotulo();
+
+        await declaracao.vetorOuDicionario.aceitar(this as any);
+        this.emitirArmazenamentoVariavel(colecao);
+        this.instrucoes.push('ldc.i4.0');
+        this.emitirArmazenamentoVariavel(indice);
+
+        this.emitirRotulo(rotuloInicio);
+        this.emitirCarregamentoVariavel(indice);
+        this.emitirCarregamentoVariavel(colecao);
+        this.emitirCarregamentoTamanhoColecao(tipoColecao);
+        this.instrucoes.push(`bge ${rotuloFim}`);
+
+        this.emitirCarregamentoVariavel(colecao);
+        this.emitirCarregamentoVariavel(indice);
+        if (this.tipoEhTexto(tipoColecao)) {
+            this.instrucoes.push('ldc.i4.1', 'callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
+        } else {
+            this.instrucoes.push(`callvirt instance !0 ${this.mapearTipoCil(tipoColecao)}::get_Item(int32)`);
+        }
+        this.emitirArmazenamentoVariavel(variavel);
+        if (variavel.presenca) {
+            this.instrucoes.push('ldc.i4.1');
+            this.emitirArmazenamentoVariavel(variavel.presenca);
+        }
+
+        this.pilhaRotulosLoop.push({ continua: rotuloProximo, sustar: rotuloFim });
+        try {
+            await declaracao.corpo.aceitar(this as any);
+        } finally {
+            this.pilhaRotulosLoop.pop();
+        }
+
+        this.emitirRotulo(rotuloProximo);
+        this.emitirCarregamentoVariavel(indice);
+        this.instrucoes.push('ldc.i4.1', 'add');
+        this.emitirArmazenamentoVariavel(indice);
         this.instrucoes.push(`br ${rotuloInicio}`);
         this.emitirRotulo(rotuloFim);
     }

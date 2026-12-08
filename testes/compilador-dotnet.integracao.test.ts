@@ -610,6 +610,32 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva(contar(3))',
         ],
     ],
+    [
+        'Para cada percorre vetores e textos',
+        [
+            'var v = [1, 2, 3]',
+            'para cada x em v { escreva(x * 10) }',
+            'para cada y de [1.5, 2] { escreva(y) }',
+            'para cada c em "olá" { escreva(c) }',
+            'para cada nome em ["Ada", "Alan"] { escreva("oi " + nome) }',
+            'para cada n em [1, 2, 3, 4] { se (n == 2) { continua }',
+            ' se (n == 4) { sustar }',
+            ' escreva(n) }',
+            'escreva(n)',
+            'var x = 7',
+            'para cada x em [8, 9] { }',
+            'escreva(x)',
+            'var w = [1, 2]',
+            'para cada item em w { w.adicionar(item + 10)',
+            ' escreva(item)',
+            ' se (w.tamanho() > 4) { sustar } }',
+            'para cada linha em [[1, 2], [3]] { para cada k em linha { escreva(k) } }',
+            'funcao soma(valores: inteiro[]): inteiro { var total = 0',
+            ' para cada valor em valores { total += valor }',
+            ' retorna total }',
+            'escreva(soma([4, 5, 6]))',
+        ],
+    ],
 ];
 
 testarComIlasm.each(casosComparadosComInterpretador)('%s', async (_nome, codigo) => {

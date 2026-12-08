@@ -1610,4 +1610,62 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain(`brtrue ${inicio}`);
         expect(resultado).toContain(`br ${condicao}`);
         expect(resultado).toContain(`br ${fim}`);
-    });});
+    });
+
+    it('Para cada em vetor anda por índice relendo o tamanho', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1, 2]', 'para cada x em v { escreva(x) }']);
+        const lista = 'class [mscorlib]System.Collections.Generic.List`1<int32>';
+
+        expect(resultado).toContain(`.locals init (${lista} V_0, int32 V_1, ${lista} V_2, int32 V_3)`);
+        expect(resultado).toMatch(
+            new RegExp(
+                ' {4}(IL_\\d{4}):\\n {4}ldloc 3\\n {4}ldloc 2\\n {4}callvirt instance int32 .+::get_Count\\(\\)\\n {4}bge (IL_\\d{4})\\n' +
+                    ' {4}ldloc 2\\n {4}ldloc 3\\n {4}callvirt instance !0 .+::get_Item\\(int32\\)\\n {4}stloc 1\\n'
+            )
+        );
+    });
+
+    it('Para cada em texto lê um caractere por vez com Substring', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['para cada c de "abc" { escreva(c) }']);
+
+        expect(resultado).toContain('callvirt instance int32 [mscorlib]System.String::get_Length()');
+        expect(resultado).toContain('ldc.i4.1\n    callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
+    });
+
+    it('Para cada reaproveita variável externa do mesmo tipo', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var x = 0', 'para cada x em [1] { }', 'escreva(x)']);
+
+        expect(resultado).toContain('.locals init (int32 V_0, class [mscorlib]System.Collections.Generic.List`1<int32> V_1, int32 V_2)');
+        expect(resultado).toContain('stloc 0\n    IL_');
+    });
+
+    it('Para cada declara variável nova quando a externa tem outro tipo ou é constante', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var x = "a"',
+            'const y = 1',
+            'para cada x em [1] { }',
+            'para cada y em [1] { }',
+        ]);
+
+        expect(resultado).toMatch(/\.locals init \(string V_0, int32 V_1, int32 V_2, .+, int32 V_5, .+\)/);
+    });
+
+    it('Para cada em dicionário falha na compilação com a linha', async () => {
+        const erro = await new CompiladorDotnet()
+            .compilar(['var d = { "a": 1 }', 'para cada k em d { escreva(k) }'])
+            .catch((e) => e);
+
+        expect(erro).toBeInstanceOf(ErroCompilador);
+        expect(erro.message).toBe(
+            "'para cada' suportado apenas em vetores e textos nesta fase do compilador, mas recebeu 'dicionario<texto,inteiro>'."
+        );
+        expect(erro.linha).toBe(2);
+    });
+
+    it('Para cada em número falha na compilação', async () => {
+        // Com uma variável numérica, o próprio parser de Delégua recusa o laço.
+        await expect(new CompiladorDotnet().compilar(['funcao n(): inteiro { retorna 3 }', 'para cada k em n() { }'])).rejects.toThrow(
+            "'para cada' suportado apenas em vetores e textos nesta fase do compilador, mas recebeu 'inteiro'."
+        );
+    });
+});
