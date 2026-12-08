@@ -1792,4 +1792,55 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'Atribuição por índice suportada apenas para vetores, tuplas e dicionários nesta fase do compilador.'
         );
     });
+
+    it('Texto() de lógico escreve true e false como o interpretador', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['escreva(texto(verdadeiro))']);
+
+        expect(resultado).toMatch(/ldc\.i4\.1\n {4}brfalse (IL_\d{4})\n {4}ldstr "true"\n {4}br (IL_\d{4})\n {4}\1:\n {4}ldstr "false"\n {4}\2:/);
+    });
+
+    it('Texto() de número usa a cultura invariante', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var t = texto(2.5)']);
+
+        expect(resultado).toContain('call string [mscorlib]System.Convert::ToString(object, class [mscorlib]System.IFormatProvider)');
+        expect(resultado).toContain('.locals init (string V_0)');
+    });
+
+    it('Inteiro() de texto lê com Double.Parse e converte com verificação de faixa', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var n = inteiro("3.9")']);
+
+        expect(resultado).toContain(
+            'ldstr "3.9"\n    ldc.i4 36\n' +
+                '    call class [mscorlib]System.Globalization.CultureInfo [mscorlib]System.Globalization.CultureInfo::get_InvariantCulture()\n' +
+                '    call float64 [mscorlib]System.Double::Parse(string, valuetype [mscorlib]System.Globalization.NumberStyles, class [mscorlib]System.IFormatProvider)\n' +
+                '    conv.ovf.i4\n    stloc 0'
+        );
+    });
+
+    it('Inteiro() de numero trunca com conv.ovf.i4 e numero() de inteiro usa conv.r8', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var a = inteiro(2.5)', 'var b = numero(2)', 'var c = número("1")']);
+
+        expect(resultado).toContain('ldc.r8 2.5\n    conv.ovf.i4\n    stloc 0');
+        expect(resultado).toContain('ldc.i4 2\n    conv.r8\n    stloc 1');
+        expect(resultado).toContain('.locals init (int32 V_0, float64 V_1, float64 V_2)');
+    });
+
+    it('Função do usuário com nome de conversão tem precedência', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['funcao texto(n: inteiro): inteiro { retorna n }', 'escreva(texto(1))']);
+
+        expect(resultado).toContain("call int32 'funcao_texto'(int32)");
+    });
+
+    it.each([
+        ['inteiro(verdadeiro)', "Não é possível converter 'logico' com 'inteiro()'."],
+        ['numero([1])', "Não é possível converter 'inteiro[]' com 'numero()'."],
+        ['texto([1])', "Não é possível converter 'inteiro[]' com 'texto()'."],
+        ['inteiro(1, 2)', "Função 'inteiro' espera 1 argumento."],
+    ])('Conversão %s falha na compilação com a linha', async (expressao, mensagem) => {
+        const erro = await new CompiladorDotnet().compilar(['var a = 1', `escreva(${expressao})`]).catch((e) => e);
+
+        expect(erro).toBeInstanceOf(ErroCompilador);
+        expect(erro.message).toBe(mensagem);
+        expect(erro.linha).toBe(2);
+    });
 });

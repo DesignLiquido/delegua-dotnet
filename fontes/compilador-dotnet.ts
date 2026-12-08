@@ -129,6 +129,19 @@ const OPERADORES_COMPOSTOS: Record<string, string> = {
     DIVISAO_INTEIRA_IGUAL: 'DIVISAO_INTEIRA',
 };
 
+// Funções de conversão da biblioteca global e o tipo que cada uma devolve.
+const CONVERSOES: Record<string, string> = {
+    texto: 'texto',
+    inteiro: 'inteiro',
+    numero: 'numero',
+    'número': 'numero',
+};
+
+// Estilos de `Double.Parse` aceitos nas conversões de texto: sinal à esquerda e ponto
+// decimal (`AllowLeadingSign | AllowDecimalPoint`). Espaços, expoente e separador de
+// milhar dão `FormatException`, como o interpretador recusa `" 7 "`, `"1e3"` e `"2,5"`.
+const ESTILO_NUMERO_CONVERSAO = 36;
+
 // A mesma expressão regular que o interpretador de Delégua usa para achar `${...}` em textos.
 const REGEX_INTERPOLACAO = /\${(.*?)}/;
 
@@ -1456,9 +1469,14 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 return classe.nome;
             }
 
-            const funcao = this.funcoes.get(construto.entidadeChamada.simbolo.lexema);
+            const nomeChamado = construto.entidadeChamada.simbolo.lexema;
+            if (!this.funcoes.has(nomeChamado) && CONVERSOES[nomeChamado]) {
+                return CONVERSOES[nomeChamado];
+            }
+
+            const funcao = this.funcoes.get(nomeChamado);
             if (!funcao) {
-                throw new ErroCompilador(`Função '${construto.entidadeChamada.simbolo.lexema}' não declarada.`);
+                throw new ErroCompilador(`Função '${nomeChamado}' não declarada.`);
             }
 
             return funcao.tipoRetornoDelegua;
@@ -3470,9 +3488,14 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             return classe.nome;
         }
 
-        const funcao = this.funcoes.get(expressao.entidadeChamada.simbolo.lexema);
+        const nomeChamado = expressao.entidadeChamada.simbolo.lexema;
+        if (!this.funcoes.has(nomeChamado) && CONVERSOES[nomeChamado]) {
+            return this.emitirConversao(nomeChamado, expressao);
+        }
+
+        const funcao = this.funcoes.get(nomeChamado);
         if (!funcao) {
-            throw new ErroCompilador(`Função '${expressao.entidadeChamada.simbolo.lexema}' não declarada.`);
+            throw new ErroCompilador(`Função '${nomeChamado}' não declarada.`);
         }
 
         if (expressao.argumentos.length !== funcao.parametros.length) {
@@ -3506,6 +3529,66 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     // Comentários não geram código. Os que ficam dentro de literais de vetor e de
     // dicionário o parser já descarta de `elementos`, `chaves` e `valores`.
     async visitarDeclaracaoComentario(): Promise<any> {}
+
+    /**
+     * `texto(x)`, `inteiro(x)` e `numero(x)` (ou `número(x)`) sobre valores primitivos.
+     * `texto` escreve como o interpretador, que usa `${x}` do JavaScript: lógicos viram
+     * `true`/`false`. `inteiro` trunca em direção a zero, como `parseInt`, e lança
+     * `OverflowException` fora da faixa de `int32`. De texto, os dois leem o número com
+     * ponto decimal na cultura invariante; texto malformado lança `FormatException`.
+     */
+    private async emitirConversao(nome: string, expressao: Chamada): Promise<string> {
+        const tipoDestino = CONVERSOES[nome];
+        if (expressao.argumentos.length !== 1) {
+            throw new ErroCompilador(`Função '${nome}' espera 1 argumento.`, expressao.linha);
+        }
+
+        const argumento = expressao.argumentos[0];
+        const tipoOrigem = this.resolverTipoConstruto(argumento);
+        const conversivel = tipoDestino === 'texto'
+            ? this.tipoEhPrimitivoSuportado(tipoOrigem)
+            : this.tipoEhNumerico(tipoOrigem) || tipoOrigem === 'texto';
+        if (!conversivel) {
+            throw new ErroCompilador(`Não é possível converter '${tipoOrigem}' com '${nome}()'.`, expressao.linha);
+        }
+
+        await argumento.aceitar(this as any);
+        if (tipoDestino === 'texto') {
+            this.emitirConversaoParaTextoComoJavaScript(tipoOrigem);
+            return 'texto';
+        }
+
+        if (tipoOrigem === 'texto') {
+            this.instrucoes.push(`ldc.i4 ${ESTILO_NUMERO_CONVERSAO}`);
+            this.instrucoes.push('call class [mscorlib]System.Globalization.CultureInfo [mscorlib]System.Globalization.CultureInfo::get_InvariantCulture()');
+            this.instrucoes.push('call float64 [mscorlib]System.Double::Parse(string, valuetype [mscorlib]System.Globalization.NumberStyles, class [mscorlib]System.IFormatProvider)');
+        }
+
+        const tipoNumerico = tipoOrigem === 'texto' ? 'numero' : tipoOrigem;
+        if (tipoDestino === 'inteiro' && tipoNumerico === 'numero') {
+            this.instrucoes.push('conv.ovf.i4');
+        } else if (tipoDestino === 'numero' && tipoNumerico === 'inteiro') {
+            this.instrucoes.push('conv.r8');
+        }
+
+        return tipoDestino;
+    }
+
+    // Como `emitirConversaoParaTexto`, mas com lógicos em `true`/`false`, que é o que o
+    // JavaScript produz em `${x}` e em `Array.join` (usados por `texto()` e `juntar()`).
+    private emitirConversaoParaTextoComoJavaScript(tipo: string): void {
+        if (tipo !== 'logico') {
+            this.emitirConversaoParaTexto(tipo);
+            return;
+        }
+
+        const falso = this.gerarRotulo();
+        const fim = this.gerarRotulo();
+        this.instrucoes.push(`brfalse ${falso}`, 'ldstr "true"', `br ${fim}`);
+        this.emitirRotulo(falso);
+        this.instrucoes.push('ldstr "false"');
+        this.emitirRotulo(fim);
+    }
 
     async visitarDeclaracaoDeExpressao(declaracao: Expressao): Promise<any> {
         await declaracao.expressao.aceitar(this as any);
