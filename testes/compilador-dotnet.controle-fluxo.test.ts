@@ -953,6 +953,28 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('call bool [mscorlib]System.String::op_Equality(string, string)');
     });
 
+    it.each([
+        ['t.tudoMaiusculo(1)', 'tudoMaiusculo'],
+        ['t.tudoMaiúsculo(1)', 'tudoMaiúsculo'],
+        ['t.tudoMinusculo("a")', 'tudoMinusculo'],
+        ['t.tudoMinúsculo(1)', 'tudoMinúsculo'],
+        ['f().tudoMaiusculo(1)', 'tudoMaiusculo'],
+        ['f().tudoMaiúsculo(1)', 'tudoMaiúsculo'],
+        ['f().tudoMinusculo(1)', 'tudoMinusculo'],
+        ['f().tudoMinúsculo(1)', 'tudoMinúsculo'],
+    ])('Texto %s com argumento falha na compilação, em declaração e em var', async (chamada, nome) => {
+        const inicio = ['var t = "AB"', 'funcao f(): texto { retorna "x" }'];
+        const erro = {
+            name: 'ErroCompilador',
+            linha: 3,
+            message: `Método '${nome}' não aceita argumentos nesta fase do compilador.`,
+        };
+
+        await expect(new CompiladorDotnet().compilar([...inicio, chamada])).rejects.toMatchObject(erro);
+        await expect(new CompiladorDotnet().compilar([...inicio, `var r = ${chamada}`])).rejects.toMatchObject(erro);
+        await expect(new CompiladorDotnet().compilar([...inicio, `escreva(${chamada})`])).rejects.toMatchObject(erro);
+    });
+
     it('Texto particao e partição retornam três partes indexáveis', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([

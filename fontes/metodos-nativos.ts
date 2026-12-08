@@ -159,7 +159,8 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
             }
             case 'tudoMaiusculo':
             case 'tudoMinusculo':
-                // Os argumentos são ignorados, sem checagem.
+                exigirSemArgumentos();
+
                 await objeto.aceitar(this as any);
                 this.instrucoes.push('dup');
                 this.instrucoes.push(
