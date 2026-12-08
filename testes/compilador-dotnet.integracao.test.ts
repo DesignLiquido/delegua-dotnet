@@ -52,7 +52,8 @@ async function executar(codigo: string[]): Promise<string[]> {
                 configProperties: { 'System.Globalization.Invariant': true },
             },
         }));
-        execFileSync(ilasm, ['programa.il', '/exe', '/output=programa.exe'], opcoes);
+        // Opções com `-`: o `ilasm` do Linux não aceita a forma com `/`.
+        execFileSync(ilasm, ['programa.il', '-exe', '-output=programa.exe'], opcoes);
         const saida = execFileSync('dotnet', ['programa.exe'], opcoes);
         return saida.trim().split(/\r?\n/);
     } finally {
