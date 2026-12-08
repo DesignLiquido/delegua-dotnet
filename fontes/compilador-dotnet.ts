@@ -42,15 +42,15 @@ import {
     Vetor,
 } from '@designliquido/delegua';
 
+import { CompiladorColecoes } from './colecoes';
 import { anotarLinha } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
-import { MENSAGEM_INDICE_TEXTO, MENSAGEM_INDICE_TUPLA, MENSAGEM_INDICE_VETOR, NORMALIZAR_INDICE_CIL } from './indice-cil';
-import { CONVERSOES, CompiladorInferencia, ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, METODOS_VETOR } from './inferencia-tipos';
+import { MENSAGEM_INDICE_TUPLA, MENSAGEM_INDICE_VETOR, NORMALIZAR_INDICE_CIL } from './indice-cil';
+import { CONVERSOES, ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, METODOS_VETOR } from './inferencia-tipos';
 import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
 import {
     CampoClasseCompilado,
     MetodoClasseCompilado,
-    TIPO_DICIONARIO_CIL,
     TIPO_LISTA_CIL,
     VariavelLocal,
     ehConcatenacaoDeTexto,
@@ -105,7 +105,7 @@ const PROLOGO_SAIDA_UTF8 = [
  * Demais construtos continuam lançando `ErroCompilador`
  * (ver `VisitanteBaseNaoImplementado`).
  */
-export class CompiladorDotnet extends CompiladorInferencia {
+export class CompiladorDotnet extends CompiladorColecoes {
     constructor() {
         super();
         this.lexador = new Lexador();
@@ -278,95 +278,6 @@ ${metodo.corpo}`).join('') +
             (this.usaTextoJson ? this.montarMetodoTextoJson() : '') +
             (this.usaNormalizacaoIndice ? NORMALIZAR_INDICE_CIL : '')
         );
-    }
-
-    private emitirChavesOrdenadas(tipoDicionario: string): void {
-        this.usaOrdenacaoChaves = true;
-        const tipoLista = this.mapearTipoVetorCil('texto');
-        this.instrucoes.push(`callvirt instance ${TIPO_DICIONARIO_CIL}/KeyCollection<!0, !1> ${tipoDicionario}::get_Keys()`);
-        this.instrucoes.push(`newobj instance void ${tipoLista}::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable\`1<!0>)`);
-        this.instrucoes.push(`callvirt instance !0[] ${tipoLista}::ToArray()`);
-        this.instrucoes.push('dup', "call void 'ordenar_chaves_dicionario'(string[])");
-    }
-
-    private emitirConstrucaoListaDeChavesDicionario(tipoColecao: string): void {
-        this.emitirChavesOrdenadas(this.mapearTipoCil(tipoColecao));
-        const tipoLista = this.mapearTipoVetorCil('texto');
-        this.instrucoes.push(`newobj instance void ${tipoLista}::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable\`1<!0>)`);
-    }
-
-    private emitirConstrucaoListaDeValoresDicionario(tipoColecao: string): void {
-        const tipoValores = mapearTipoColecaoValores(tipoColecao);
-        const tipoLista = this.mapearTipoCil(tipoValores);
-        const tipoDicionario = this.mapearTipoCil(tipoColecao);
-        const dicionario = this.reservarLocalTemporario(tipoColecao);
-        const chaves = this.reservarLocalTemporario('texto()');
-        const indice = this.reservarLocalTemporario('inteiro');
-        const valores = this.reservarLocalTemporario(tipoValores);
-        const adicionarValor = this.gerarRotulo();
-        const testarIndice = this.gerarRotulo();
-
-        this.instrucoes.push('dup');
-        this.emitirArmazenamentoVariavel(dicionario);
-        this.emitirChavesOrdenadas(tipoDicionario);
-        this.emitirArmazenamentoVariavel(chaves);
-        this.instrucoes.push(`newobj instance void ${tipoLista}::.ctor()`);
-        this.emitirArmazenamentoVariavel(valores);
-        this.instrucoes.push('ldc.i4.0');
-        this.emitirArmazenamentoVariavel(indice);
-        this.instrucoes.push(`br ${testarIndice}`);
-
-        this.emitirRotulo(adicionarValor);
-        this.emitirCarregamentoVariavel(valores);
-        this.emitirCarregamentoVariavel(dicionario);
-        this.emitirCarregamentoVariavel(chaves);
-        this.emitirCarregamentoVariavel(indice);
-        this.instrucoes.push('ldelem.ref');
-        this.instrucoes.push(`callvirt instance !1 ${tipoDicionario}::get_Item(!0)`);
-        this.instrucoes.push(`callvirt instance void ${tipoLista}::Add(!0)`);
-        this.emitirCarregamentoVariavel(indice);
-        this.instrucoes.push('ldc.i4.1', 'add');
-        this.emitirArmazenamentoVariavel(indice);
-
-        this.emitirRotulo(testarIndice);
-        this.emitirCarregamentoVariavel(indice);
-        this.emitirCarregamentoVariavel(chaves);
-        this.instrucoes.push('ldlen', 'conv.i4', `blt ${adicionarValor}`);
-        this.emitirCarregamentoVariavel(valores);
-    }
-
-    private emitirCarregamentoTamanhoColecao(tipoColecao: string): void {
-        if (tipoEhTexto(tipoColecao)) {
-            this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::get_Length()');
-            return;
-        }
-
-        if (tipoEhTupla(tipoColecao)) {
-            this.instrucoes.push('ldlen');
-            this.instrucoes.push('conv.i4');
-            return;
-        }
-
-        if (tipoEhVetor(tipoColecao)) {
-            this.instrucoes.push(
-                `callvirt instance int32 ${this.mapearTipoVetorCil(obterTipoElementoVetor(tipoColecao))}::get_Count()`
-            );
-            return;
-        }
-
-        if (tipoEhDicionario(tipoColecao)) {
-            this.instrucoes.push(
-                `callvirt instance int32 ${this.mapearTipoCil(tipoColecao)}::get_Count()`
-            );
-            return;
-        }
-
-        throw new ErroCompilador(`Tipo '${tipoColecao}' não possui 'tamanho'.`);
-    }
-
-    private async emitirChaveDicionario(chave: any, tipo: string): Promise<void> {
-        await this.emitirConstrutoParaTipoEsperado(chave, tipo);
-        this.emitirConversaoParaTexto(tipo);
     }
 
     /**
@@ -1082,40 +993,6 @@ ${metodo.corpo}`).join('') +
         return tipoDicionario;
     }
 
-    private async emitirBuscaDicionario(expressao: AcessoIndiceVariavel, tipoEntidade: string): Promise<VariavelLocal> {
-        const tipos = obterTiposDicionario(tipoEntidade);
-        const tipoIndice = this.resolverTipoIndiceDicionario(expressao.indice, tipos.chave);
-
-        const valor = this.reservarLocalTemporario(tipos.valor);
-        await expressao.entidadeChamada.aceitar(this);
-        await this.emitirChaveDicionario(expressao.indice, tipoIndice);
-        this.instrucoes.push(`ldloca ${valor.indice}`);
-        this.instrucoes.push(`callvirt instance bool ${this.mapearTipoCil(tipoEntidade)}::TryGetValue(!0, !1&)`);
-        return valor;
-    }
-
-    // Deixa a presença na pilha e retorna o local que guarda o valor da leitura.
-    private async emitirLeituraOpcional(expressao: any): Promise<VariavelLocal | undefined> {
-        while (expressao instanceof Agrupamento) {
-            expressao = expressao.expressao;
-        }
-
-        if (expressao instanceof Variavel) {
-            const local = this.variaveis.get(expressao.simbolo.lexema);
-            if (local?.presenca) {
-                this.emitirCarregamentoVariavel(local.presenca);
-                return local;
-            }
-        }
-
-        if (expressao instanceof AcessoIndiceVariavel) {
-            const tipoEntidade = this.resolverTipoConstruto(expressao.entidadeChamada);
-            if (tipoEhDicionario(tipoEntidade)) {
-                return this.emitirBuscaDicionario(expressao, tipoEntidade);
-            }
-        }
-    }
-
     async visitarExpressaoDeVariavel(expressao: Variavel): Promise<string> {
         const local = this.variaveis.get(expressao.simbolo.lexema);
         if (!local) throw new ErroCompilador(`Variável '${expressao.simbolo.lexema}' não declarada.`);
@@ -1178,51 +1055,6 @@ ${metodo.corpo}`).join('') +
         }
 
         throw new ErroCompilador('Acesso por índice suportado apenas para vetores, tuplas, dicionários e textos nesta fase do compilador.');
-    }
-
-    private instrucaoCarregarElementoTupla(tipoElemento: string): string {
-        const tipoElementoCil = this.mapearTipoElementoCil(tipoElemento);
-        return tipoElementoCil === 'int32' || tipoElementoCil === 'bool'
-            ? 'ldelem.i4'
-            : tipoElementoCil === 'float64'
-              ? 'ldelem.r8'
-              : tipoElementoCil === 'string'
-                ? 'ldelem.ref'
-                : `ldelem ${tipoElementoCil}`;
-    }
-
-    /**
-     * Troca a coleção (vetor ou tupla) e o índice do topo da pilha pelo índice que o
-     * interpretador usaria: negativo conta do fim, e fora do intervalo lança uma exceção
-     * com a mensagem dele, que `pegue` captura. Com `acrescimo` 1, aceita o índice igual
-     * ao tamanho (escrita em vetor, que acrescenta um elemento).
-     */
-    private emitirNormalizacaoIndice(mensagem: string, acrescimo = 0): void {
-        this.usaNormalizacaoIndice = true;
-        this.instrucoes.push(`ldc.i4.${acrescimo}`, instrucaoCarregarTexto(mensagem));
-        this.instrucoes.push(
-            "call int32 'normalizar_indice_colecao'(class [mscorlib]System.Collections.ICollection, int32, int32, string)"
-        );
-    }
-
-    /**
-     * `t[i]` em texto: o caractere da posição como texto de tamanho 1. Índice negativo
-     * conta do fim (`t[-1]` é o último); fora do texto, lança a exceção do interpretador
-     * (`Índice fora do tamanho.`).
-     */
-    private async emitirCaractereDeTexto(expressao: AcessoIndiceVariavel): Promise<void> {
-        const tipoIndice = this.resolverTipoConstruto(expressao.indice);
-        if (tipoIndice !== 'inteiro') {
-            throw new ErroCompilador('Índice de texto deve ser inteiro.', expressao.linha);
-        }
-
-        this.usaNormalizacaoIndice = true;
-        await expressao.entidadeChamada.aceitar(this as any);
-        this.instrucoes.push('dup', 'callvirt instance int32 [mscorlib]System.String::get_Length()');
-        await expressao.indice.aceitar(this as any);
-        this.instrucoes.push('ldc.i4.0', instrucaoCarregarTexto(MENSAGEM_INDICE_TEXTO));
-        this.instrucoes.push("call int32 'normalizar_indice'(int32, int32, int32, string)");
-        this.instrucoes.push('ldc.i4.1', 'callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
     }
 
     async visitarExpressaoAcessoIntervaloVariavel(expressao: AcessoIntervaloVariavel): Promise<string> {
