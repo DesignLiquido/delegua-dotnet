@@ -1502,6 +1502,34 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(composta).toBe(simples);
     });
 
+    it('Atribuição usada como valor duplica o valor antes de guardar', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var x = 0', 'var r: numero = 0.5', 'var y = x = 1', 'var s = r = 3']);
+
+        expect(resultado).toMatch(/ldc\.i4 1\s+dup\s+stloc 0\s+stloc 2/);
+        expect(resultado).toMatch(/ldc\.i4 3\s+conv\.r8\s+dup\s+stloc 1\s+stloc 3/);
+    });
+
+    it('Atribuição em declaração não deixa valor na pilha', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var x = 0', 'x = 1', 'x += 2']);
+
+        expect(resultado).not.toContain('dup');
+        expect(resultado).not.toMatch(/^\s+pop$/m);
+    });
+
+    it('Propriedade atribuída como valor sai de um temporário', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['classe P { n: inteiro }', 'var p = P()', 'var q = p.n = 4']);
+
+        expect(resultado).toMatch(/ldloc 0\s+ldc\.i4 4\s+dup\s+stloc 1\s+stfld int32 class P::n\s+ldloc 1\s+stloc 2/);
+    });
+
+    it('Atribuição por índice usada como valor falha na compilação com a linha', async () => {
+        await expect(new CompiladorDotnet().compilar(['var v = [1, 2]', 'var w = v[0] = 3'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: 'Atribuição por índice não pode ser usada como valor nesta fase do compilador.',
+        });
+    });
+
     it('Atribuição composta de texto concatena', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var t = "a"', 't += "b"']);
 

@@ -134,6 +134,10 @@ const OPERADORES_COMPOSTOS: Record<string, string> = {
 // classe, elemento de vetor de vetores).
 const METODOS_VETOR = new Set(['adicionar', 'inclui', 'ordenar', 'juntar', 'removerUltimo', 'removerÚltimo']);
 
+// O interpretador dá `nulo` para `var w = v[0] = 1`; o compilador recusa.
+const ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR =
+    'Atribuição por índice não pode ser usada como valor nesta fase do compilador.';
+
 // Funções de conversão da biblioteca global e o tipo que cada uma devolve.
 const CONVERSOES: Record<string, string> = {
     texto: 'texto',
@@ -746,8 +750,13 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         return rotulos;
     }
 
+    /**
+     * Diz se `construto.aceitar(this)` deixa um valor na pilha. Atribuições usadas como
+     * valor deixam o valor atribuído; em declarações elas passam por
+     * `emitirConstrutoComoDeclaracao`, que as emite sem valor.
+     */
     private construtoDeixaValorNaPilha(construto: any): boolean {
-        if (construto instanceof Atribuir || construto instanceof AtribuicaoPorIndice || construto instanceof DefinirValor) {
+        if (construto instanceof AtribuicaoPorIndice) {
             return false;
         }
 
@@ -1177,6 +1186,10 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     private resolverTipoConstruto(construto: any): string {
+        if (construto instanceof AtribuicaoPorIndice) {
+            throw new ErroCompilador(ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, construto.linha);
+        }
+
         if (construto instanceof Isto) {
             if (!this.classeAtual) {
                 throw new ErroCompilador("'isto' só pode ser usado dentro de métodos de classe.");
@@ -2425,12 +2438,12 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         return new Atribuir(expressao.hashArquivo, expressao.alvo, novoValor);
     }
 
+    // Atribuição usada como valor; em declarações, ver `emitirConstrutoComoDeclaracao`.
     async visitarExpressaoDeAtribuicao(expressao: Atribuir): Promise<string> {
-        const desdobrada = this.desdobrarAtribuicao(expressao);
-        if (desdobrada !== expressao) {
-            return desdobrada.aceitar(this as any);
-        }
+        return this.emitirAtribuicao(expressao, true);
+    }
 
+    private async emitirAtribuicaoVariavel(expressao: Atribuir, deixarValor: boolean): Promise<string> {
         if (!(expressao.alvo instanceof Variavel)) {
             throw new ErroCompilador('Atribuição suportada apenas para variáveis locais.');
         }
@@ -2464,11 +2477,16 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             }
         }
 
+        if (deixarValor) this.instrucoes.push('dup');
         this.emitirArmazenamentoVariavel(local);
         return local.tipoDelegua;
     }
 
     async visitarExpressaoAtribuicaoPorIndice(expressao: AtribuicaoPorIndice): Promise<any> {
+        return this.emitirAtribuicao(expressao, true);
+    }
+
+    private async emitirAtribuicaoPorIndice(expressao: AtribuicaoPorIndice): Promise<void> {
         const tipoObjeto = this.resolverTipoConstruto(expressao.objeto);
         if (this.tipoEhVetor(tipoObjeto)) {
             const tipoElemento = this.obterTipoElementoVetor(tipoObjeto);
@@ -3732,11 +3750,53 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     async visitarDeclaracaoDeExpressao(declaracao: Expressao): Promise<any> {
-        await declaracao.expressao.aceitar(this as any);
+        await this.emitirConstrutoComoDeclaracao(declaracao.expressao);
+    }
 
-        if (this.construtoDeixaValorNaPilha(declaracao.expressao)) {
+    /**
+     * Emite um construto cujo valor é descartado: uma declaração de expressão ou o
+     * incremento do `para`. Atribuições são emitidas sem deixar o valor na pilha; os
+     * demais construtos que deixam valor ganham um `pop`.
+     */
+    private async emitirConstrutoComoDeclaracao(construto: any): Promise<void> {
+        if (construto instanceof Atribuir || construto instanceof AtribuicaoPorIndice || construto instanceof DefinirValor) {
+            await this.emitirAtribuicao(construto, false);
+            return;
+        }
+
+        await construto.aceitar(this as any);
+        if (this.construtoDeixaValorNaPilha(construto)) {
             this.instrucoes.push('pop');
         }
+    }
+
+    /**
+     * Emite uma atribuição a variável, índice ou propriedade. Com `deixarValor`, o valor
+     * atribuído (já convertido para o tipo do destino) fica na pilha, como o interpretador
+     * devolve em `var y = x = 1`. Atribuição por índice não devolve valor: o interpretador
+     * dá `nulo` nesse caso.
+     */
+    private async emitirAtribuicao(
+        expressao: Atribuir | AtribuicaoPorIndice | DefinirValor,
+        deixarValor: boolean
+    ): Promise<string | undefined> {
+        if (expressao instanceof Atribuir) {
+            const desdobrada = this.desdobrarAtribuicao(expressao);
+            if (desdobrada !== expressao) {
+                return this.emitirAtribuicao(desdobrada, deixarValor);
+            }
+            return this.emitirAtribuicaoVariavel(expressao, deixarValor);
+        }
+
+        if (expressao instanceof DefinirValor) {
+            return this.emitirDefinirValor(expressao, deixarValor);
+        }
+
+        if (deixarValor) {
+            throw new ErroCompilador(ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, expressao.linha);
+        }
+        await this.emitirAtribuicaoPorIndice(expressao);
+        return undefined;
     }
 
     async visitarExpressaoAcessoMetodoOuPropriedade(expressao: AcessoMetodoOuPropriedade): Promise<string> {
@@ -3812,6 +3872,10 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     async visitarExpressaoDefinirValor(expressao: DefinirValor): Promise<any> {
+        return this.emitirAtribuicao(expressao, true);
+    }
+
+    private async emitirDefinirValor(expressao: DefinirValor, deixarValor: boolean): Promise<string> {
         const tipoObjeto = this.resolverTipoConstruto(expressao.objeto);
         const classe = this.classes.get(tipoObjeto);
         if (!classe) {
@@ -3845,7 +3909,15 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
         await expressao.objeto.aceitar(this as any);
         await this.emitirConstrutoParaTipoEsperado(expressao.valor, campo.tipoDelegua);
+        // `stfld` consome o objeto e o valor; o valor devolvido sai de um temporário.
+        const copia = deixarValor ? this.reservarLocalTemporario(campo.tipoDelegua) : undefined;
+        if (copia) {
+            this.instrucoes.push('dup');
+            this.emitirArmazenamentoVariavel(copia);
+        }
         this.instrucoes.push(`stfld ${campo.tipoCil} class ${classeDonaCampo.nome}::${nomeCampo}`);
+        if (copia) this.emitirCarregamentoVariavel(copia);
+        return campo.tipoDelegua;
     }
 
     async visitarExpressaoBloco(declaracao: Bloco): Promise<any> {
@@ -4387,10 +4459,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         this.emitirRotulo(rotuloIncremento);
 
         if (declaracao.incrementar) {
-            await declaracao.incrementar.aceitar(this as any);
-            if (this.construtoDeixaValorNaPilha(declaracao.incrementar)) {
-                this.instrucoes.push('pop');
-            }
+            await this.emitirConstrutoComoDeclaracao(declaracao.incrementar);
         }
 
         this.instrucoes.push(`br ${rotuloInicio}`);
