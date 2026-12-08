@@ -129,6 +129,11 @@ const OPERADORES_COMPOSTOS: Record<string, string> = {
     DIVISAO_INTEIRA_IGUAL: 'DIVISAO_INTEIRA',
 };
 
+// Métodos de vetor compilados por `emitirMetodoVetor`, venha a chamada como `AcessoMetodo`
+// (o parser sabe que o objeto é vetor) ou como `AcessoMetodoOuPropriedade` (propriedade de
+// classe, elemento de vetor de vetores).
+const METODOS_VETOR = new Set(['adicionar', 'inclui', 'ordenar', 'juntar', 'removerUltimo', 'removerÚltimo']);
+
 // Funções de conversão da biblioteca global e o tipo que cada uma devolve.
 const CONVERSOES: Record<string, string> = {
     texto: 'texto',
@@ -1304,6 +1309,10 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         if (construto instanceof Chamada) {
             if (construto.entidadeChamada instanceof AcessoMetodo) {
                 const tipoObjeto = this.resolverTipoConstruto(construto.entidadeChamada.objeto);
+                if (this.tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(construto.entidadeChamada.nomeMetodo)) {
+                    return this.resolverTipoMetodoVetor(construto.entidadeChamada.nomeMetodo, tipoObjeto);
+                }
+
                 switch (construto.entidadeChamada.nomeMetodo) {
                     case 'maiusculo':
                     case 'maiúsculo':
@@ -1384,6 +1393,10 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                     }
 
                     return metodoClasse.tipoRetornoDelegua;
+                }
+
+                if (this.tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(construto.entidadeChamada.simbolo.lexema)) {
+                    return this.resolverTipoMetodoVetor(construto.entidadeChamada.simbolo.lexema, tipoObjeto);
                 }
 
                 switch (construto.entidadeChamada.simbolo.lexema) {
@@ -2546,6 +2559,10 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     async visitarExpressaoDeChamada(expressao: Chamada): Promise<string> {
         if (expressao.entidadeChamada instanceof AcessoMetodo) {
             const tipoObjeto = this.resolverTipoConstruto(expressao.entidadeChamada.objeto);
+            if (this.tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(expressao.entidadeChamada.nomeMetodo)) {
+                return this.emitirMetodoVetor(expressao.entidadeChamada.nomeMetodo, expressao.entidadeChamada.objeto, expressao, tipoObjeto);
+            }
+
             switch (expressao.entidadeChamada.nomeMetodo) {
                 case 'concatenar':
                     if (!this.tipoEhTexto(tipoObjeto)) {
@@ -2913,27 +2930,6 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                     await expressao.entidadeChamada.objeto.aceitar(this as any);
                     this.emitirCarregamentoTamanhoColecao(tipoObjeto);
                     return 'inteiro';
-                case 'adicionar':
-                    if (!this.tipoEhVetor(tipoObjeto)) {
-                        throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                    }
-                    if (expressao.argumentos.length !== 1) {
-                        throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' espera 1 argumento.`);
-                    }
-
-                    const tipoElemento = this.obterTipoElementoVetor(tipoObjeto);
-                    const tipoArgumento = this.resolverTipoParaDestino(expressao.argumentos[0], tipoElemento);
-                    const tipoCompativel =
-                        this.tipoAtribuivel(tipoArgumento, tipoElemento);
-                    if (!tipoCompativel) {
-                        throw new ErroCompilador(`Método 'adicionar' requer '${tipoElemento}', mas recebeu '${tipoArgumento}'.`);
-                    }
-
-                    await expressao.entidadeChamada.objeto.aceitar(this as any);
-                    this.instrucoes.push('dup');
-                    await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], tipoElemento);
-                    this.instrucoes.push(`callvirt instance void ${this.mapearTipoVetorCil(tipoElemento)}::Add(!0)`);
-                    return tipoObjeto;
                 case 'chaves':
                     if (expressao.argumentos.length !== 0) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não aceita argumentos nesta fase do compilador.`);
@@ -3006,6 +3002,10 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                         .join(', ')})`
                 );
                 return metodoClasse.tipoRetornoDelegua;
+            }
+
+            if (this.tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(expressao.entidadeChamada.simbolo.lexema)) {
+                return this.emitirMetodoVetor(expressao.entidadeChamada.simbolo.lexema, expressao.entidadeChamada.objeto, expressao, tipoObjeto);
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'maiusculo' || expressao.entidadeChamada.simbolo.lexema === 'maiúsculo') {
@@ -3529,6 +3529,147 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     // Comentários não geram código. Os que ficam dentro de literais de vetor e de
     // dicionário o parser já descarta de `elementos`, `chaves` e `valores`.
     async visitarDeclaracaoComentario(): Promise<any> {}
+
+    private resolverTipoMetodoVetor(nome: string, tipoVetor: string): string {
+        switch (nome) {
+            case 'inclui':
+                return 'logico';
+            case 'juntar':
+                return 'texto';
+            case 'removerUltimo':
+            case 'removerÚltimo':
+                return this.obterTipoElementoVetor(tipoVetor);
+            default:
+                // `adicionar` e `ordenar` devolvem o próprio vetor.
+                return tipoVetor;
+        }
+    }
+
+    /**
+     * Métodos de vetor, como no interpretador: `adicionar(x)` e `ordenar()` alteram o
+     * vetor e o devolvem; `inclui(x)` compara por igualdade; `juntar(separador = ",")`
+     * converte os elementos como o `Array.join` do JavaScript; `removerUltimo()` remove
+     * e devolve o último elemento. `ordenar()` compara textos por unidade UTF-16, como o
+     * `sort()` do JavaScript.
+     */
+    private async emitirMetodoVetor(nome: string, objeto: any, expressao: Chamada, tipoVetor: string): Promise<string> {
+        const tipoElemento = this.obterTipoElementoVetor(tipoVetor);
+        const tipoLista = this.mapearTipoCil(tipoVetor);
+        const argumentos = expressao.argumentos;
+        const exigirArgumentos = (minimo: number, maximo: number) => {
+            if (argumentos.length < minimo || argumentos.length > maximo) {
+                const esperado = minimo === maximo ? `${minimo} argumento(s)` : `de ${minimo} a ${maximo} argumento(s)`;
+                throw new ErroCompilador(`Método '${nome}' espera ${esperado}, mas recebeu ${argumentos.length}.`, expressao.linha);
+            }
+        };
+        const exigirElementoPrimitivo = () => {
+            if (!this.tipoEhPrimitivoSuportado(tipoElemento)) {
+                throw new ErroCompilador(
+                    `Método '${nome}' suportado apenas em vetores de tipos primitivos nesta fase do compilador, mas recebeu '${tipoVetor}'.`,
+                    expressao.linha
+                );
+            }
+        };
+
+        switch (nome) {
+            case 'adicionar':
+            case 'inclui': {
+                exigirArgumentos(1, 1);
+                const tipoArgumento = this.resolverTipoParaDestino(argumentos[0], tipoElemento);
+                if (!this.tipoAtribuivel(tipoArgumento, tipoElemento)) {
+                    throw new ErroCompilador(`Método '${nome}' requer '${tipoElemento}', mas recebeu '${tipoArgumento}'.`, expressao.linha);
+                }
+
+                await objeto.aceitar(this as any);
+                if (nome === 'adicionar') this.instrucoes.push('dup');
+                await this.emitirConstrutoParaTipoEsperado(argumentos[0], tipoElemento);
+                this.instrucoes.push(
+                    nome === 'adicionar'
+                        ? `callvirt instance void ${tipoLista}::Add(!0)`
+                        : `callvirt instance bool ${tipoLista}::Contains(!0)`
+                );
+                return this.resolverTipoMetodoVetor(nome, tipoVetor);
+            }
+            case 'ordenar':
+                if (argumentos.length > 0) {
+                    throw new ErroCompilador("'ordenar' com função de comparação ainda não é suportado.", expressao.linha);
+                }
+                exigirElementoPrimitivo();
+
+                await objeto.aceitar(this as any);
+                this.instrucoes.push('dup');
+                if (tipoElemento === 'texto') {
+                    this.instrucoes.push('call class [mscorlib]System.StringComparer [mscorlib]System.StringComparer::get_Ordinal()');
+                    this.instrucoes.push(`callvirt instance void ${tipoLista}::Sort(class [mscorlib]System.Collections.Generic.IComparer\`1<!0>)`);
+                } else {
+                    this.instrucoes.push(`callvirt instance void ${tipoLista}::Sort()`);
+                }
+                return tipoVetor;
+            case 'juntar': {
+                exigirArgumentos(0, 1);
+                exigirElementoPrimitivo();
+                if (argumentos[0] && this.resolverTipoConstruto(argumentos[0]) !== 'texto') {
+                    throw new ErroCompilador("Método 'juntar' requer separador de texto.", expressao.linha);
+                }
+
+                const lista = this.reservarLocalTemporario(tipoVetor);
+                const textos = this.reservarLocalTemporario('texto()');
+                const indice = this.reservarLocalTemporario('inteiro');
+                const corpo = this.gerarRotulo();
+                const teste = this.gerarRotulo();
+
+                await objeto.aceitar(this as any);
+                this.emitirArmazenamentoVariavel(lista);
+                this.emitirCarregamentoVariavel(lista);
+                this.instrucoes.push(`callvirt instance int32 ${tipoLista}::get_Count()`, 'newarr string');
+                this.emitirArmazenamentoVariavel(textos);
+                this.instrucoes.push('ldc.i4.0');
+                this.emitirArmazenamentoVariavel(indice);
+                this.instrucoes.push(`br ${teste}`);
+
+                this.emitirRotulo(corpo);
+                this.emitirCarregamentoVariavel(textos);
+                this.emitirCarregamentoVariavel(indice);
+                this.emitirCarregamentoVariavel(lista);
+                this.emitirCarregamentoVariavel(indice);
+                this.instrucoes.push(`callvirt instance !0 ${tipoLista}::get_Item(int32)`);
+                this.emitirConversaoParaTextoComoJavaScript(tipoElemento);
+                this.instrucoes.push('stelem.ref');
+                this.emitirCarregamentoVariavel(indice);
+                this.instrucoes.push('ldc.i4.1', 'add');
+                this.emitirArmazenamentoVariavel(indice);
+
+                this.emitirRotulo(teste);
+                this.emitirCarregamentoVariavel(indice);
+                this.emitirCarregamentoVariavel(textos);
+                this.instrucoes.push('ldlen', 'conv.i4', `blt ${corpo}`);
+
+                if (argumentos[0]) {
+                    await argumentos[0].aceitar(this as any);
+                } else {
+                    this.instrucoes.push('ldstr ","');
+                }
+                this.emitirCarregamentoVariavel(textos);
+                this.instrucoes.push('call string [mscorlib]System.String::Join(string, string[])');
+                return 'texto';
+            }
+            case 'removerUltimo':
+            case 'removerÚltimo': {
+                exigirArgumentos(0, 0);
+                const lista = this.reservarLocalTemporario(tipoVetor);
+                await objeto.aceitar(this as any);
+                this.emitirArmazenamentoVariavel(lista);
+                for (const metodo of [`callvirt instance !0 ${tipoLista}::get_Item(int32)`, `callvirt instance void ${tipoLista}::RemoveAt(int32)`]) {
+                    this.emitirCarregamentoVariavel(lista);
+                    this.emitirCarregamentoVariavel(lista);
+                    this.instrucoes.push(`callvirt instance int32 ${tipoLista}::get_Count()`, 'ldc.i4.1', 'sub', metodo);
+                }
+                return tipoElemento;
+            }
+            default:
+                throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoVetor}'.`, expressao.linha);
+        }
+    }
 
     /**
      * `texto(x)`, `inteiro(x)` e `numero(x)` (ou `número(x)`) sobre valores primitivos.

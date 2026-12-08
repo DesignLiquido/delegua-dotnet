@@ -1843,4 +1843,73 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(erro.message).toBe(mensagem);
         expect(erro.linha).toBe(2);
     });
+
+    const LISTA_INT = 'class [mscorlib]System.Collections.Generic.List`1<int32>';
+
+    it('Inclui em vetor usa List.Contains com promoção do argumento', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1.5]', 'escreva(v.inclui(2))']);
+
+        expect(resultado).toContain(
+            'ldc.i4 2\n    conv.r8\n    callvirt instance bool class [mscorlib]System.Collections.Generic.List`1<float64>::Contains(!0)'
+        );
+    });
+
+    it('Ordenar devolve o próprio vetor e usa comparação ordinal para textos', async () => {
+        const numeros = await new CompiladorDotnet().compilar(['var v = [2, 1]', 'v.ordenar()']);
+        const textos = await new CompiladorDotnet().compilar(['var v = ["b", "a"]', 'v.ordenar()']);
+
+        expect(numeros).toContain(`ldloc 0\n    dup\n    callvirt instance void ${LISTA_INT}::Sort()\n    pop`);
+        expect(textos).toContain(
+            'call class [mscorlib]System.StringComparer [mscorlib]System.StringComparer::get_Ordinal()\n' +
+                '    callvirt instance void class [mscorlib]System.Collections.Generic.List`1<string>::Sort(class [mscorlib]System.Collections.Generic.IComparer`1<!0>)'
+        );
+    });
+
+    it('Juntar converte cada elemento e usa vírgula como separador padrão', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [verdadeiro]', 'escreva(v.juntar())']);
+
+        expect(resultado).toContain('ldstr "true"');
+        expect(resultado).toContain('ldstr ","\n    ldloc 2\n    call string [mscorlib]System.String::Join(string, string[])');
+    });
+
+    it('RemoverUltimo lê e remove o último elemento', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1, 2]', 'var u = v.removerÚltimo()']);
+
+        expect(resultado).toContain(
+            `ldloc 1\n    ldloc 1\n    callvirt instance int32 ${LISTA_INT}::get_Count()\n    ldc.i4.1\n    sub\n    callvirt instance !0 ${LISTA_INT}::get_Item(int32)\n` +
+                `    ldloc 1\n    ldloc 1\n    callvirt instance int32 ${LISTA_INT}::get_Count()\n    ldc.i4.1\n    sub\n    callvirt instance void ${LISTA_INT}::RemoveAt(int32)\n` +
+                '    stloc 2'
+        );
+    });
+
+    it('Métodos de vetor funcionam em propriedade de classe e em vetor de vetores', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe C { itens: inteiro[] }',
+            'var c = C()',
+            'c.itens.adicionar(1)',
+            'var m = [[1]]',
+            'm.adicionar([])',
+            'm[0].ordenar()',
+        ]);
+
+        expect(resultado).toContain(`callvirt instance void ${LISTA_INT}::Add(!0)`);
+        expect(resultado).toContain(`callvirt instance void class [mscorlib]System.Collections.Generic.List\`1<${LISTA_INT}>::Add(!0)`);
+        expect(resultado).toContain(`callvirt instance void ${LISTA_INT}::Sort()`);
+    });
+
+    it.each([
+        ['v.inclui("a")', "Método 'inclui' requer 'inteiro', mas recebeu 'texto'."],
+        ['v.adicionar()', "Método 'adicionar' espera 1 argumento(s), mas recebeu 0."],
+        ['v.juntar(1)', "Método 'juntar' requer separador de texto."],
+        ['v.juntar(",", ";")', "Método 'juntar' espera de 0 a 1 argumento(s), mas recebeu 2."],
+        ['v.removerUltimo(1)', "Método 'removerUltimo' espera 0 argumento(s), mas recebeu 1."],
+        ['m.ordenar()', "Método 'ordenar' suportado apenas em vetores de tipos primitivos nesta fase do compilador, mas recebeu 'inteiro[][]'."],
+        ['m.juntar()', "Método 'juntar' suportado apenas em vetores de tipos primitivos nesta fase do compilador, mas recebeu 'inteiro[][]'."],
+    ])('Método de vetor %s falha na compilação com a linha', async (chamada, mensagem) => {
+        const erro = await new CompiladorDotnet().compilar(['var v = [1]', 'var m = [[1]]', `escreva(${chamada})`]).catch((e) => e);
+
+        expect(erro).toBeInstanceOf(ErroCompilador);
+        expect(erro.message).toBe(mensagem);
+        expect(erro.linha).toBe(3);
+    });
 });
