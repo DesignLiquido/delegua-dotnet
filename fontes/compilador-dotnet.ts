@@ -26,6 +26,8 @@ import {
     Lexador,
     Literal,
     Logico,
+    MicroAvaliadorSintatico,
+    MicroLexador,
     Para,
     Retorna,
     Se,
@@ -106,6 +108,9 @@ const MAPA_TIPOS_CIL: Record<string, string> = {
 };
 const TIPO_LISTA_CIL = 'class [mscorlib]System.Collections.Generic.List`1';
 const TIPO_DICIONARIO_CIL = 'class [mscorlib]System.Collections.Generic.Dictionary`2';
+
+// A mesma expressão regular que o interpretador de Delégua usa para achar `${...}` em textos.
+const REGEX_INTERPOLACAO = /\${(.*?)}/;
 
 // Com a saída redirecionada, o .NET no Windows a codifica na página de código do console
 // ou do sistema, e acentos variam conforme a máquina. Nesse caso o programa passa a
@@ -1499,6 +1504,68 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         this.variaveis.set(nome, local);
     }
 
+    /**
+     * Emite um texto com `${expressão}` como concatenação dos trechos fixos com cada
+     * expressão convertida para texto. Segue o interpretador de Delégua, que delimita
+     * as expressões com a mesma expressão regular e as analisa com o micro-avaliador.
+     */
+    private async emitirTextoInterpolado(texto: string, linha: number): Promise<void> {
+        const partes: Array<{ fixo: string } | { expressao: string }> = [];
+        const busca = new RegExp(REGEX_INTERPOLACAO.source, 'g');
+        let posicao = 0;
+        let correspondencia: RegExpExecArray | null;
+        while ((correspondencia = busca.exec(texto)) !== null) {
+            partes.push({ fixo: texto.slice(posicao, correspondencia.index) });
+            partes.push({ expressao: correspondencia[1] });
+            posicao = correspondencia.index + correspondencia[0].length;
+        }
+        partes.push({ fixo: texto.slice(posicao) });
+
+        let possuiValorNaPilha = false;
+        for (const parte of partes) {
+            if ('fixo' in parte) {
+                if (!parte.fixo) continue;
+                this.instrucoes.push(this.instrucaoCarregarTexto(parte.fixo));
+            } else {
+                const construto = this.analisarExpressaoInterpolada(parte.expressao, linha);
+                if (!construto) continue;
+
+                const tipo = this.resolverTipoConstruto(construto);
+                if (!this.tipoEhPrimitivoSuportado(tipo)) {
+                    throw new ErroCompilador(
+                        `Interpolação de valor do tipo '${tipo}' não é suportada nesta fase do compilador.`,
+                        linha
+                    );
+                }
+
+                await construto.aceitar(this as any);
+                this.emitirConversaoParaTexto(tipo);
+            }
+
+            if (possuiValorNaPilha) {
+                this.instrucoes.push('call string [mscorlib]System.String::Concat(string, string)');
+            }
+            possuiValorNaPilha = true;
+        }
+
+        if (!possuiValorNaPilha) {
+            this.instrucoes.push('ldstr ""');
+        }
+    }
+
+    private analisarExpressaoInterpolada(expressao: string, linha: number): any {
+        try {
+            const retorno = new MicroAvaliadorSintatico().analisar(new MicroLexador().mapear(expressao), linha);
+            if (retorno.erros.length === 0) {
+                return retorno.declaracoes[0];
+            }
+        } catch {
+            // O micro-avaliador lança erros internos em expressões incompletas.
+        }
+
+        throw new ErroCompilador(`Expressão inválida na interpolação: '\${${expressao}}'.`, linha);
+    }
+
     async visitarExpressaoLiteral(expressao: Literal): Promise<string> {
         const tipo = this.resolverTipoConstruto(expressao);
         switch (tipo) {
@@ -1512,7 +1579,11 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 this.instrucoes.push(expressao.valor ? 'ldc.i4.1' : 'ldc.i4.0');
                 break;
             case 'texto':
-                this.instrucoes.push(this.instrucaoCarregarTexto(expressao.valor as string));
+                if (REGEX_INTERPOLACAO.test(expressao.valor as string)) {
+                    await this.emitirTextoInterpolado(expressao.valor as string, expressao.linha);
+                } else {
+                    this.instrucoes.push(this.instrucaoCarregarTexto(expressao.valor as string));
+                }
                 break;
             default:
                 throw new ErroCompilador(`Literal de tipo '${tipo}' não implementado.`);

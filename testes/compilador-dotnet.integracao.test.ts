@@ -260,6 +260,24 @@ const casosComparadosComInterpretador: [string, string[]][] = [
         ],
     ],
     [
+        'Interpolação de variáveis, expressões, chamadas e acessos',
+        [
+            'var nome = "Ada"',
+            'var idade = 36',
+            'var altura = 1.65',
+            'var ativo = verdadeiro',
+            'var v = [10, 20]',
+            'funcao dobro(n: inteiro): inteiro { retorna n * 2 }',
+            'escreva("oi ${nome}")',
+            'escreva("${nome} tem ${idade} anos e ${altura} m")',
+            'escreva("ativo: ${ativo}, ano que vem: ${idade + 1}")',
+            'escreva("${dobro(idade)} ${v[1]} ${nome.maiusculo()}")',
+            'escreva("sem interpolação")',
+            'var frase = "olá, ${nome}!"',
+            'escreva(frase + " fim")',
+        ],
+    ],
+    [
         'Escreva números e lógicos como o interpretador',
         [
             'escreva(verdadeiro)',

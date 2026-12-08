@@ -780,6 +780,28 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         });
     });
 
+    it('Interpolação concatena trechos fixos e expressões convertidas', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar(['var n = 1', 'var t = "a${n}b"']);
+
+        expect(resultado).not.toContain('${');
+        expect(resultado).toMatch(
+            /ldstr "a"\s+ldloc 0\s+box int32[\s\S]*?Convert::ToString[^\n]*\s+call string \[mscorlib\]System\.String::Concat\(string, string\)\s+ldstr "b"\s+call string \[mscorlib\]System\.String::Concat\(string, string\)/
+        );
+    });
+
+    it.each([
+        ['"${x +}"', "Expressão inválida na interpolação: '${x +}'."],
+        ['"${v}"', "Interpolação de valor do tipo 'inteiro[]' não é suportada nesta fase do compilador."],
+    ])('Interpolação %s falha na compilação com a linha', async (texto, mensagem) => {
+        const compilador = new CompiladorDotnet();
+        await expect(compilador.compilar(['var x = 1', 'var v = [1]', `escreva(${texto})`])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 3,
+            message: mensagem,
+        });
+    });
+
     it('Texto fatiar e subtexto compilam para Substring', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
