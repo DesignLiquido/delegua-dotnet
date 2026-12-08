@@ -1,3 +1,5 @@
+import { ErroCompilador } from './erros/erro-compilador';
+
 export interface VariavelLocal {
     indice: number;
     tipoCil: string;
@@ -68,3 +70,122 @@ export const MAPA_TIPOS_CIL: Record<string, string> = {
 };
 export const TIPO_LISTA_CIL = 'class [mscorlib]System.Collections.Generic.List`1';
 export const TIPO_DICIONARIO_CIL = 'class [mscorlib]System.Collections.Generic.Dictionary`2';
+
+export function normalizarTipo(tipo: string): string {
+    // O parser escreve `real` para `real`, `decimal` e literais com ponto decimal.
+    if (tipo?.endsWith('[]')) return `${normalizarTipo(tipo.slice(0, -2))}[]`;
+    if (tipo === 'número' || tipo === 'real') return 'numero';
+    if (tipo === 'lógico') return 'logico';
+    return tipo;
+}
+
+export function tipoEhNumerico(tipo: string): boolean {
+    return tipo === 'inteiro' || tipo === 'numero';
+}
+
+export function tipoEhVetor(tipo: string): boolean {
+    return tipo.endsWith('[]');
+}
+
+export function tipoEhDicionario(tipo: string): boolean {
+    return tipo.startsWith('dicionario<') && tipo.endsWith('>');
+}
+
+export function tipoEhPrimitivoSuportado(tipo: string): boolean {
+    return ['inteiro', 'numero', 'logico', 'texto'].includes(tipo);
+}
+
+export function tipoEhTexto(tipo: string): boolean {
+    return tipo === 'texto';
+}
+
+export function tipoEhTupla(tipo: string): boolean {
+    return tipo.endsWith('()');
+}
+
+export function obterTipoElementoTupla(tipo: string): string {
+    if (!tipoEhTupla(tipo)) {
+        throw new ErroCompilador(`Tipo '${tipo}' não é uma tupla.`);
+    }
+
+    return normalizarTipo(tipo.slice(0, -2));
+}
+
+export function normalizarTipoVetor(tipo: string): string {
+    if (tipo === 'número[]' || tipo === 'real[]') return 'numero[]';
+    if (tipo === 'lógico[]') return 'logico[]';
+    return tipo;
+}
+
+export function obterTipoElementoVetor(tipo: string): string {
+    if (!tipoEhVetor(tipo)) {
+        throw new ErroCompilador(`Tipo '${tipo}' não é um vetor.`);
+    }
+
+    return normalizarTipo(tipo.slice(0, -2));
+}
+
+export function criarTipoDicionario(tipoChave: string, tipoValor: string): string {
+    return `dicionario<${tipoChave},${tipoValor}>`;
+}
+
+export function obterTiposDicionario(tipo: string): { chave: string; valor: string } {
+    if (!tipoEhDicionario(tipo)) {
+        throw new ErroCompilador(`Tipo '${tipo}' não é um dicionário.`);
+    }
+
+    const conteudo = tipo.slice('dicionario<'.length, -1);
+    const separador = conteudo.indexOf(',');
+    return {
+        chave: conteudo.slice(0, separador),
+        valor: conteudo.slice(separador + 1),
+    };
+}
+
+export function mapearTipoColecaoChaves(tipoColecao: string): string {
+    if (tipoEhVetor(tipoColecao)) {
+        return 'inteiro[]';
+    }
+
+    if (tipoEhDicionario(tipoColecao)) {
+        return 'texto[]';
+    }
+
+    throw new ErroCompilador(`Tipo '${tipoColecao}' não possui chaves.`);
+}
+
+export function mapearTipoColecaoValores(tipoColecao: string): string {
+    if (tipoEhVetor(tipoColecao)) {
+        return tipoColecao;
+    }
+
+    if (tipoEhDicionario(tipoColecao)) {
+        return `${obterTiposDicionario(tipoColecao).valor}[]`;
+    }
+
+    throw new ErroCompilador(`Tipo '${tipoColecao}' não possui valores.`);
+}
+
+export function ehConcatenacaoDeTexto(operador: string, tipoEsquerdo: string, tipoDireito: string): boolean {
+    return operador === 'ADICAO' && (tipoEsquerdo === 'texto' || tipoDireito === 'texto');
+}
+
+export function formatarDouble(valor: number): string {
+    return Number.isInteger(valor) ? `${valor}.0` : `${valor}`;
+}
+
+/**
+ * Gera o `ldstr` de um texto. Fora do ASCII imprimível o texto vai como `bytearray`
+ * em UTF-16LE: assim acentos e quebras de linha não dependem da codificação com
+ * que o `ilasm` lê o arquivo `.il`.
+ */
+export function instrucaoCarregarTexto(valor: string): string {
+    if (/^[\x20-\x7e]*$/.test(valor)) {
+        return `ldstr "${valor.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    }
+
+    const bytes = Array.from(Buffer.from(valor, 'utf16le'), (byte) =>
+        byte.toString(16).toUpperCase().padStart(2, '0')
+    );
+    return `ldstr bytearray (${bytes.join(' ')})`;
+}

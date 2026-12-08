@@ -56,6 +56,23 @@ import {
     TIPO_DICIONARIO_CIL,
     TIPO_LISTA_CIL,
     VariavelLocal,
+    criarTipoDicionario,
+    ehConcatenacaoDeTexto,
+    formatarDouble,
+    instrucaoCarregarTexto,
+    mapearTipoColecaoChaves,
+    mapearTipoColecaoValores,
+    normalizarTipo,
+    normalizarTipoVetor,
+    obterTipoElementoTupla,
+    obterTipoElementoVetor,
+    obterTiposDicionario,
+    tipoEhDicionario,
+    tipoEhNumerico,
+    tipoEhPrimitivoSuportado,
+    tipoEhTexto,
+    tipoEhTupla,
+    tipoEhVetor,
 } from './tipos';
 import { VisitanteBaseNaoImplementado } from './visitante-base-nao-implementado';
 
@@ -351,91 +368,20 @@ ${metodo.corpo}`).join('') +
         return Math.min(0xffff, Math.max(8, limite));
     }
 
-    private normalizarTipo(tipo: string): string {
-        // O parser escreve `real` para `real`, `decimal` e literais com ponto decimal.
-        if (tipo?.endsWith('[]')) return `${this.normalizarTipo(tipo.slice(0, -2))}[]`;
-        if (tipo === 'número' || tipo === 'real') return 'numero';
-        if (tipo === 'lógico') return 'logico';
-        return tipo;
-    }
-
-    private tipoEhNumerico(tipo: string): boolean {
-        return tipo === 'inteiro' || tipo === 'numero';
-    }
-
-    private tipoEhVetor(tipo: string): boolean {
-        return tipo.endsWith('[]');
-    }
-
-    private tipoEhDicionario(tipo: string): boolean {
-        return tipo.startsWith('dicionario<') && tipo.endsWith('>');
-    }
-
-    private tipoEhPrimitivoSuportado(tipo: string): boolean {
-        return ['inteiro', 'numero', 'logico', 'texto'].includes(tipo);
-    }
-
-    private tipoEhTexto(tipo: string): boolean {
-        return tipo === 'texto';
-    }
-
-    private tipoEhTupla(tipo: string): boolean {
-        return tipo.endsWith('()');
-    }
-
-    private obterTipoElementoTupla(tipo: string): string {
-        if (!this.tipoEhTupla(tipo)) {
-            throw new ErroCompilador(`Tipo '${tipo}' não é uma tupla.`);
-        }
-
-        return this.normalizarTipo(tipo.slice(0, -2));
-    }
-
-    private normalizarTipoVetor(tipo: string): string {
-        if (tipo === 'número[]' || tipo === 'real[]') return 'numero[]';
-        if (tipo === 'lógico[]') return 'logico[]';
-        return tipo;
-    }
-
-    private obterTipoElementoVetor(tipo: string): string {
-        if (!this.tipoEhVetor(tipo)) {
-            throw new ErroCompilador(`Tipo '${tipo}' não é um vetor.`);
-        }
-
-        return this.normalizarTipo(tipo.slice(0, -2));
-    }
-
-    private criarTipoDicionario(tipoChave: string, tipoValor: string): string {
-        return `dicionario<${tipoChave},${tipoValor}>`;
-    }
-
-    private obterTiposDicionario(tipo: string): { chave: string; valor: string } {
-        if (!this.tipoEhDicionario(tipo)) {
-            throw new ErroCompilador(`Tipo '${tipo}' não é um dicionário.`);
-        }
-
-        const conteudo = tipo.slice('dicionario<'.length, -1);
-        const separador = conteudo.indexOf(',');
-        return {
-            chave: conteudo.slice(0, separador),
-            valor: conteudo.slice(separador + 1),
-        };
-    }
-
     private resolverTipoPrimitivoHomogeneo(construtos: any[], contexto: string): string {
         if (!construtos.length) {
             throw new ErroCompilador(`Não foi possível deduzir o tipo de ${contexto} vazio.`);
         }
 
         let tipo = this.resolverTipoConstruto(construtos[0]);
-        if (!this.tipoEhPrimitivoSuportado(tipo)) {
+        if (!tipoEhPrimitivoSuportado(tipo)) {
             throw new ErroCompilador(`${contexto} suporta apenas tipos primitivos nesta fase do compilador.`);
         }
 
         for (let indice = 1; indice < construtos.length; indice++) {
             const tipoAtual = this.resolverTipoConstruto(construtos[indice]);
             const tiposCompativeis =
-                tipoAtual === tipo || (this.tipoEhNumerico(tipo) && this.tipoEhNumerico(tipoAtual));
+                tipoAtual === tipo || (tipoEhNumerico(tipo) && tipoEhNumerico(tipoAtual));
 
             if (!tiposCompativeis) {
                 throw new ErroCompilador(`${contexto} com tipos incompatíveis não é suportado nesta fase do compilador.`);
@@ -459,7 +405,7 @@ ${metodo.corpo}`).join('') +
      * e assume o do destino quando ele é um vetor.
      */
     private resolverTipoParaDestino(construto: any, destino: string): string {
-        if (this.ehVetorVazio(construto) && this.tipoEhVetor(destino)) {
+        if (this.ehVetorVazio(construto) && tipoEhVetor(destino)) {
             return destino;
         }
 
@@ -469,7 +415,7 @@ ${metodo.corpo}`).join('') +
     // Emite um valor para um lugar do tipo esperado: promove `inteiro` a `numero` e cria
     // o vetor vazio com o tipo do destino. Use com `resolverTipoParaDestino`.
     private async emitirConstrutoParaTipoEsperado(construto: any, tipoEsperado: string): Promise<void> {
-        if (this.ehVetorVazio(construto) && this.tipoEhVetor(tipoEsperado)) {
+        if (this.ehVetorVazio(construto) && tipoEhVetor(tipoEsperado)) {
             this.instrucoes.push(`newobj instance void ${this.mapearTipoCil(tipoEsperado)}::.ctor()`);
             return;
         }
@@ -498,30 +444,6 @@ ${metodo.corpo}`).join('') +
         return `${TIPO_DICIONARIO_CIL}<string, ${this.mapearTipoElementoCil(tipoValorDelegua)}>`;
     }
 
-    private mapearTipoColecaoChaves(tipoColecao: string): string {
-        if (this.tipoEhVetor(tipoColecao)) {
-            return 'inteiro[]';
-        }
-
-        if (this.tipoEhDicionario(tipoColecao)) {
-            return 'texto[]';
-        }
-
-        throw new ErroCompilador(`Tipo '${tipoColecao}' não possui chaves.`);
-    }
-
-    private mapearTipoColecaoValores(tipoColecao: string): string {
-        if (this.tipoEhVetor(tipoColecao)) {
-            return tipoColecao;
-        }
-
-        if (this.tipoEhDicionario(tipoColecao)) {
-            return `${this.obterTiposDicionario(tipoColecao).valor}[]`;
-        }
-
-        throw new ErroCompilador(`Tipo '${tipoColecao}' não possui valores.`);
-    }
-
     private emitirChavesOrdenadas(tipoDicionario: string): void {
         this.usaOrdenacaoChaves = true;
         const tipoLista = this.mapearTipoVetorCil('texto');
@@ -538,7 +460,7 @@ ${metodo.corpo}`).join('') +
     }
 
     private emitirConstrucaoListaDeValoresDicionario(tipoColecao: string): void {
-        const tipoValores = this.mapearTipoColecaoValores(tipoColecao);
+        const tipoValores = mapearTipoColecaoValores(tipoColecao);
         const tipoLista = this.mapearTipoCil(tipoValores);
         const tipoDicionario = this.mapearTipoCil(tipoColecao);
         const dicionario = this.reservarLocalTemporario(tipoColecao);
@@ -578,25 +500,25 @@ ${metodo.corpo}`).join('') +
     }
 
     private emitirCarregamentoTamanhoColecao(tipoColecao: string): void {
-        if (this.tipoEhTexto(tipoColecao)) {
+        if (tipoEhTexto(tipoColecao)) {
             this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::get_Length()');
             return;
         }
 
-        if (this.tipoEhTupla(tipoColecao)) {
+        if (tipoEhTupla(tipoColecao)) {
             this.instrucoes.push('ldlen');
             this.instrucoes.push('conv.i4');
             return;
         }
 
-        if (this.tipoEhVetor(tipoColecao)) {
+        if (tipoEhVetor(tipoColecao)) {
             this.instrucoes.push(
-                `callvirt instance int32 ${this.mapearTipoVetorCil(this.obterTipoElementoVetor(tipoColecao))}::get_Count()`
+                `callvirt instance int32 ${this.mapearTipoVetorCil(obterTipoElementoVetor(tipoColecao))}::get_Count()`
             );
             return;
         }
 
-        if (this.tipoEhDicionario(tipoColecao)) {
+        if (tipoEhDicionario(tipoColecao)) {
             this.instrucoes.push(
                 `callvirt instance int32 ${this.mapearTipoCil(tipoColecao)}::get_Count()`
             );
@@ -702,12 +624,8 @@ ${metodo.corpo}`).join('') +
         return false;
     }
 
-    private ehConcatenacaoDeTexto(operador: string, tipoEsquerdo: string, tipoDireito: string): boolean {
-        return operador === 'ADICAO' && (tipoEsquerdo === 'texto' || tipoDireito === 'texto');
-    }
-
     private tiposCompativeisParaIgualdade(tipoEsquerdo: string, tipoDireito: string): boolean {
-        if (this.tipoEhNumerico(tipoEsquerdo) && this.tipoEhNumerico(tipoDireito)) {
+        if (tipoEhNumerico(tipoEsquerdo) && tipoEhNumerico(tipoDireito)) {
             return true;
         }
 
@@ -748,7 +666,7 @@ ${metodo.corpo}`).join('') +
             return;
         }
 
-        this.instrucoes.push(this.instrucaoCarregarTexto(`'${nome}' terminou sem retornar um valor.`));
+        this.instrucoes.push(instrucaoCarregarTexto(`'${nome}' terminou sem retornar um valor.`));
         this.instrucoes.push('newobj instance void [mscorlib]System.Exception::.ctor(string)');
         this.instrucoes.push('throw');
     }
@@ -820,7 +738,7 @@ ${metodo.corpo}`).join('') +
         const tipoEsquerdo = this.resolverTipoConstruto(expressao.esquerda);
         const tipoDireito = this.resolverTipoConstruto(expressao.direita);
 
-        if (this.tipoEhNumerico(tipoEsquerdo) && this.tipoEhNumerico(tipoDireito)) {
+        if (tipoEhNumerico(tipoEsquerdo) && tipoEhNumerico(tipoDireito)) {
             const tipoPrevalente = tipoEsquerdo === 'numero' || tipoDireito === 'numero' ? 'numero' : 'inteiro';
 
             await expressao.esquerda.aceitar(this as any);
@@ -913,7 +831,7 @@ ${metodo.corpo}`).join('') +
             );
         }
 
-        if (this.tipoEhNumerico(local.tipoDelegua) && this.tipoEhNumerico(tipoConstruto)) {
+        if (tipoEhNumerico(local.tipoDelegua) && tipoEhNumerico(tipoConstruto)) {
             const tipoPrevalente = local.tipoDelegua === 'numero' || tipoConstruto === 'numero' ? 'numero' : 'inteiro';
             this.instrucoes.push(`ldloc ${local.indice}`);
             if (local.tipoDelegua !== tipoPrevalente) {
@@ -945,16 +863,16 @@ ${metodo.corpo}`).join('') +
             return `class ${tipoDelegua}`;
         }
 
-        if (this.tipoEhTupla(tipoDelegua)) {
-            return this.mapearTipoTuplaCil(this.obterTipoElementoTupla(tipoDelegua));
+        if (tipoEhTupla(tipoDelegua)) {
+            return this.mapearTipoTuplaCil(obterTipoElementoTupla(tipoDelegua));
         }
 
-        if (this.tipoEhVetor(tipoDelegua)) {
-            return this.mapearTipoVetorCil(this.obterTipoElementoVetor(tipoDelegua));
+        if (tipoEhVetor(tipoDelegua)) {
+            return this.mapearTipoVetorCil(obterTipoElementoVetor(tipoDelegua));
         }
 
-        if (this.tipoEhDicionario(tipoDelegua)) {
-            const tipos = this.obterTiposDicionario(tipoDelegua);
+        if (tipoEhDicionario(tipoDelegua)) {
+            const tipos = obterTiposDicionario(tipoDelegua);
             return this.mapearTipoDicionarioCil(tipos.valor);
         }
 
@@ -968,12 +886,12 @@ ${metodo.corpo}`).join('') +
     private extrairTipoRetornoFuncao(declaracao: FuncaoDeclaracao): string {
         const tipoExplicito = declaracao.funcao.tipo;
         if (tipoExplicito && tipoExplicito !== 'qualquer') {
-            return this.normalizarTipo(tipoExplicito);
+            return normalizarTipo(tipoExplicito);
         }
 
         for (const item of declaracao.funcao.corpo) {
             if (item instanceof Retorna) {
-                return this.normalizarTipo(item.tipo || 'vazio');
+                return normalizarTipo(item.tipo || 'vazio');
             }
         }
 
@@ -987,7 +905,7 @@ ${metodo.corpo}`).join('') +
         }
 
         const parametros = declaracao.funcao.parametros.map((parametro: any) => {
-            const tipoDelegua = this.normalizarTipo(parametro.tipoDado || 'qualquer');
+            const tipoDelegua = normalizarTipo(parametro.tipoDado || 'qualquer');
             if (tipoDelegua === 'qualquer') {
                 throw new ErroCompilador(`Função '${nome}' requer tipos explícitos de parâmetros nesta fase do compilador.`);
             }
@@ -1016,12 +934,12 @@ ${metodo.corpo}`).join('') +
 
         const tipoExplicito = metodo.funcao.tipo;
         if (tipoExplicito && tipoExplicito !== 'qualquer') {
-            return this.normalizarTipo(tipoExplicito);
+            return normalizarTipo(tipoExplicito);
         }
 
         for (const item of metodo.funcao.corpo) {
             if (item instanceof Retorna) {
-                return this.normalizarTipo(item.tipo || 'vazio');
+                return normalizarTipo(item.tipo || 'vazio');
             }
         }
 
@@ -1065,7 +983,7 @@ ${metodo.corpo}`).join('') +
                 throw new ErroCompilador(`Propriedade '${nomePropriedade}' duplicada na classe '${nome}'.`);
             }
 
-            const tipoPropriedade = this.normalizarTipo(propriedade.tipo || 'qualquer');
+            const tipoPropriedade = normalizarTipo(propriedade.tipo || 'qualquer');
             if (tipoPropriedade === 'qualquer') {
                 throw new ErroCompilador(`Propriedade '${nome}.${nomePropriedade}' requer tipo explícito nesta fase do compilador.`);
             }
@@ -1093,7 +1011,7 @@ ${metodo.corpo}`).join('') +
             }
 
             const parametros = metodo.funcao.parametros.map((parametro: any) => {
-                const tipoDelegua = this.normalizarTipo(parametro.tipoDado || 'qualquer');
+                const tipoDelegua = normalizarTipo(parametro.tipoDado || 'qualquer');
                 if (tipoDelegua === 'qualquer') {
                     throw new ErroCompilador(`Método '${nomeMetodoOriginal}' da classe '${nome}' requer tipos explícitos de parâmetros.`);
                 }
@@ -1261,7 +1179,7 @@ ${metodo.corpo}`).join('') +
                 // O parser marca `[]` como `qualquer[]`; o tipo vem do destino
                 // (`resolverTipoParaDestino`).
                 if (construto.tipo && !construto.tipo.startsWith('qualquer')) {
-                    return this.normalizarTipoVetor(construto.tipo);
+                    return normalizarTipoVetor(construto.tipo);
                 }
 
                 throw new ErroCompilador(
@@ -1275,14 +1193,14 @@ ${metodo.corpo}`).join('') +
                 const tipoAtual = this.resolverTipoConstruto(elementos[indice]);
                 const tiposCompativeis =
                     tipoAtual === tipoElemento ||
-                    (this.tipoEhNumerico(tipoElemento) && this.tipoEhNumerico(tipoAtual));
+                    (tipoEhNumerico(tipoElemento) && tipoEhNumerico(tipoAtual));
 
                 if (!tiposCompativeis) {
                     throw new ErroCompilador('Vetor com elementos de tipos incompatíveis não é suportado nesta fase do compilador.');
                 }
             }
 
-            const tipoNormalizado = this.tipoEhNumerico(tipoElemento)
+            const tipoNormalizado = tipoEhNumerico(tipoElemento)
                 ? elementos.some((elemento: any) => this.resolverTipoConstruto(elemento) === 'numero')
                     ? 'numero'
                     : 'inteiro'
@@ -1301,14 +1219,14 @@ ${metodo.corpo}`).join('') +
                 const tipoAtual = this.resolverTipoConstruto(elementos[indice]);
                 const tiposCompativeis =
                     tipoAtual === tipoElemento ||
-                    (this.tipoEhNumerico(tipoElemento) && this.tipoEhNumerico(tipoAtual));
+                    (tipoEhNumerico(tipoElemento) && tipoEhNumerico(tipoAtual));
 
                 if (!tiposCompativeis) {
                     throw new ErroCompilador('Tupla com elementos de tipos incompatíveis não é suportada nesta fase do compilador.');
                 }
             }
 
-            const tipoNormalizado = this.tipoEhNumerico(tipoElemento)
+            const tipoNormalizado = tipoEhNumerico(tipoElemento)
                 ? elementos.some((elemento: any) => this.resolverTipoConstruto(elemento) === 'numero')
                     ? 'numero'
                     : 'inteiro'
@@ -1319,7 +1237,7 @@ ${metodo.corpo}`).join('') +
         if (construto instanceof Dicionario) {
             const tipoChave = this.resolverTipoPrimitivoHomogeneo(construto.chaves, 'dicionário');
             const tipoValor = this.resolverTipoPrimitivoHomogeneo(construto.valores, 'dicionário');
-            return this.criarTipoDicionario(tipoChave, tipoValor);
+            return criarTipoDicionario(tipoChave, tipoValor);
         }
         if (construto instanceof FormatacaoEscrita) {
             return 'texto';
@@ -1349,7 +1267,7 @@ ${metodo.corpo}`).join('') +
             }
             const tipoEsquerdo = this.resolverTipoConstruto(construto.esquerda);
             const tipoDireito = this.resolverTipoConstruto(construto.direita);
-            if (this.ehConcatenacaoDeTexto(construto.operador.tipo, tipoEsquerdo, tipoDireito)) return 'texto';
+            if (ehConcatenacaoDeTexto(construto.operador.tipo, tipoEsquerdo, tipoDireito)) return 'texto';
             return this.resolverTipoAritmetico(construto.operador.tipo, tipoEsquerdo, tipoDireito);
         }
         if (construto instanceof Logico) {
@@ -1358,7 +1276,7 @@ ${metodo.corpo}`).join('') +
         if (construto instanceof Chamada) {
             if (construto.entidadeChamada instanceof AcessoMetodo) {
                 const tipoObjeto = this.resolverTipoConstruto(construto.entidadeChamada.objeto);
-                if (this.tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(construto.entidadeChamada.nomeMetodo)) {
+                if (tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(construto.entidadeChamada.nomeMetodo)) {
                     return this.resolverTipoMetodoVetor(construto.entidadeChamada.nomeMetodo, tipoObjeto);
                 }
 
@@ -1378,7 +1296,7 @@ ${metodo.corpo}`).join('') +
                     case 'inverter':
                     case 'particao':
                     case 'partição':
-                        if (!this.tipoEhTexto(tipoObjeto)) {
+                        if (!tipoEhTexto(tipoObjeto)) {
                             throw new ErroCompilador(`Método '${construto.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                         }
 
@@ -1395,26 +1313,26 @@ ${metodo.corpo}`).join('') +
                     case 'tudoMaiúsculo':
                     case 'tudoMinusculo':
                     case 'tudoMinúsculo':
-                        if (!this.tipoEhTexto(tipoObjeto)) {
+                        if (!tipoEhTexto(tipoObjeto)) {
                             throw new ErroCompilador(`Método '${construto.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                         }
 
                         return 'logico';
                     case 'encontrar':
-                        if (!this.tipoEhTexto(tipoObjeto)) {
+                        if (!tipoEhTexto(tipoObjeto)) {
                             throw new ErroCompilador(`Método '${construto.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                         }
 
                         return 'inteiro';
                     case 'divida':
                     case 'dividir':
-                        if (!this.tipoEhTexto(tipoObjeto)) {
+                        if (!tipoEhTexto(tipoObjeto)) {
                             throw new ErroCompilador(`Método '${construto.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                         }
 
                         return 'texto()';
                     case 'tamanho':
-                        if (!this.tipoEhTexto(tipoObjeto) && !this.tipoEhVetor(tipoObjeto) && !this.tipoEhDicionario(tipoObjeto) && !this.tipoEhTupla(tipoObjeto)) {
+                        if (!tipoEhTexto(tipoObjeto) && !tipoEhVetor(tipoObjeto) && !tipoEhDicionario(tipoObjeto) && !tipoEhTupla(tipoObjeto)) {
                             throw new ErroCompilador(`Método '${construto.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                         }
 
@@ -1422,9 +1340,9 @@ ${metodo.corpo}`).join('') +
                     case 'adicionar':
                         return tipoObjeto;
                     case 'chaves':
-                        return this.mapearTipoColecaoChaves(tipoObjeto);
+                        return mapearTipoColecaoChaves(tipoObjeto);
                     case 'valores':
-                        return this.mapearTipoColecaoValores(tipoObjeto);
+                        return mapearTipoColecaoValores(tipoObjeto);
                     default:
                         throw new ErroCompilador(`Método '${construto.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                 }
@@ -1444,7 +1362,7 @@ ${metodo.corpo}`).join('') +
                     return metodoClasse.tipoRetornoDelegua;
                 }
 
-                if (this.tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(construto.entidadeChamada.simbolo.lexema)) {
+                if (tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(construto.entidadeChamada.simbolo.lexema)) {
                     return this.resolverTipoMetodoVetor(construto.entidadeChamada.simbolo.lexema, tipoObjeto);
                 }
 
@@ -1464,7 +1382,7 @@ ${metodo.corpo}`).join('') +
                     case 'inverter':
                     case 'particao':
                     case 'partição':
-                        if (!this.tipoEhTexto(tipoObjeto)) {
+                        if (!tipoEhTexto(tipoObjeto)) {
                             throw new ErroCompilador(`Método '${construto.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                         }
 
@@ -1481,34 +1399,34 @@ ${metodo.corpo}`).join('') +
                     case 'tudoMaiúsculo':
                     case 'tudoMinusculo':
                     case 'tudoMinúsculo':
-                        if (!this.tipoEhTexto(tipoObjeto)) {
+                        if (!tipoEhTexto(tipoObjeto)) {
                             throw new ErroCompilador(`Método '${construto.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                         }
 
                         return 'logico';
                     case 'encontrar':
-                        if (!this.tipoEhTexto(tipoObjeto)) {
+                        if (!tipoEhTexto(tipoObjeto)) {
                             throw new ErroCompilador(`Método '${construto.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                         }
 
                         return 'inteiro';
                     case 'divida':
                     case 'dividir':
-                        if (!this.tipoEhTexto(tipoObjeto)) {
+                        if (!tipoEhTexto(tipoObjeto)) {
                             throw new ErroCompilador(`Método '${construto.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                         }
 
                         return 'texto()';
                     case 'tamanho':
-                        if (!this.tipoEhTexto(tipoObjeto) && !this.tipoEhVetor(tipoObjeto) && !this.tipoEhDicionario(tipoObjeto) && !this.tipoEhTupla(tipoObjeto)) {
+                        if (!tipoEhTexto(tipoObjeto) && !tipoEhVetor(tipoObjeto) && !tipoEhDicionario(tipoObjeto) && !tipoEhTupla(tipoObjeto)) {
                             throw new ErroCompilador(`Método '${construto.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                         }
 
                         return 'inteiro';
                     case 'chaves':
-                        return this.mapearTipoColecaoChaves(tipoObjeto);
+                        return mapearTipoColecaoChaves(tipoObjeto);
                     case 'valores':
-                        return this.mapearTipoColecaoValores(tipoObjeto);
+                        return mapearTipoColecaoValores(tipoObjeto);
                     default:
                         throw new ErroCompilador(`Método '${construto.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
@@ -1545,19 +1463,19 @@ ${metodo.corpo}`).join('') +
         }
         if (construto instanceof AcessoIndiceVariavel) {
             const tipoEntidade = this.resolverTipoConstruto(construto.entidadeChamada);
-            if (this.tipoEhVetor(tipoEntidade)) {
-                return this.obterTipoElementoVetor(tipoEntidade);
+            if (tipoEhVetor(tipoEntidade)) {
+                return obterTipoElementoVetor(tipoEntidade);
             }
 
-            if (this.tipoEhTupla(tipoEntidade)) {
-                return this.obterTipoElementoTupla(tipoEntidade);
+            if (tipoEhTupla(tipoEntidade)) {
+                return obterTipoElementoTupla(tipoEntidade);
             }
 
-            if (this.tipoEhDicionario(tipoEntidade)) {
-                return this.obterTiposDicionario(tipoEntidade).valor;
+            if (tipoEhDicionario(tipoEntidade)) {
+                return obterTiposDicionario(tipoEntidade).valor;
             }
 
-            if (this.tipoEhTexto(tipoEntidade)) {
+            if (tipoEhTexto(tipoEntidade)) {
                 return 'texto';
             }
 
@@ -1570,12 +1488,12 @@ ${metodo.corpo}`).join('') +
             const tipoObjeto = this.resolverTipoConstruto(construto.objeto);
             switch (construto.nomeMetodo) {
                 case 'adicionar':
-                    if (this.tipoEhVetor(tipoObjeto)) return tipoObjeto;
+                    if (tipoEhVetor(tipoObjeto)) return tipoObjeto;
                     break;
                 case 'chaves':
-                    return this.mapearTipoColecaoChaves(tipoObjeto);
+                    return mapearTipoColecaoChaves(tipoObjeto);
                 case 'valores':
-                    return this.mapearTipoColecaoValores(tipoObjeto);
+                    return mapearTipoColecaoValores(tipoObjeto);
             }
 
             throw new ErroCompilador(`Método '${construto.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
@@ -1595,17 +1513,17 @@ ${metodo.corpo}`).join('') +
 
             if (
                 construto.simbolo.lexema === 'tamanho' &&
-                (this.tipoEhTexto(tipoObjeto) || this.tipoEhVetor(tipoObjeto) || this.tipoEhDicionario(tipoObjeto) || this.tipoEhTupla(tipoObjeto))
+                (tipoEhTexto(tipoObjeto) || tipoEhVetor(tipoObjeto) || tipoEhDicionario(tipoObjeto) || tipoEhTupla(tipoObjeto))
             ) {
                 return 'inteiro';
             }
 
             if (construto.simbolo.lexema === 'chaves') {
-                return this.mapearTipoColecaoChaves(tipoObjeto);
+                return mapearTipoColecaoChaves(tipoObjeto);
             }
 
             if (construto.simbolo.lexema === 'valores') {
-                return this.mapearTipoColecaoValores(tipoObjeto);
+                return mapearTipoColecaoValores(tipoObjeto);
             }
 
             throw new ErroCompilador(`Acesso '${construto.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
@@ -1689,26 +1607,6 @@ ${metodo.corpo}`).join('') +
         return tipo;
     }
 
-    private formatarDouble(valor: number): string {
-        return Number.isInteger(valor) ? `${valor}.0` : `${valor}`;
-    }
-
-    /**
-     * Gera o `ldstr` de um texto. Fora do ASCII imprimível o texto vai como `bytearray`
-     * em UTF-16LE: assim acentos e quebras de linha não dependem da codificação com
-     * que o `ilasm` lê o arquivo `.il`.
-     */
-    private instrucaoCarregarTexto(valor: string): string {
-        if (/^[\x20-\x7e]*$/.test(valor)) {
-            return `ldstr "${valor.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-        }
-
-        const bytes = Array.from(Buffer.from(valor, 'utf16le'), (byte) =>
-            byte.toString(16).toUpperCase().padStart(2, '0')
-        );
-        return `ldstr bytearray (${bytes.join(' ')})`;
-    }
-
     async visitarDeclaracaoVar(declaracao: Var | Const): Promise<any> {
         if (!declaracao.inicializador) {
             this.declararVariavelSemValor(declaracao);
@@ -1720,9 +1618,9 @@ ${metodo.corpo}`).join('') +
         // 'número' descrita em `resolverTipoConstruto`. Só confia nele quando o
         // usuário anotou o tipo explicitamente (`var x: inteiro = 10`).
         const tipoInicializador = declaracao.tipoExplicito
-            ? this.resolverTipoParaDestino(declaracao.inicializador, this.normalizarTipo(declaracao.tipo))
+            ? this.resolverTipoParaDestino(declaracao.inicializador, normalizarTipo(declaracao.tipo))
             : this.resolverTipoConstruto(declaracao.inicializador);
-        const tipoDelegua = declaracao.tipoExplicito ? this.normalizarTipo(declaracao.tipo) : tipoInicializador;
+        const tipoDelegua = declaracao.tipoExplicito ? normalizarTipo(declaracao.tipo) : tipoInicializador;
         if (!this.tipoAtribuivel(tipoInicializador, tipoDelegua)) {
             throw new ErroCompilador(
                 `Variável '${declaracao.simbolo.lexema}' é '${tipoDelegua}', mas recebeu '${tipoInicializador}'.`,
@@ -1872,7 +1770,7 @@ ${metodo.corpo}`).join('') +
     // global reaproveita o campo, que então é zerado aqui.
     private declararVariavelSemValor(declaracao: Var | Const): void {
         const nome = declaracao.simbolo.lexema;
-        const tipoDelegua = declaracao.tipoExplicito ? this.normalizarTipo(declaracao.tipo) : 'qualquer';
+        const tipoDelegua = declaracao.tipoExplicito ? normalizarTipo(declaracao.tipo) : 'qualquer';
         if (tipoDelegua === 'qualquer') {
             throw new ErroCompilador(
                 `Variável '${nome}' declarada sem valor inicial requer tipo explícito nesta fase do compilador.`,
@@ -1916,13 +1814,13 @@ ${metodo.corpo}`).join('') +
         for (const parte of partes) {
             if ('fixo' in parte) {
                 if (!parte.fixo) continue;
-                this.instrucoes.push(this.instrucaoCarregarTexto(parte.fixo));
+                this.instrucoes.push(instrucaoCarregarTexto(parte.fixo));
             } else {
                 const construto = this.analisarExpressaoInterpolada(parte.expressao, linha);
                 if (!construto) continue;
 
                 const tipo = this.resolverTipoConstruto(construto);
-                if (!this.tipoEhPrimitivoSuportado(tipo)) {
+                if (!tipoEhPrimitivoSuportado(tipo)) {
                     throw new ErroCompilador(
                         `Interpolação de valor do tipo '${tipo}' não é suportada nesta fase do compilador.`,
                         linha
@@ -1964,7 +1862,7 @@ ${metodo.corpo}`).join('') +
                 this.instrucoes.push(`ldc.i4 ${expressao.valor}`);
                 break;
             case 'numero':
-                this.instrucoes.push(`ldc.r8 ${this.formatarDouble(expressao.valor as number)}`);
+                this.instrucoes.push(`ldc.r8 ${formatarDouble(expressao.valor as number)}`);
                 break;
             case 'logico':
                 this.instrucoes.push(expressao.valor ? 'ldc.i4.1' : 'ldc.i4.0');
@@ -1973,7 +1871,7 @@ ${metodo.corpo}`).join('') +
                 if (REGEX_INTERPOLACAO.test(expressao.valor as string)) {
                     await this.emitirTextoInterpolado(expressao.valor as string, expressao.linha);
                 } else {
-                    this.instrucoes.push(this.instrucaoCarregarTexto(expressao.valor as string));
+                    this.instrucoes.push(instrucaoCarregarTexto(expressao.valor as string));
                 }
                 break;
             default:
@@ -1984,7 +1882,7 @@ ${metodo.corpo}`).join('') +
 
     async visitarExpressaoVetor(expressao: Vetor): Promise<string> {
         const tipoVetor = this.resolverTipoConstruto(expressao);
-        const tipoElemento = this.obterTipoElementoVetor(tipoVetor);
+        const tipoElemento = obterTipoElementoVetor(tipoVetor);
         const tipoVetorCil = this.mapearTipoVetorCil(tipoElemento);
 
         this.instrucoes.push(`newobj instance void ${tipoVetorCil}::.ctor()`);
@@ -2004,7 +1902,7 @@ ${metodo.corpo}`).join('') +
 
     async visitarExpressaoTuplaN(expressao: TuplaN): Promise<string> {
         const tipoTupla = this.resolverTipoConstruto(expressao);
-        const tipoElemento = this.obterTipoElementoTupla(tipoTupla);
+        const tipoElemento = obterTipoElementoTupla(tipoTupla);
         const tipoElementoCil = this.mapearTipoElementoCil(tipoElemento);
 
         this.instrucoes.push(`ldc.i4 ${expressao.elementos.length}`);
@@ -2036,7 +1934,7 @@ ${metodo.corpo}`).join('') +
 
     async visitarExpressaoDicionario(expressao: Dicionario): Promise<string> {
         const tipoDicionario = this.resolverTipoConstruto(expressao);
-        const tipos = this.obterTiposDicionario(tipoDicionario);
+        const tipos = obterTiposDicionario(tipoDicionario);
         const tipoDicionarioCil = this.mapearTipoCil(tipoDicionario);
 
         this.instrucoes.push(`newobj instance void ${tipoDicionarioCil}::.ctor()`);
@@ -2055,7 +1953,7 @@ ${metodo.corpo}`).join('') +
     }
 
     private async emitirBuscaDicionario(expressao: AcessoIndiceVariavel, tipoEntidade: string): Promise<VariavelLocal> {
-        const tipos = this.obterTiposDicionario(tipoEntidade);
+        const tipos = obterTiposDicionario(tipoEntidade);
         const tipoIndice = this.resolverTipoIndiceDicionario(expressao.indice, tipos.chave);
 
         const valor = this.reservarLocalTemporario(tipos.valor);
@@ -2082,7 +1980,7 @@ ${metodo.corpo}`).join('') +
 
         if (expressao instanceof AcessoIndiceVariavel) {
             const tipoEntidade = this.resolverTipoConstruto(expressao.entidadeChamada);
-            if (this.tipoEhDicionario(tipoEntidade)) {
+            if (tipoEhDicionario(tipoEntidade)) {
                 return this.emitirBuscaDicionario(expressao, tipoEntidade);
             }
         }
@@ -2097,11 +1995,11 @@ ${metodo.corpo}`).join('') +
 
     async visitarExpressaoAcessoIndiceVariavel(expressao: AcessoIndiceVariavel): Promise<string> {
         const tipoEntidade = this.resolverTipoConstruto(expressao.entidadeChamada);
-        if (this.tipoEhVetor(tipoEntidade)) {
-            const tipoElemento = this.obterTipoElementoVetor(tipoEntidade);
+        if (tipoEhVetor(tipoEntidade)) {
+            const tipoElemento = obterTipoElementoVetor(tipoEntidade);
             const tipoVetorCil = this.mapearTipoVetorCil(tipoElemento);
             const tipoIndice = this.resolverTipoConstruto(expressao.indice);
-            if (!this.tipoEhNumerico(tipoIndice)) {
+            if (!tipoEhNumerico(tipoIndice)) {
                 throw new ErroCompilador('Índice de vetor deve ser numérico.');
             }
 
@@ -2117,11 +2015,11 @@ ${metodo.corpo}`).join('') +
             return tipoElemento;
         }
 
-        if (this.tipoEhTupla(tipoEntidade)) {
-            const tipoElemento = this.obterTipoElementoTupla(tipoEntidade);
+        if (tipoEhTupla(tipoEntidade)) {
+            const tipoElemento = obterTipoElementoTupla(tipoEntidade);
             const tipoElementoCil = this.mapearTipoElementoCil(tipoElemento);
             const tipoIndice = this.resolverTipoConstruto(expressao.indice);
-            if (!this.tipoEhNumerico(tipoIndice)) {
+            if (!tipoEhNumerico(tipoIndice)) {
                 throw new ErroCompilador('Índice de tupla deve ser numérico.');
             }
 
@@ -2137,14 +2035,14 @@ ${metodo.corpo}`).join('') +
             return tipoElemento;
         }
 
-        if (this.tipoEhDicionario(tipoEntidade)) {
+        if (tipoEhDicionario(tipoEntidade)) {
             const valor = await this.emitirBuscaDicionario(expressao, tipoEntidade);
             this.instrucoes.push('pop');
             this.emitirCarregamentoVariavel(valor);
             return valor.tipoDelegua;
         }
 
-        if (this.tipoEhTexto(tipoEntidade)) {
+        if (tipoEhTexto(tipoEntidade)) {
             await this.emitirCaractereDeTexto(expressao);
             return 'texto';
         }
@@ -2171,7 +2069,7 @@ ${metodo.corpo}`).join('') +
      */
     private emitirNormalizacaoIndice(mensagem: string, acrescimo = 0): void {
         this.usaNormalizacaoIndice = true;
-        this.instrucoes.push(`ldc.i4.${acrescimo}`, this.instrucaoCarregarTexto(mensagem));
+        this.instrucoes.push(`ldc.i4.${acrescimo}`, instrucaoCarregarTexto(mensagem));
         this.instrucoes.push(
             "call int32 'normalizar_indice_colecao'(class [mscorlib]System.Collections.ICollection, int32, int32, string)"
         );
@@ -2192,7 +2090,7 @@ ${metodo.corpo}`).join('') +
         await expressao.entidadeChamada.aceitar(this as any);
         this.instrucoes.push('dup', 'callvirt instance int32 [mscorlib]System.String::get_Length()');
         await expressao.indice.aceitar(this as any);
-        this.instrucoes.push('ldc.i4.0', this.instrucaoCarregarTexto(MENSAGEM_INDICE_TEXTO));
+        this.instrucoes.push('ldc.i4.0', instrucaoCarregarTexto(MENSAGEM_INDICE_TEXTO));
         this.instrucoes.push("call int32 'normalizar_indice'(int32, int32, int32, string)");
         this.instrucoes.push('ldc.i4.1', 'callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
     }
@@ -2200,7 +2098,7 @@ ${metodo.corpo}`).join('') +
     async visitarExpressaoAcessoIntervaloVariavel(expressao: AcessoIntervaloVariavel): Promise<string> {
         const { entidadeChamada, indiceInicio, indiceFim, indicePasso } = expressao;
         const tipoVetor = this.resolverTipoConstruto(entidadeChamada);
-        if (!this.tipoEhVetor(tipoVetor)) {
+        if (!tipoEhVetor(tipoVetor)) {
             throw new ErroCompilador('Acesso por intervalo suportado apenas para vetores nesta fase do compilador.');
         }
 
@@ -2260,13 +2158,13 @@ ${metodo.corpo}`).join('') +
         const tipoEsquerdo = this.resolverTipoConstruto(expressao.esquerda);
         const tipoDireito = this.resolverTipoConstruto(expressao.direita);
 
-        if (this.ehConcatenacaoDeTexto(expressao.operador.tipo, tipoEsquerdo, tipoDireito)) {
+        if (ehConcatenacaoDeTexto(expressao.operador.tipo, tipoEsquerdo, tipoDireito)) {
             const operandos: Array<[any, string]> = [
                 [expressao.esquerda, tipoEsquerdo],
                 [expressao.direita, tipoDireito],
             ];
             for (const [operando, tipo] of operandos) {
-                if (!this.tipoEhPrimitivoSuportado(tipo)) {
+                if (!tipoEhPrimitivoSuportado(tipo)) {
                     throw new ErroCompilador(
                         `Concatenação de texto com '${tipo}' não é suportada nesta fase do compilador.`,
                         expressao.linha
@@ -2281,7 +2179,7 @@ ${metodo.corpo}`).join('') +
             return 'texto';
         }
 
-        if (!this.tipoEhNumerico(tipoEsquerdo) || !this.tipoEhNumerico(tipoDireito)) {
+        if (!tipoEhNumerico(tipoEsquerdo) || !tipoEhNumerico(tipoDireito)) {
             throw new ErroCompilador(
                 `Operador '${expressao.operador.lexema}' requer operandos numéricos, mas recebeu '${tipoEsquerdo}' e '${tipoDireito}'.`,
                 expressao.linha
@@ -2432,14 +2330,14 @@ ${metodo.corpo}`).join('') +
 
         switch (expressao.operador.tipo) {
             case 'ADICAO':
-                if (!this.tipoEhNumerico(tipoOperando)) {
+                if (!tipoEhNumerico(tipoOperando)) {
                     throw new ErroCompilador(`Operador '${expressao.operador.lexema}' requer operando numérico.`);
                 }
 
                 await expressao.operando.aceitar(this as any);
                 return tipoOperando;
             case 'SUBTRACAO':
-                if (!this.tipoEhNumerico(tipoOperando)) {
+                if (!tipoEhNumerico(tipoOperando)) {
                     throw new ErroCompilador(`Operador '${expressao.operador.lexema}' requer operando numérico.`);
                 }
 
@@ -2481,7 +2379,7 @@ ${metodo.corpo}`).join('') +
         const local = this.variaveis.get(nome);
         if (!local) throw new ErroCompilador(`Variável '${nome}' não declarada.`, expressao.linha);
         this.verificarAtribuivel(nome, local, expressao.linha);
-        if (!this.tipoEhNumerico(tipoOperando)) {
+        if (!tipoEhNumerico(tipoOperando)) {
             throw new ErroCompilador(`Operador '${lexema}' requer variável numérica, mas '${nome}' é '${tipoOperando}'.`, expressao.linha);
         }
 
@@ -2508,11 +2406,11 @@ ${metodo.corpo}`).join('') +
     private async emitirIncrementoPorIndice(expressao: Unario, alvo: AcessoIndiceVariavel, tipoElemento: string): Promise<string> {
         const lexema = expressao.operador.lexema;
         const tipoColecao = this.resolverTipoConstruto(alvo.entidadeChamada);
-        const ehVetor = this.tipoEhVetor(tipoColecao);
-        if (!ehVetor && !this.tipoEhDicionario(tipoColecao)) {
+        const ehVetor = tipoEhVetor(tipoColecao);
+        if (!ehVetor && !tipoEhDicionario(tipoColecao)) {
             throw new ErroCompilador(`Operador '${lexema}' suportado apenas em variáveis e elementos de vetor ou dicionário.`);
         }
-        if (!this.tipoEhNumerico(tipoElemento)) {
+        if (!tipoEhNumerico(tipoElemento)) {
             throw new ErroCompilador(`Operador '${lexema}' requer elemento numérico, mas o elemento é '${tipoElemento}'.`);
         }
 
@@ -2530,7 +2428,7 @@ ${metodo.corpo}`).join('') +
             await alvo.indice.aceitar(this as any);
             this.emitirNormalizacaoIndice(MENSAGEM_INDICE_VETOR);
         } else {
-            const tipoChave = this.resolverTipoIndiceDicionario(alvo.indice, this.obterTiposDicionario(tipoColecao).chave);
+            const tipoChave = this.resolverTipoIndiceDicionario(alvo.indice, obterTiposDicionario(tipoColecao).chave);
             indice = this.reservarLocalTemporario('texto');
             await this.emitirChaveDicionario(alvo.indice, tipoChave);
         }
@@ -2663,10 +2561,10 @@ ${metodo.corpo}`).join('') +
 
     private async emitirAtribuicaoPorIndice(expressao: AtribuicaoPorIndice): Promise<void> {
         const tipoObjeto = this.resolverTipoConstruto(expressao.objeto);
-        if (this.tipoEhVetor(tipoObjeto)) {
-            const tipoElemento = this.obterTipoElementoVetor(tipoObjeto);
+        if (tipoEhVetor(tipoObjeto)) {
+            const tipoElemento = obterTipoElementoVetor(tipoObjeto);
             const tipoIndice = this.resolverTipoConstruto(expressao.indice);
-            if (!this.tipoEhNumerico(tipoIndice) || tipoIndice === 'numero') {
+            if (!tipoEhNumerico(tipoIndice) || tipoIndice === 'numero') {
                 throw new ErroCompilador('Índice de vetor deve ser inteiro nesta fase do compilador.');
             }
 
@@ -2714,10 +2612,10 @@ ${metodo.corpo}`).join('') +
             return;
         }
 
-        if (this.tipoEhTupla(tipoObjeto)) {
-            const tipoElemento = this.obterTipoElementoTupla(tipoObjeto);
+        if (tipoEhTupla(tipoObjeto)) {
+            const tipoElemento = obterTipoElementoTupla(tipoObjeto);
             const tipoIndice = this.resolverTipoConstruto(expressao.indice);
-            if (!this.tipoEhNumerico(tipoIndice) || tipoIndice === 'numero') {
+            if (!tipoEhNumerico(tipoIndice) || tipoIndice === 'numero') {
                 throw new ErroCompilador('Índice de tupla deve ser inteiro nesta fase do compilador.');
             }
 
@@ -2750,8 +2648,8 @@ ${metodo.corpo}`).join('') +
             return;
         }
 
-        if (this.tipoEhDicionario(tipoObjeto)) {
-            const tipos = this.obterTiposDicionario(tipoObjeto);
+        if (tipoEhDicionario(tipoObjeto)) {
+            const tipos = obterTiposDicionario(tipoObjeto);
             const tipoIndice = this.resolverTipoIndiceDicionario(expressao.indice, tipos.chave);
 
             const tipoValor = this.resolverTipoParaDestino(expressao.valor, tipos.valor);
@@ -2779,13 +2677,13 @@ ${metodo.corpo}`).join('') +
     async visitarExpressaoDeChamada(expressao: Chamada): Promise<string> {
         if (expressao.entidadeChamada instanceof AcessoMetodo) {
             const tipoObjeto = this.resolverTipoConstruto(expressao.entidadeChamada.objeto);
-            if (this.tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(expressao.entidadeChamada.nomeMetodo)) {
+            if (tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(expressao.entidadeChamada.nomeMetodo)) {
                 return this.emitirMetodoVetor(expressao.entidadeChamada.nomeMetodo, expressao.entidadeChamada.objeto, expressao, tipoObjeto);
             }
 
             switch (expressao.entidadeChamada.nomeMetodo) {
                 case 'concatenar':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length < 1) {
@@ -2802,16 +2700,16 @@ ${metodo.corpo}`).join('') +
                     }
                     return 'texto';
                 case 'fatiar':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length < 1 || expressao.argumentos.length > 2) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' espera 1 ou 2 argumentos.`);
                     }
-                    if (!this.tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[0])) || this.resolverTipoConstruto(expressao.argumentos[0]) === 'numero') {
+                    if (!tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[0])) || this.resolverTipoConstruto(expressao.argumentos[0]) === 'numero') {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer índice inicial inteiro.`);
                     }
-                    if (expressao.argumentos[1] && (!this.tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[1])) || this.resolverTipoConstruto(expressao.argumentos[1]) === 'numero')) {
+                    if (expressao.argumentos[1] && (!tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[1])) || this.resolverTipoConstruto(expressao.argumentos[1]) === 'numero')) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer índice final inteiro.`);
                     }
 
@@ -2830,16 +2728,16 @@ ${metodo.corpo}`).join('') +
                     }
                     return 'texto';
                 case 'subtexto':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length !== 2) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' espera 2 argumentos.`);
                     }
                     if (
-                        !this.tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[0])) ||
+                        !tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[0])) ||
                         this.resolverTipoConstruto(expressao.argumentos[0]) === 'numero' ||
-                        !this.tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[1])) ||
+                        !tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[1])) ||
                         this.resolverTipoConstruto(expressao.argumentos[1]) === 'numero'
                     ) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer índices inteiros.`);
@@ -2856,7 +2754,7 @@ ${metodo.corpo}`).join('') +
                     this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
                     return 'texto';
                 case 'inverter':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length !== 0) {
@@ -2870,7 +2768,7 @@ ${metodo.corpo}`).join('') +
                     this.instrucoes.push('newobj instance void [mscorlib]System.String::.ctor(char[])');
                     return 'texto';
                 case 'aparar':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length !== 0) {
@@ -2881,7 +2779,7 @@ ${metodo.corpo}`).join('') +
                     this.instrucoes.push('callvirt instance string [mscorlib]System.String::Trim()');
                     return 'texto';
                 case 'apararInicio':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length !== 0) {
@@ -2892,7 +2790,7 @@ ${metodo.corpo}`).join('') +
                     this.instrucoes.push('callvirt instance string [mscorlib]System.String::TrimStart()');
                     return 'texto';
                 case 'apararFim':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length !== 0) {
@@ -2908,7 +2806,7 @@ ${metodo.corpo}`).join('') +
                 case 'tudoMaiúsculo':
                 case 'tudoMinusculo':
                 case 'tudoMinúsculo':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (
@@ -2939,7 +2837,7 @@ ${metodo.corpo}`).join('') +
                     }
                     return 'logico';
                 case 'encontrar':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length < 1 || expressao.argumentos.length > 2) {
@@ -2950,7 +2848,7 @@ ${metodo.corpo}`).join('') +
                     }
                     if (expressao.argumentos[1]) {
                         const tipoIndiceInicio = this.resolverTipoConstruto(expressao.argumentos[1]);
-                        if (!this.tipoEhNumerico(tipoIndiceInicio) || tipoIndiceInicio === 'numero') {
+                        if (!tipoEhNumerico(tipoIndiceInicio) || tipoIndiceInicio === 'numero') {
                             throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer índice inicial inteiro.`);
                         }
                     }
@@ -2965,7 +2863,7 @@ ${metodo.corpo}`).join('') +
                     }
                     return 'inteiro';
                 case 'iniciaCom':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length !== 1) {
@@ -2980,7 +2878,7 @@ ${metodo.corpo}`).join('') +
                     this.instrucoes.push('callvirt instance bool [mscorlib]System.String::StartsWith(string)');
                     return 'logico';
                 case 'terminaCom':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length !== 1) {
@@ -2996,7 +2894,7 @@ ${metodo.corpo}`).join('') +
                     return 'logico';
                 case 'maiusculo':
                 case 'maiúsculo':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length !== 0) {
@@ -3008,7 +2906,7 @@ ${metodo.corpo}`).join('') +
                     return 'texto';
                 case 'minusculo':
                 case 'minúsculo':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length !== 0) {
@@ -3019,7 +2917,7 @@ ${metodo.corpo}`).join('') +
                     this.instrucoes.push('callvirt instance string [mscorlib]System.String::ToLower()');
                     return 'texto';
                 case 'substituir':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length !== 2) {
@@ -3037,7 +2935,7 @@ ${metodo.corpo}`).join('') +
                     return 'texto';
                 case 'divida':
                 case 'dividir':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length < 1 || expressao.argumentos.length > 2) {
@@ -3050,7 +2948,7 @@ ${metodo.corpo}`).join('') +
 
                     if (expressao.argumentos[1]) {
                         const tipoLimite = this.resolverTipoConstruto(expressao.argumentos[1]);
-                        if (!this.tipoEhNumerico(tipoLimite) || tipoLimite === 'numero') {
+                        if (!tipoEhNumerico(tipoLimite) || tipoLimite === 'numero') {
                             throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer limite inteiro quando informado.`);
                         }
                     }
@@ -3067,7 +2965,7 @@ ${metodo.corpo}`).join('') +
                     return 'texto()';
                 case 'particao':
                 case 'partição':
-                    if (!this.tipoEhTexto(tipoObjeto)) {
+                    if (!tipoEhTexto(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
                     if (expressao.argumentos.length !== 1) {
@@ -3154,25 +3052,25 @@ ${metodo.corpo}`).join('') +
                     if (expressao.argumentos.length !== 0) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não aceita argumentos nesta fase do compilador.`);
                     }
-                    if (!this.tipoEhDicionario(tipoObjeto)) {
+                    if (!tipoEhDicionario(tipoObjeto)) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
                     }
 
                     await expressao.entidadeChamada.objeto.aceitar(this as any);
                     this.emitirConstrucaoListaDeChavesDicionario(tipoObjeto);
-                    return this.mapearTipoColecaoChaves(tipoObjeto);
+                    return mapearTipoColecaoChaves(tipoObjeto);
                 case 'valores':
                     if (expressao.argumentos.length !== 0) {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não aceita argumentos nesta fase do compilador.`);
                     }
 
                     await expressao.entidadeChamada.objeto.aceitar(this as any);
-                    if (this.tipoEhVetor(tipoObjeto)) {
+                    if (tipoEhVetor(tipoObjeto)) {
                         return tipoObjeto;
                     }
-                    if (this.tipoEhDicionario(tipoObjeto)) {
+                    if (tipoEhDicionario(tipoObjeto)) {
                         this.emitirConstrucaoListaDeValoresDicionario(tipoObjeto);
-                        return this.mapearTipoColecaoValores(tipoObjeto);
+                        return mapearTipoColecaoValores(tipoObjeto);
                     }
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
             }
@@ -3224,12 +3122,12 @@ ${metodo.corpo}`).join('') +
                 return metodoClasse.tipoRetornoDelegua;
             }
 
-            if (this.tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(expressao.entidadeChamada.simbolo.lexema)) {
+            if (tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(expressao.entidadeChamada.simbolo.lexema)) {
                 return this.emitirMetodoVetor(expressao.entidadeChamada.simbolo.lexema, expressao.entidadeChamada.objeto, expressao, tipoObjeto);
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'maiusculo' || expressao.entidadeChamada.simbolo.lexema === 'maiúsculo') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length !== 0) {
@@ -3242,7 +3140,7 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'concatenar') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length < 1) {
@@ -3261,16 +3159,16 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'fatiar') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length < 1 || expressao.argumentos.length > 2) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' espera 1 ou 2 argumentos.`);
                 }
-                if (!this.tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[0])) || this.resolverTipoConstruto(expressao.argumentos[0]) === 'numero') {
+                if (!tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[0])) || this.resolverTipoConstruto(expressao.argumentos[0]) === 'numero') {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer índice inicial inteiro.`);
                 }
-                if (expressao.argumentos[1] && (!this.tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[1])) || this.resolverTipoConstruto(expressao.argumentos[1]) === 'numero')) {
+                if (expressao.argumentos[1] && (!tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[1])) || this.resolverTipoConstruto(expressao.argumentos[1]) === 'numero')) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer índice final inteiro.`);
                 }
 
@@ -3291,16 +3189,16 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'subtexto') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length !== 2) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' espera 2 argumentos.`);
                 }
                 if (
-                    !this.tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[0])) ||
+                    !tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[0])) ||
                     this.resolverTipoConstruto(expressao.argumentos[0]) === 'numero' ||
-                    !this.tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[1])) ||
+                    !tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[1])) ||
                     this.resolverTipoConstruto(expressao.argumentos[1]) === 'numero'
                 ) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer índices inteiros.`);
@@ -3319,7 +3217,7 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'inverter') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length !== 0) {
@@ -3335,7 +3233,7 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'aparar') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length !== 0) {
@@ -3348,7 +3246,7 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'apararInício') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length !== 0) {
@@ -3361,7 +3259,7 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'apararInicio') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length !== 0) {
@@ -3374,7 +3272,7 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'apararFim') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length !== 0) {
@@ -3394,7 +3292,7 @@ ${metodo.corpo}`).join('') +
                 expressao.entidadeChamada.simbolo.lexema === 'tudoMinusculo' ||
                 expressao.entidadeChamada.simbolo.lexema === 'tudoMinúsculo'
             ) {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (
@@ -3426,7 +3324,7 @@ ${metodo.corpo}`).join('') +
                 return 'logico';
             }
             if (expressao.entidadeChamada.simbolo.lexema === 'particao' || expressao.entidadeChamada.simbolo.lexema === 'partição') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length !== 1) {
@@ -3505,7 +3403,7 @@ ${metodo.corpo}`).join('') +
 
 
             if (expressao.entidadeChamada.simbolo.lexema === 'encontrar') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length < 1 || expressao.argumentos.length > 2) {
@@ -3516,7 +3414,7 @@ ${metodo.corpo}`).join('') +
                 }
                 if (expressao.argumentos[1]) {
                     const tipoIndiceInicio = this.resolverTipoConstruto(expressao.argumentos[1]);
-                    if (!this.tipoEhNumerico(tipoIndiceInicio) || tipoIndiceInicio === 'numero') {
+                    if (!tipoEhNumerico(tipoIndiceInicio) || tipoIndiceInicio === 'numero') {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer índice inicial inteiro.`);
                     }
                 }
@@ -3533,7 +3431,7 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'iniciaCom') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length !== 1) {
@@ -3550,7 +3448,7 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'terminaCom') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length !== 1) {
@@ -3567,7 +3465,7 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'minusculo') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length !== 0) {
@@ -3580,7 +3478,7 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'substituir') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length !== 2) {
@@ -3598,7 +3496,7 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'divida' || expressao.entidadeChamada.simbolo.lexema === 'dividir') {
-                if (!this.tipoEhTexto(tipoObjeto)) {
+                if (!tipoEhTexto(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
                 if (expressao.argumentos.length < 1 || expressao.argumentos.length > 2) {
@@ -3610,7 +3508,7 @@ ${metodo.corpo}`).join('') +
 
                 if (expressao.argumentos[1]) {
                     const tipoLimite = this.resolverTipoConstruto(expressao.argumentos[1]);
-                    if (!this.tipoEhNumerico(tipoLimite) || tipoLimite === 'numero') {
+                    if (!tipoEhNumerico(tipoLimite) || tipoLimite === 'numero') {
                         throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer limite inteiro quando informado.`);
                     }
                 }
@@ -3638,23 +3536,23 @@ ${metodo.corpo}`).join('') +
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'chaves') {
-                if (!this.tipoEhDicionario(tipoObjeto)) {
+                if (!tipoEhDicionario(tipoObjeto)) {
                     throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
                 }
 
                 await expressao.entidadeChamada.objeto.aceitar(this as any);
                 this.emitirConstrucaoListaDeChavesDicionario(tipoObjeto);
-                return this.mapearTipoColecaoChaves(tipoObjeto);
+                return mapearTipoColecaoChaves(tipoObjeto);
             }
 
             if (expressao.entidadeChamada.simbolo.lexema === 'valores') {
                 await expressao.entidadeChamada.objeto.aceitar(this as any);
-                if (this.tipoEhVetor(tipoObjeto)) {
+                if (tipoEhVetor(tipoObjeto)) {
                     return tipoObjeto;
                 }
-                if (this.tipoEhDicionario(tipoObjeto)) {
+                if (tipoEhDicionario(tipoObjeto)) {
                     this.emitirConstrucaoListaDeValoresDicionario(tipoObjeto);
-                    return this.mapearTipoColecaoValores(tipoObjeto);
+                    return mapearTipoColecaoValores(tipoObjeto);
                 }
 
                 throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
@@ -3758,7 +3656,7 @@ ${metodo.corpo}`).join('') +
                 return 'texto';
             case 'removerUltimo':
             case 'removerÚltimo':
-                return this.obterTipoElementoVetor(tipoVetor);
+                return obterTipoElementoVetor(tipoVetor);
             default:
                 // `adicionar` e `ordenar` devolvem o próprio vetor.
                 return tipoVetor;
@@ -3773,7 +3671,7 @@ ${metodo.corpo}`).join('') +
      * `sort()` do JavaScript.
      */
     private async emitirMetodoVetor(nome: string, objeto: any, expressao: Chamada, tipoVetor: string): Promise<string> {
-        const tipoElemento = this.obterTipoElementoVetor(tipoVetor);
+        const tipoElemento = obterTipoElementoVetor(tipoVetor);
         const tipoLista = this.mapearTipoCil(tipoVetor);
         const argumentos = expressao.argumentos;
         const exigirArgumentos = (minimo: number, maximo: number) => {
@@ -3783,7 +3681,7 @@ ${metodo.corpo}`).join('') +
             }
         };
         const exigirElementoPrimitivo = () => {
-            if (!this.tipoEhPrimitivoSuportado(tipoElemento)) {
+            if (!tipoEhPrimitivoSuportado(tipoElemento)) {
                 throw new ErroCompilador(
                     `Método '${nome}' suportado apenas em vetores de tipos primitivos nesta fase do compilador, mas recebeu '${tipoVetor}'.`,
                     expressao.linha
@@ -3907,8 +3805,8 @@ ${metodo.corpo}`).join('') +
         const argumento = expressao.argumentos[0];
         const tipoOrigem = this.resolverTipoConstruto(argumento);
         const conversivel = tipoDestino === 'texto'
-            ? this.tipoEhPrimitivoSuportado(tipoOrigem)
-            : this.tipoEhNumerico(tipoOrigem) || tipoOrigem === 'texto';
+            ? tipoEhPrimitivoSuportado(tipoOrigem)
+            : tipoEhNumerico(tipoOrigem) || tipoOrigem === 'texto';
         if (!conversivel) {
             throw new ErroCompilador(`Não é possível converter '${tipoOrigem}' com '${nome}()'.`, expressao.linha);
         }
@@ -4019,7 +3917,7 @@ ${metodo.corpo}`).join('') +
 
         if (
             expressao.simbolo.lexema === 'tamanho' &&
-            (this.tipoEhTexto(tipoObjeto) || this.tipoEhVetor(tipoObjeto) || this.tipoEhDicionario(tipoObjeto) || this.tipoEhTupla(tipoObjeto))
+            (tipoEhTexto(tipoObjeto) || tipoEhVetor(tipoObjeto) || tipoEhDicionario(tipoObjeto) || tipoEhTupla(tipoObjeto))
         ) {
             await expressao.objeto.aceitar(this as any);
             this.emitirCarregamentoTamanhoColecao(tipoObjeto);
@@ -4028,22 +3926,22 @@ ${metodo.corpo}`).join('') +
 
         if (expressao.simbolo.lexema === 'chaves') {
             await expressao.objeto.aceitar(this as any);
-            if (!this.tipoEhDicionario(tipoObjeto)) {
+            if (!tipoEhDicionario(tipoObjeto)) {
                 throw new ErroCompilador(`Acesso '${expressao.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
             }
 
             this.emitirConstrucaoListaDeChavesDicionario(tipoObjeto);
-            return this.mapearTipoColecaoChaves(tipoObjeto);
+            return mapearTipoColecaoChaves(tipoObjeto);
         }
 
         if (expressao.simbolo.lexema === 'valores') {
             await expressao.objeto.aceitar(this as any);
-            if (this.tipoEhVetor(tipoObjeto)) {
+            if (tipoEhVetor(tipoObjeto)) {
                 return tipoObjeto;
             }
-            if (this.tipoEhDicionario(tipoObjeto)) {
+            if (tipoEhDicionario(tipoObjeto)) {
                 this.emitirConstrucaoListaDeValoresDicionario(tipoObjeto);
-                return this.mapearTipoColecaoValores(tipoObjeto);
+                return mapearTipoColecaoValores(tipoObjeto);
             }
             throw new ErroCompilador(`Acesso '${expressao.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
         }
@@ -4490,9 +4388,9 @@ ${metodo.corpo}`).join('') +
 
         const tipoColecao = this.resolverTipoConstruto(declaracao.vetorOuDicionario);
         let tipoElemento: string;
-        if (this.tipoEhVetor(tipoColecao)) {
-            tipoElemento = this.obterTipoElementoVetor(tipoColecao);
-        } else if (this.tipoEhTexto(tipoColecao)) {
+        if (tipoEhVetor(tipoColecao)) {
+            tipoElemento = obterTipoElementoVetor(tipoColecao);
+        } else if (tipoEhTexto(tipoColecao)) {
             tipoElemento = 'texto';
         } else {
             throw new ErroCompilador(
@@ -4532,7 +4430,7 @@ ${metodo.corpo}`).join('') +
 
         this.emitirCarregamentoVariavel(colecao);
         this.emitirCarregamentoVariavel(indice);
-        if (this.tipoEhTexto(tipoColecao)) {
+        if (tipoEhTexto(tipoColecao)) {
             this.instrucoes.push('ldc.i4.1', 'callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
         } else {
             this.instrucoes.push(`callvirt instance !0 ${this.mapearTipoCil(tipoColecao)}::get_Item(int32)`);
@@ -4734,7 +4632,7 @@ ${metodo.corpo}`).join('') +
         const tipoConteudo = this.resolverTipoConstruto(expressao.expressao);
         await expressao.expressao.aceitar(this as any);
 
-        if (this.tipoEhNumerico(tipoConteudo) && expressao.casasDecimais > 0) {
+        if (tipoEhNumerico(tipoConteudo) && expressao.casasDecimais > 0) {
             if (tipoConteudo === 'inteiro') {
                 this.instrucoes.push('conv.r8');
             }
@@ -4832,7 +4730,7 @@ ${metodo.corpo}`).join('') +
      * chamam um método auxiliar gerado uma vez por tipo (`obterMetodoTextoDeColecao`).
      */
     private emitirConversaoParaTextoDeEscrita(tipo: string): void {
-        if (this.tipoEhPrimitivoSuportado(tipo)) {
+        if (tipoEhPrimitivoSuportado(tipo)) {
             this.emitirConversaoParaTexto(tipo);
             return;
         }
@@ -4853,19 +4751,19 @@ ${metodo.corpo}`).join('') +
         const existente = this.metodosTextoDeColecao.get(tipo);
         if (existente) return existente.nome;
 
-        const ehVetor = this.tipoEhVetor(tipo);
-        const ehTupla = this.tipoEhTupla(tipo);
-        const ehDicionario = this.tipoEhDicionario(tipo);
+        const ehVetor = tipoEhVetor(tipo);
+        const ehTupla = tipoEhTupla(tipo);
+        const ehDicionario = tipoEhDicionario(tipo);
         const tipoElemento = ehVetor
-            ? this.obterTipoElementoVetor(tipo)
+            ? obterTipoElementoVetor(tipo)
             : ehTupla
-              ? this.obterTipoElementoTupla(tipo)
+              ? obterTipoElementoTupla(tipo)
               : ehDicionario
-                ? this.obterTiposDicionario(tipo).valor
+                ? obterTiposDicionario(tipo).valor
                 : undefined;
         const elementoAceito =
             tipoElemento !== undefined &&
-            (this.tipoEhPrimitivoSuportado(tipoElemento) || (ehVetor && this.tipoEhVetor(tipoElemento)));
+            (tipoEhPrimitivoSuportado(tipoElemento) || (ehVetor && tipoEhVetor(tipoElemento)));
         if (!elementoAceito) {
             throw new ErroCompilador(`Não sabe como escrever valor de tipo '${tipo}'.`);
         }
@@ -4886,7 +4784,7 @@ ${metodo.corpo}`).join('') +
             const semSeparador = this.gerarRotulo();
 
             this.instrucoes.push('newobj instance void [mscorlib]System.Text.StringBuilder::.ctor()', 'stloc 0');
-            acrescentar(this.instrucaoCarregarTexto(abre));
+            acrescentar(instrucaoCarregarTexto(abre));
             if (ehDicionario) {
                 this.instrucoes.push('ldarg 0');
                 this.emitirChavesOrdenadas(tipoCil);
@@ -4896,7 +4794,7 @@ ${metodo.corpo}`).join('') +
 
             this.emitirRotulo(corpoLaco);
             this.instrucoes.push('ldloc 1', `brfalse ${semSeparador}`);
-            acrescentar(this.instrucaoCarregarTexto(separador));
+            acrescentar(instrucaoCarregarTexto(separador));
             this.emitirRotulo(semSeparador);
             if (ehVetor) {
                 if (tipoElemento === 'texto') acrescentar(`ldstr "'"`);
@@ -4930,7 +4828,7 @@ ${metodo.corpo}`).join('') +
                 this.emitirCarregamentoTamanhoColecao(tipo);
             }
             this.instrucoes.push(`blt ${corpoLaco}`);
-            acrescentar(this.instrucaoCarregarTexto(fecha));
+            acrescentar(instrucaoCarregarTexto(fecha));
             this.instrucoes.push('ldloc 0', 'callvirt instance string [mscorlib]System.Object::ToString()', 'ret');
 
             const locais = ['class [mscorlib]System.Text.StringBuilder V_0', 'int32 V_1', ...(ehDicionario ? ['string[] V_2'] : [])];
@@ -4963,8 +4861,8 @@ ${metodo.corpo}`).join('') +
             'ldstr "\\""',
             'ldarg 0',
             ...trocas.flatMap(([de, para]) => [
-                this.instrucaoCarregarTexto(de),
-                this.instrucaoCarregarTexto(para),
+                instrucaoCarregarTexto(de),
+                instrucaoCarregarTexto(para),
                 'callvirt instance string [mscorlib]System.String::Replace(string, string)',
             ]),
             'ldstr "\\""',
