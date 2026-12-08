@@ -55,6 +55,9 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected pilhaRotulosLoop: Array<{ continua: string; sustar: string }>;
     protected funcoes: Map<string, FuncaoCompilada>;
     protected classes: Map<string, ClasseCompilada>;
+    // Nomes de todas as classes do programa, conhecidos antes do registro de cada uma, para
+    // que assinaturas e propriedades citem a própria classe ou uma declarada depois.
+    protected nomesDeClasses: Set<string>;
     protected metodosCompilados: string[];
     protected classesCompiladas: string[];
     protected usaOrdenacaoChaves: boolean;
@@ -201,7 +204,7 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     }
 
     protected mapearTipoCil(tipoDelegua: string): string {
-        if (this.classes.has(tipoDelegua)) {
+        if (this.classes.has(tipoDelegua) || this.nomesDeClasses?.has(tipoDelegua)) {
             return `class ${tipoDelegua}`;
         }
 

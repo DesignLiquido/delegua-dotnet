@@ -1273,6 +1273,24 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('newobj instance void class Vazia::.ctor()');
     });
 
+    it('Assinaturas e propriedades citam a própria classe e classes declaradas depois', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao valor(n: No): inteiro { retorna n.v }',
+            'classe A { b: B }',
+            'classe B { }',
+            'classe No {',
+            '    v: inteiro',
+            '    proximo: No',
+            '    copiar(outro: No): No { retorna outro }',
+            '}',
+        ]);
+
+        expect(resultado).toContain(".method public static int32 'funcao_valor'(class No 'n') cil managed");
+        expect(resultado).toContain('.field public class B b');
+        expect(resultado).toContain('.field public class No proximo');
+        expect(resultado).toMatch(/instance class No copiar\(class No '?outro'?\) cil managed/);
+    });
+
     it('Herança simples permite chamar método da classe base', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([

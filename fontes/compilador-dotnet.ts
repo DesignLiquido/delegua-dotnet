@@ -123,6 +123,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.pilhaRotulosLoop = [];
         this.funcoes = new Map();
         this.classes = new Map();
+        this.nomesDeClasses = new Set();
         this.metodosCompilados = [];
         this.classesCompiladas = [];
         this.usaOrdenacaoChaves = false;
@@ -141,6 +142,12 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.primeiraAtribuicaoDeNulo = new Map();
 
         const declaracoes = await this.analisarCodigo(codigo);
+
+        for (const declaracao of declaracoes) {
+            if (declaracao instanceof Classe) {
+                this.nomesDeClasses.add(declaracao.simbolo.lexema);
+            }
+        }
 
         for (const declaracao of declaracoes) {
             try {
