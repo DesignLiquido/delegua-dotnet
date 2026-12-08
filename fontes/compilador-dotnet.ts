@@ -46,78 +46,18 @@ import {
 import { ErroCompilador } from './erros/erro-compilador';
 import { MENSAGEM_INDICE_TEXTO, MENSAGEM_INDICE_TUPLA, MENSAGEM_INDICE_VETOR, NORMALIZAR_INDICE_CIL } from './indice-cil';
 import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
+import {
+    CampoClasseCompilado,
+    ClasseCompilada,
+    EstadoCompilacao,
+    FuncaoCompilada,
+    MAPA_TIPOS_CIL,
+    MetodoClasseCompilado,
+    TIPO_DICIONARIO_CIL,
+    TIPO_LISTA_CIL,
+    VariavelLocal,
+} from './tipos';
 import { VisitanteBaseNaoImplementado } from './visitante-base-nao-implementado';
-
-interface VariavelLocal {
-    indice: number;
-    tipoCil: string;
-    tipoDelegua: string;
-    armazenamento: 'argumento' | 'local' | 'global';
-    // Nome do campo estático, para armazenamento global.
-    nomeCampo?: string;
-    presenca?: VariavelLocal;
-    // Declarada com `const`, `constante` ou `fixo`.
-    constante?: boolean;
-}
-
-interface ParametroCompilado {
-    nome: string;
-    tipoDelegua: string;
-    tipoCil: string;
-}
-
-interface FuncaoCompilada {
-    nome: string;
-    nomeCil: string;
-    tipoRetornoDelegua: string;
-    tipoRetornoCil: string;
-    parametros: ParametroCompilado[];
-}
-
-interface MetodoClasseCompilado {
-    nome: string;
-    nomeCil: string;
-    tipoRetornoDelegua: string;
-    tipoRetornoCil: string;
-    parametros: ParametroCompilado[];
-    eConstrutor: boolean;
-    sintetico?: boolean;
-}
-
-interface CampoClasseCompilado {
-    nome: string;
-    tipoDelegua: string;
-    tipoCil: string;
-}
-
-interface ClasseCompilada {
-    nome: string;
-    superClasseNome: string | null;
-    metodos: Map<string, MetodoClasseCompilado>;
-    campos: Map<string, CampoClasseCompilado>;
-}
-
-interface EstadoCompilacao {
-    instrucoes: string[];
-    variaveis: Map<string, VariavelLocal>;
-    locaisDeclarados: VariavelLocal[];
-    locaisTemporarios: VariavelLocal[];
-    proximoIndiceLocal: number;
-    pilhaRotulosLoop: Array<{ continua: string; sustar: string }>;
-    funcaoAtual: FuncaoCompilada | null;
-    classeAtual: ClasseCompilada | null;
-    metodoClasseAtual: MetodoClasseCompilado | null;
-}
-
-const MAPA_TIPOS_CIL: Record<string, string> = {
-    inteiro: 'int32',
-    numero: 'float64',
-    logico: 'bool',
-    texto: 'string',
-    vazio: 'void',
-};
-const TIPO_LISTA_CIL = 'class [mscorlib]System.Collections.Generic.List`1';
-const TIPO_DICIONARIO_CIL = 'class [mscorlib]System.Collections.Generic.Dictionary`2';
 
 // Operador aritmético de cada atribuição composta (`x += 1` equivale a `x = x + 1`).
 // `**=` não existe: o parser de Delégua recusa.
