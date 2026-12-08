@@ -18,17 +18,13 @@ import {
     Enquanto,
     ErroAvaliadorSintatico,
     Escolha,
-    Escreva,
     Expressao,
     Falhar,
     Fazer,
-    FormatacaoEscrita,
     FuncaoDeclaracao,
     Lexador,
     Literal,
     Logico,
-    MicroAvaliadorSintatico,
-    MicroLexador,
     Para,
     ParaCada,
     Retorna,
@@ -42,9 +38,9 @@ import {
     Vetor,
 } from '@designliquido/delegua';
 
-import { CompiladorColecoes } from './colecoes';
 import { anotarLinha } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
+import { CompiladorEscrita, REGEX_INTERPOLACAO } from './escrita';
 import { MENSAGEM_INDICE_TUPLA, MENSAGEM_INDICE_VETOR, NORMALIZAR_INDICE_CIL } from './indice-cil';
 import { CONVERSOES, ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, METODOS_VETOR } from './inferencia-tipos';
 import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
@@ -75,9 +71,6 @@ import {
 // milhar dão `FormatException`, como o interpretador recusa `" 7 "`, `"1e3"` e `"2,5"`.
 const ESTILO_NUMERO_CONVERSAO = 36;
 
-// A mesma expressão regular que o interpretador de Delégua usa para achar `${...}` em textos.
-const REGEX_INTERPOLACAO = /\${(.*?)}/;
-
 // Com a saída redirecionada, o .NET no Windows a codifica na página de código do console
 // ou do sistema, e acentos variam conforme a máquina. Nesse caso o programa passa a
 // escrever UTF-8, como o interpretador de Delégua. No terminal, a saída não muda.
@@ -105,7 +98,7 @@ const PROLOGO_SAIDA_UTF8 = [
  * Demais construtos continuam lançando `ErroCompilador`
  * (ver `VisitanteBaseNaoImplementado`).
  */
-export class CompiladorDotnet extends CompiladorColecoes {
+export class CompiladorDotnet extends CompiladorEscrita {
     constructor() {
         super();
         this.lexador = new Lexador();
@@ -832,68 +825,6 @@ ${metodo.corpo}`).join('') +
                 this.emitirArmazenamentoVariavel(variavel.presenca);
             }
         }
-    }
-
-    /**
-     * Emite um texto com `${expressão}` como concatenação dos trechos fixos com cada
-     * expressão convertida para texto. Segue o interpretador de Delégua, que delimita
-     * as expressões com a mesma expressão regular e as analisa com o micro-avaliador.
-     */
-    private async emitirTextoInterpolado(texto: string, linha: number): Promise<void> {
-        const partes: Array<{ fixo: string } | { expressao: string }> = [];
-        const busca = new RegExp(REGEX_INTERPOLACAO.source, 'g');
-        let posicao = 0;
-        let correspondencia: RegExpExecArray | null;
-        while ((correspondencia = busca.exec(texto)) !== null) {
-            partes.push({ fixo: texto.slice(posicao, correspondencia.index) });
-            partes.push({ expressao: correspondencia[1] });
-            posicao = correspondencia.index + correspondencia[0].length;
-        }
-        partes.push({ fixo: texto.slice(posicao) });
-
-        let possuiValorNaPilha = false;
-        for (const parte of partes) {
-            if ('fixo' in parte) {
-                if (!parte.fixo) continue;
-                this.instrucoes.push(instrucaoCarregarTexto(parte.fixo));
-            } else {
-                const construto = this.analisarExpressaoInterpolada(parte.expressao, linha);
-                if (!construto) continue;
-
-                const tipo = this.resolverTipoConstruto(construto);
-                if (!tipoEhPrimitivoSuportado(tipo)) {
-                    throw new ErroCompilador(
-                        `Interpolação de valor do tipo '${tipo}' não é suportada nesta fase do compilador.`,
-                        linha
-                    );
-                }
-
-                await construto.aceitar(this as any);
-                this.emitirConversaoParaTexto(tipo);
-            }
-
-            if (possuiValorNaPilha) {
-                this.instrucoes.push('call string [mscorlib]System.String::Concat(string, string)');
-            }
-            possuiValorNaPilha = true;
-        }
-
-        if (!possuiValorNaPilha) {
-            this.instrucoes.push('ldstr ""');
-        }
-    }
-
-    private analisarExpressaoInterpolada(expressao: string, linha: number): any {
-        try {
-            const retorno = new MicroAvaliadorSintatico().analisar(new MicroLexador().mapear(expressao), linha);
-            if (retorno.erros.length === 0) {
-                return retorno.declaracoes[0];
-            }
-        } catch {
-            // O micro-avaliador lança erros internos em expressões incompletas.
-        }
-
-        throw new ErroCompilador(`Expressão inválida na interpolação: '\${${expressao}}'.`, linha);
     }
 
     async visitarExpressaoLiteral(expressao: Literal): Promise<string> {
@@ -3497,253 +3428,4 @@ ${metodo.corpo}`).join('') +
         this.instrucoes.push('throw');
     }
 
-    async visitarExpressaoFormatacaoEscrita(expressao: FormatacaoEscrita): Promise<string> {
-        const tipoConteudo = this.resolverTipoConstruto(expressao.expressao);
-        await expressao.expressao.aceitar(this as any);
-
-        if (tipoEhNumerico(tipoConteudo) && expressao.casasDecimais > 0) {
-            if (tipoConteudo === 'inteiro') {
-                this.instrucoes.push('conv.r8');
-            }
-
-            this.instrucoes.push(`ldstr "F${expressao.casasDecimais}"`);
-            this.instrucoes.push('call instance string [mscorlib]System.Double::ToString(string)');
-        } else {
-            this.emitirConversaoParaTexto(tipoConteudo);
-        }
-
-        if (expressao.espacos > 0) {
-            this.instrucoes.push(`ldstr "${' '.repeat(expressao.espacos)}"`);
-            this.instrucoes.push('call string [mscorlib]System.String::Concat(string, string)');
-        }
-
-        return 'texto';
-    }
-
-    /**
-     * Com um argumento, escreve o valor numa linha. Com vários, como o interpretador,
-     * escreve todos numa linha só, separados por espaço; sem argumentos, uma linha vazia.
-     */
-    async visitarDeclaracaoEscreva(declaracao: Escreva): Promise<any> {
-        if (declaracao.argumentos.length !== 1) {
-            if (declaracao.argumentos.length === 0) {
-                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine()');
-                return;
-            }
-
-            for (const [posicao, argumento] of declaracao.argumentos.entries()) {
-                if (posicao > 0) this.instrucoes.push('ldstr " "');
-                await this.emitirArgumentoDeEscritaComoTexto(argumento);
-                if (posicao > 0) {
-                    this.instrucoes.push('call string [mscorlib]System.String::Concat(string, string, string)');
-                }
-            }
-            this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)');
-            return;
-        }
-
-        for (const argumento of declaracao.argumentos) {
-            const opcional = await this.emitirLeituraOpcional(argumento);
-            if (opcional) {
-                const presente = this.gerarRotulo();
-                const fim = this.gerarRotulo();
-                this.instrucoes.push(`brtrue ${presente}`, 'ldstr "nulo"');
-                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)', `br ${fim}`);
-                this.emitirRotulo(presente);
-                this.emitirCarregamentoVariavel(opcional);
-                this.emitirEscritaDeValor(opcional.tipoDelegua);
-                this.emitirRotulo(fim);
-                continue;
-            }
-
-            const tipo: string = await (argumento as any).aceitar(this as any);
-            this.emitirEscritaDeValor(tipo);
-        }
-    }
-
-    // Empilha o texto de um argumento de `escreva`, com `nulo` para chave ausente.
-    private async emitirArgumentoDeEscritaComoTexto(argumento: any): Promise<void> {
-        const opcional = await this.emitirLeituraOpcional(argumento);
-        if (!opcional) {
-            const tipo: string = await argumento.aceitar(this as any);
-            this.emitirConversaoParaTextoDeEscrita(tipo);
-            return;
-        }
-
-        const presente = this.gerarRotulo();
-        const fim = this.gerarRotulo();
-        this.instrucoes.push(`brtrue ${presente}`, 'ldstr "nulo"', `br ${fim}`);
-        this.emitirRotulo(presente);
-        this.emitirCarregamentoVariavel(opcional);
-        this.emitirConversaoParaTextoDeEscrita(opcional.tipoDelegua);
-        this.emitirRotulo(fim);
-    }
-
-    private emitirEscritaDeValor(tipo: string): void {
-        switch (tipo) {
-            case 'inteiro':
-                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(int32)');
-                break;
-            case 'texto':
-                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)');
-                break;
-            default:
-                this.emitirConversaoParaTextoDeEscrita(tipo);
-                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)');
-        }
-    }
-
-    /**
-     * Troca o valor do topo da pilha pelo texto que `escreva` mostra no interpretador.
-     * Primitivos passam por `emitirConversaoParaTexto`; vetores, tuplas e dicionários
-     * chamam um método auxiliar gerado uma vez por tipo (`obterMetodoTextoDeColecao`).
-     */
-    private emitirConversaoParaTextoDeEscrita(tipo: string): void {
-        if (tipoEhPrimitivoSuportado(tipo)) {
-            this.emitirConversaoParaTexto(tipo);
-            return;
-        }
-
-        const nome = this.obterMetodoTextoDeColecao(tipo);
-        this.instrucoes.push(`call string ${nome}(${this.mapearTipoCil(tipo)})`);
-    }
-
-    /**
-     * Gera (uma vez por tipo) o método estático que monta o texto de uma coleção como o
-     * interpretador: vetor `[1, 'a', verdadeiro]`, com textos entre aspas simples e
-     * vetores aninhados; tupla `(1, a, true)`, com textos sem aspas e lógicos como no
-     * JavaScript; dicionário em JSON (`{"a":1,"b":"verdadeiro"}`), com as chaves na ordem
-     * de `chaves()` e lógicos como texto. Os locais são fixos: 0 é o `StringBuilder`, 1 a
-     * posição e 2 as chaves do dicionário; o argumento 0 é a coleção.
-     */
-    private obterMetodoTextoDeColecao(tipo: string): string {
-        const existente = this.metodosTextoDeColecao.get(tipo);
-        if (existente) return existente.nome;
-
-        const ehVetor = tipoEhVetor(tipo);
-        const ehTupla = tipoEhTupla(tipo);
-        const ehDicionario = tipoEhDicionario(tipo);
-        const tipoElemento = ehVetor
-            ? obterTipoElementoVetor(tipo)
-            : ehTupla
-              ? obterTipoElementoTupla(tipo)
-              : ehDicionario
-                ? obterTiposDicionario(tipo).valor
-                : undefined;
-        const elementoAceito =
-            tipoElemento !== undefined &&
-            (tipoEhPrimitivoSuportado(tipoElemento) || (ehVetor && tipoEhVetor(tipoElemento)));
-        if (!elementoAceito) {
-            throw new ErroCompilador(`Não sabe como escrever valor de tipo '${tipo}'.`);
-        }
-
-        const metodo = { nome: `'texto_de_colecao_${this.metodosTextoDeColecao.size}'`, corpo: '' };
-        this.metodosTextoDeColecao.set(tipo, metodo);
-        const tipoCil = this.mapearTipoCil(tipo);
-        const instrucoesAnteriores = this.instrucoes;
-        this.instrucoes = [];
-        try {
-            const acrescentar = (...carregar: string[]) => {
-                this.instrucoes.push('ldloc 0', ...carregar);
-                this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
-            };
-            const [abre, fecha, separador] = ehVetor ? ['[', ']', ', '] : ehTupla ? ['(', ')', ', '] : ['{', '}', ','];
-            const corpoLaco = this.gerarRotulo();
-            const testarPosicao = this.gerarRotulo();
-            const semSeparador = this.gerarRotulo();
-
-            this.instrucoes.push('newobj instance void [mscorlib]System.Text.StringBuilder::.ctor()', 'stloc 0');
-            acrescentar(instrucaoCarregarTexto(abre));
-            if (ehDicionario) {
-                this.instrucoes.push('ldarg 0');
-                this.emitirChavesOrdenadas(tipoCil);
-                this.instrucoes.push('stloc 2');
-            }
-            this.instrucoes.push('ldc.i4.0', 'stloc 1', `br ${testarPosicao}`);
-
-            this.emitirRotulo(corpoLaco);
-            this.instrucoes.push('ldloc 1', `brfalse ${semSeparador}`);
-            acrescentar(instrucaoCarregarTexto(separador));
-            this.emitirRotulo(semSeparador);
-            if (ehVetor) {
-                if (tipoElemento === 'texto') acrescentar(`ldstr "'"`);
-                this.instrucoes.push('ldloc 0', 'ldarg 0', 'ldloc 1', `callvirt instance !0 ${tipoCil}::get_Item(int32)`);
-                this.emitirConversaoParaTextoDeEscrita(tipoElemento);
-                this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
-                if (tipoElemento === 'texto') acrescentar(`ldstr "'"`);
-            } else if (ehTupla) {
-                this.instrucoes.push('ldloc 0', 'ldarg 0', 'ldloc 1', this.instrucaoCarregarElementoTupla(tipoElemento));
-                this.emitirConversaoParaTextoComoJavaScript(tipoElemento);
-                this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
-            } else {
-                this.usaTextoJson = true;
-                acrescentar('ldloc 2', 'ldloc 1', 'ldelem.ref', "call string 'texto_json'(string)");
-                acrescentar('ldstr ":"');
-                this.instrucoes.push('ldloc 0', 'ldarg 0', 'ldloc 2', 'ldloc 1', 'ldelem.ref', `callvirt instance !1 ${tipoCil}::get_Item(!0)`);
-                this.emitirConversaoParaTexto(tipoElemento);
-                if (tipoElemento === 'texto' || tipoElemento === 'logico') {
-                    this.instrucoes.push("call string 'texto_json'(string)");
-                }
-                this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
-            }
-            this.instrucoes.push('ldloc 1', 'ldc.i4.1', 'add', 'stloc 1');
-
-            this.emitirRotulo(testarPosicao);
-            this.instrucoes.push('ldloc 1');
-            if (ehDicionario) {
-                this.instrucoes.push('ldloc 2', 'ldlen', 'conv.i4');
-            } else {
-                this.instrucoes.push('ldarg 0');
-                this.emitirCarregamentoTamanhoColecao(tipo);
-            }
-            this.instrucoes.push(`blt ${corpoLaco}`);
-            acrescentar(instrucaoCarregarTexto(fecha));
-            this.instrucoes.push('ldloc 0', 'callvirt instance string [mscorlib]System.Object::ToString()', 'ret');
-
-            const locais = ['class [mscorlib]System.Text.StringBuilder V_0', 'int32 V_1', ...(ehDicionario ? ['string[] V_2'] : [])];
-            metodo.corpo =
-                `.method assembly static string ${metodo.nome}(${tipoCil} colecao) cil managed\n` +
-                `{\n` +
-                `    .maxstack 8\n` +
-                `    .locals init (${locais.join(', ')})\n` +
-                this.instrucoes.map((instrucao) => `    ${instrucao}\n`).join('') +
-                `}\n`;
-        } finally {
-            this.instrucoes = instrucoesAnteriores;
-        }
-
-        return metodo.nome;
-    }
-
-    // Texto entre aspas duplas com os escapes de `JSON.stringify` para os caracteres comuns.
-    private montarMetodoTextoJson(): string {
-        const trocas: [string, string][] = [
-            ['\\', '\\\\'],
-            ['"', '\\"'],
-            ['\n', '\\n'],
-            ['\r', '\\r'],
-            ['\t', '\\t'],
-            ['\b', '\\b'],
-            ['\f', '\\f'],
-        ];
-        const instrucoes = [
-            'ldstr "\\""',
-            'ldarg 0',
-            ...trocas.flatMap(([de, para]) => [
-                instrucaoCarregarTexto(de),
-                instrucaoCarregarTexto(para),
-                'callvirt instance string [mscorlib]System.String::Replace(string, string)',
-            ]),
-            'ldstr "\\""',
-            'call string [mscorlib]System.String::Concat(string, string, string)',
-            'ret',
-        ];
-        return (
-            `\n.method assembly static string 'texto_json'(string valor) cil managed\n` +
-            `{\n` +
-            `    .maxstack 4\n` +
-            instrucoes.map((instrucao) => `    ${instrucao}\n`).join('') +
-            `}\n`
-        );
-    }
 }
