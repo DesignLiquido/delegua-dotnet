@@ -287,10 +287,10 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         const rotuloFim = this.gerarRotulo();
 
         await this.emitirSaltoCondicional(expressao.condicao, rotuloSenao, false);
-        await this.emitirConstrutoParaTipoEsperado(expressao.expressaoSe, tipo);
+        await this.emitirConstrutoExigindoValor(expressao.expressaoSe, tipo);
         this.instrucoes.push(`br ${rotuloFim}`);
         this.emitirRotulo(rotuloSenao);
-        await this.emitirConstrutoParaTipoEsperado(expressao.expressaoSenao, tipo);
+        await this.emitirConstrutoExigindoValor(expressao.expressaoSenao, tipo);
         this.emitirRotulo(rotuloFim);
         return tipo;
     }
@@ -347,9 +347,13 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         for (const elemento of expressao.elementos) {
             const tipoAtual = this.resolverTipoConstruto(elemento);
             this.instrucoes.push('dup');
-            await elemento.aceitar(this as any);
-            if (tipoElemento === 'numero' && tipoAtual === 'inteiro') {
-                this.instrucoes.push('conv.r8');
+            if (this.ehLeituraOpcionalPrimitiva(elemento)) {
+                await this.emitirConstrutoExigindoValor(elemento, tipoElemento);
+            } else {
+                await elemento.aceitar(this as any);
+                if (tipoElemento === 'numero' && tipoAtual === 'inteiro') {
+                    this.instrucoes.push('conv.r8');
+                }
             }
             this.instrucoes.push(`callvirt instance void ${tipoVetorCil}::Add(!0)`);
         }
@@ -370,9 +374,13 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             const tipoAtual = this.resolverTipoConstruto(elemento);
             this.instrucoes.push('dup');
             this.instrucoes.push(`ldc.i4 ${indice}`);
-            await elemento.aceitar(this as any);
-            if (tipoElemento === 'numero' && tipoAtual === 'inteiro') {
-                this.instrucoes.push('conv.r8');
+            if (this.ehLeituraOpcionalPrimitiva(elemento)) {
+                await this.emitirConstrutoExigindoValor(elemento, tipoElemento);
+            } else {
+                await elemento.aceitar(this as any);
+                if (tipoElemento === 'numero' && tipoAtual === 'inteiro') {
+                    this.instrucoes.push('conv.r8');
+                }
             }
 
             this.instrucoes.push(
@@ -401,7 +409,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             await this.emitirChaveDicionario(expressao.chaves[indice], tipos.chave);
 
             const valor = expressao.valores[indice];
-            await this.emitirConstrutoParaTipoEsperado(valor, tipos.valor);
+            await this.emitirConstrutoExigindoValor(valor, tipos.valor);
 
             this.instrucoes.push(`callvirt instance void ${tipoDicionarioCil}::set_Item(!0, !1)`);
         }
@@ -932,7 +940,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             this.emitirArmazenamentoVariavel(vetor);
             await expressao.indice.aceitar(this as any);
             this.emitirArmazenamentoVariavel(indice);
-            await this.emitirConstrutoParaTipoEsperado(expressao.valor, tipoElemento);
+            await this.emitirConstrutoExigindoValor(expressao.valor, tipoElemento);
             this.emitirArmazenamentoVariavel(valor);
             this.emitirCarregamentoVariavel(vetor);
             this.emitirCarregamentoVariavel(indice);
@@ -976,7 +984,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             this.instrucoes.push('dup');
             await expressao.indice.aceitar(this as any);
             this.emitirNormalizacaoIndice(MENSAGEM_INDICE_TUPLA);
-            await this.emitirConstrutoParaTipoEsperado(expressao.valor, tipoElemento);
+            await this.emitirConstrutoExigindoValor(expressao.valor, tipoElemento);
 
             this.instrucoes.push(
                 tipoElementoCil === 'int32' || tipoElementoCil === 'bool'
@@ -1007,7 +1015,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
             await expressao.objeto.aceitar(this as any);
             await this.emitirChaveDicionario(expressao.indice, tipoIndice);
-            await this.emitirConstrutoParaTipoEsperado(expressao.valor, tipos.valor);
+            await this.emitirConstrutoExigindoValor(expressao.valor, tipos.valor);
 
             this.instrucoes.push(`callvirt instance void ${tipoDicionarioCil}::set_Item(!0, !1)`);
             return;
@@ -1059,7 +1067,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                         );
                     }
 
-                    await this.emitirConstrutoParaTipoEsperado(argumento, parametro.tipoDelegua);
+                    await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua);
                 }
 
                 // Métodos de classe são virtuais. Pela `super`, a chamada precisa ser não
@@ -1116,7 +1124,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                     );
                 }
 
-                await this.emitirConstrutoParaTipoEsperado(argumento, parametro.tipoDelegua);
+                await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua);
             }
 
             this.instrucoes.push(
@@ -1154,7 +1162,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                 );
             }
 
-            await this.emitirConstrutoParaTipoEsperado(argumento, parametro.tipoDelegua);
+            await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua);
         }
 
         this.instrucoes.push(
@@ -1291,7 +1299,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         }
 
         await expressao.objeto.aceitar(this as any);
-        await this.emitirConstrutoParaTipoEsperado(expressao.valor, campo.tipoDelegua);
+        await this.emitirConstrutoExigindoValor(expressao.valor, campo.tipoDelegua);
         // `stfld` consome o objeto e o valor; o valor devolvido sai de um temporário.
         const copia = deixarValor ? this.reservarLocalTemporario(campo.tipoDelegua) : undefined;
         if (copia) {

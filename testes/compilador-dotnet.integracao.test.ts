@@ -1575,6 +1575,49 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'C().m()',
         ],
     ],
+    [
+        'Variável primitiva que já foi nula entregue como argumento e retorno depois de receber valor',
+        [
+            'funcao f(x: inteiro): inteiro { retorna x + 1 }',
+            'funcao g(): numero {',
+            '    var k: numero = nulo',
+            '    k = 2.5',
+            '    retorna k',
+            '}',
+            'classe P {',
+            '    x: inteiro',
+            '    construtor(b: logico) { escreva(b) }',
+            '    m(y: inteiro): inteiro { retorna y * 2 }',
+            '}',
+            'var n: inteiro = nulo',
+            'escreva(n + 1)',
+            'var m: inteiro = n',
+            'escreva(m)',
+            'var o = 1',
+            'o = n',
+            'escreva(o == nulo)',
+            'escreva(m == nulo)',
+            'n = 5',
+            'escreva(f(n))',
+            'escreva(g())',
+            'var b: logico = nulo',
+            'b = verdadeiro',
+            'var p = P(b)',
+            'escreva(p.m(n))',
+            'p.x = n',
+            'escreva(p.x)',
+            'var v = [n]',
+            'v.adicionar(n)',
+            'v[0] = n + 1',
+            'escreva(v)',
+            'var d = {"a": n}',
+            'd["b"] = n',
+            'escreva(d)',
+            'escreva(verdadeiro ? n : 0)',
+            'var c = {"a": 1}',
+            'escreva(f(c["a"]))',
+        ],
+    ],
 ];
 
 // A exceção não tratada é escrita pelo runtime na página de código do console, por isso
@@ -1593,6 +1636,63 @@ testarComIlasm('Índice fora do limite encerra o programa com a mensagem do inte
         const erro = await executar(codigo).catch((e) => e);
         expect(String(erro.stderr)).toContain(mensagem.slice(1));
     }
+});
+
+// Divergência registrada: o interpretador passa adiante o `nulo`; o compilado não tem onde
+// guardar a ausência fora de variáveis e lança o erro em execução, na hora de entregar o valor.
+testarComIlasm('Variável primitiva nula entregue fora de variáveis encerra o programa com erro', async () => {
+    const declaracoes = [
+        'var n: inteiro = nulo',
+        'var r: numero = nulo',
+        'var b: logico = nulo',
+        'funcao f(x: inteiro): inteiro { retorna x }',
+        'funcao fr(x: numero): numero { retorna x }',
+        'classe A { x: inteiro',
+        ' construtor() { }',
+        ' m(y: logico): logico { retorna y } }',
+        'classe B herda A { m(y: logico): logico { var z: logico = nulo',
+        ' retorna super.m(z) } }',
+        'classe C { construtor(y: numero) { } }',
+    ];
+    const casos: [string[], string][] = [
+        [['escreva(f(n))'], 'inteiro'],
+        [['escreva(fr(n))'], 'inteiro'],
+        [['escreva(fr(r))'], 'numero'],
+        [['funcao g(): inteiro { var k: inteiro = nulo', ' retorna k }', 'escreva(g())'], 'inteiro'],
+        [['funcao g(): numero { retorna n }', 'escreva(g())'], 'inteiro'],
+        [['escreva(A().m(b))'], 'logico'],
+        [['escreva(B().m(verdadeiro))'], 'logico'],
+        [['var c = C(r)'], 'numero'],
+        [['var d = {"a": 1}', 'escreva(f(d["z"]))'], 'inteiro'],
+        [['var p = A()', 'p.x = n'], 'inteiro'],
+        [['var v = [n]'], 'inteiro'],
+        [['var v = [1]', 'v.adicionar(n)'], 'inteiro'],
+        [['var v = [1]', 'v[0] = n'], 'inteiro'],
+        [['var d = {"a": 1}', 'd["a"] = n'], 'inteiro'],
+        [['var d = {"a": n}'], 'inteiro'],
+        [['var t = (1, n)'], 'inteiro'],
+        [['var x = verdadeiro ? n : 1', 'escreva(x)'], 'inteiro'],
+    ];
+
+    for (const [codigo, tipo] of casos) {
+        const erro = await executar([...declaracoes, ...codigo]).catch((e) => e);
+        expect(String(erro.stderr)).toContain(`Nulo como valor do tipo '${tipo}' s`);
+        expect(String(erro.stderr)).toContain(' suportado em vari');
+    }
+});
+
+testarComIlasm('Erro de variável primitiva nula como argumento é capturado por pegue', async () => {
+    const codigo = [
+        'funcao f(x: inteiro): inteiro { retorna x * 2 }',
+        'var n = 1',
+        'n = nulo',
+        'tente { escreva(f(n)) } pegue { escreva("capturado") }',
+        'n = 4',
+        'tente { escreva(f(n)) } pegue { escreva("capturado") }',
+        'n = nulo',
+        'tente { escreva(f(n)) } pegue { escreva("capturado") } finalmente { escreva("fim") }',
+    ];
+    expect(await executar(codigo)).toEqual(['capturado', '8', 'capturado', 'fim']);
 });
 
 // Divergência registrada: o interpretador grava em outra posição (negativo além do início)

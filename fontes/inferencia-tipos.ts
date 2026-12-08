@@ -27,6 +27,7 @@ import { ErroCompilador } from './erros/erro-compilador';
 import {
     criarTipoDicionario,
     ehConcatenacaoDeTexto,
+    instrucaoCarregarTexto,
     mapearTipoColecaoChaves,
     mapearTipoColecaoValores,
     normalizarTipoVetor,
@@ -104,9 +105,32 @@ export const ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR =
 
 // `nulo` em `inteiro`, `numero` e `logico` só existe em variáveis, que guardam a ausência
 // num local de presença; argumentos, retornos, propriedades e elementos não têm onde guardá-la.
+const INICIO_MENSAGEM_NULO_PRIMITIVO = "Nulo como valor do tipo '";
+const FIM_MENSAGEM_NULO_PRIMITIVO = "' só é suportado em variáveis nesta fase do compilador.";
+
 export function erroNuloPrimitivo(tipo: string): ErroCompilador {
-    return new ErroCompilador(`Nulo como valor do tipo '${tipo}' só é suportado em variáveis nesta fase do compilador.`);
+    return new ErroCompilador(`${INICIO_MENSAGEM_NULO_PRIMITIVO}${tipo}${FIM_MENSAGEM_NULO_PRIMITIVO}`);
 }
+
+// O mesmo erro em execução, quando uma variável primitiva nula (presença desligada) é entregue
+// a um lugar sem presença (ver `emitirConstrutoExigindoValor`). Recebe a presença e o nome do
+// tipo. Anexado ao módulo só quando usado (`usaExigenciaPresenca`).
+export const EXIGIR_PRESENCA_CIL = `
+.method assembly static void 'exigir_presenca'(bool presente, string tipo) cil managed
+{
+    .maxstack 3
+    ldarg 0
+    brtrue presente
+    ${instrucaoCarregarTexto(INICIO_MENSAGEM_NULO_PRIMITIVO)}
+    ldarg 1
+    ${instrucaoCarregarTexto(FIM_MENSAGEM_NULO_PRIMITIVO)}
+    call string [mscorlib]System.String::Concat(string, string, string)
+    newobj instance void [mscorlib]System.Exception::.ctor(string)
+    throw
+presente:
+    ret
+}
+`;
 
 // Funções de conversão da biblioteca global e o tipo que cada uma devolve.
 export const CONVERSOES: Record<string, string> = {

@@ -2398,6 +2398,71 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toMatch(/\.locals init \(bool V_0\)\s+ldc\.i4\.1\s+stloc 0\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4\.0\s+starg 0\s+ret/);
     });
 
+    it('Variável primitiva com presença entregue como argumento ou retorno exige a presença', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(x: numero): numero { retorna x }',
+            'funcao g(): inteiro { var m: inteiro = nulo',
+            ' retorna m }',
+            'var n: inteiro = nulo',
+            'var k = 3',
+            'escreva(f(n))',
+            'escreva(f(k))',
+        ]);
+
+        expect(resultado).toMatch(/ldloc 0\s+ldstr "inteiro"\s+call void 'exigir_presenca'\(bool, string\)\s+ldloc 1\s+conv\.r8\s+call float64 'funcao_f'\(float64\)/);
+        expect(resultado).toMatch(/ldc\.i4 3\s+stloc 2\s+[\s\S]*?ldloc 2\s+conv\.r8\s+call float64 'funcao_f'\(float64\)/);
+        expect(resultado).toMatch(/ldloc 0\s+ldstr "inteiro"\s+call void 'exigir_presenca'\(bool, string\)\s+ldloc 1\s+ret/);
+        expect(resultado).toContain(".method assembly static void 'exigir_presenca'(bool presente, string tipo) cil managed");
+        expect(resultado.match(/'exigir_presenca'\(bool, string\)/g)).toHaveLength(2);
+    });
+
+    it('Chave ausente de dicionário primitivo entregue como argumento exige a presença', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(x: logico): logico { retorna x }',
+            'var d = {"a": verdadeiro}',
+            'escreva(f(d["z"]))',
+        ]);
+
+        expect(resultado).toMatch(
+            /TryGetValue\(!0, !1&\)\s+ldstr "logico"\s+call void 'exigir_presenca'\(bool, string\)\s+ldloc 1\s+call bool 'funcao_f'\(bool\)/
+        );
+    });
+
+    it('Variável primitiva com presença em propriedade, elemento e ternário exige a presença', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe P { x: inteiro }',
+            'var n: inteiro = nulo',
+            'var p = P()',
+            'p.x = n',
+            'var v = [n]',
+            'v.adicionar(n)',
+            'v[0] = n',
+            'var d = {"a": n}',
+            'd["a"] = n',
+            'var t = (n, 1)',
+            'var c = verdadeiro ? n : 1',
+        ]);
+
+        expect(resultado.match(/ldloc 0\s+ldstr "inteiro"\s+call void 'exigir_presenca'\(bool, string\)\s+ldloc 1/g)).toHaveLength(8);
+    });
+
+    it('Variável primitiva com presença copiada, escrita ou usada em conta não exige a presença', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var n: inteiro = nulo',
+            'var m: inteiro = n',
+            'var o = 1',
+            'o = n',
+            'escreva(n)',
+            'escreva(n + 1)',
+            'escreva(n == nulo)',
+            'escreva("a" + n, "${n}")',
+            'var d = {"a": 1}',
+            'var x = d["z"]',
+        ]);
+
+        expect(resultado).not.toContain('exigir_presenca');
+    });
+
     it('Escolha com caso nulo sobre variável primitiva testa a presença', async () => {
         const resultado = await new CompiladorDotnet().compilar([
             'var n: inteiro = nulo',

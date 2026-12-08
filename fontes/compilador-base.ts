@@ -62,6 +62,7 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected metodosTextoDeColecao: Map<string, { nome: string; corpo: string }>;
     protected usaTextoJson: boolean;
     protected usaTextoOuNulo: boolean;
+    protected usaExigenciaPresenca: boolean;
     protected usaNormalizacaoIndice: boolean;
     protected funcaoAtual: FuncaoCompilada | null;
     protected classeAtual: ClasseCompilada | null;

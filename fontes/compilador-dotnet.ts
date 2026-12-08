@@ -28,6 +28,7 @@ import { ErroCompilador } from './erros/erro-compilador';
 import { TEXTO_OU_NULO_CIL } from './escrita';
 import { CompiladorExpressoes } from './expressoes';
 import { NORMALIZAR_INDICE_CIL } from './indice-cil';
+import { EXIGIR_PRESENCA_CIL } from './inferencia-tipos';
 import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
 import {
     CampoClasseCompilado,
@@ -128,6 +129,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.metodosTextoDeColecao = new Map();
         this.usaTextoJson = false;
         this.usaTextoOuNulo = false;
+        this.usaExigenciaPresenca = false;
         this.usaNormalizacaoIndice = false;
         this.funcaoAtual = null;
         this.classeAtual = null;
@@ -260,6 +262,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
 ${metodo.corpo}`).join('') +
             (this.usaTextoJson ? this.montarMetodoTextoJson() : '') +
             (this.usaTextoOuNulo ? TEXTO_OU_NULO_CIL : '') +
+            (this.usaExigenciaPresenca ? EXIGIR_PRESENCA_CIL : '') +
             (this.usaNormalizacaoIndice ? NORMALIZAR_INDICE_CIL : '')
         );
     }
@@ -1505,7 +1508,7 @@ ${metodo.corpo}`).join('') +
             );
         }
 
-        await this.emitirConstrutoParaTipoEsperado(declaracao.valor, escopoRetorno.tipoRetornoDelegua);
+        await this.emitirConstrutoExigindoValor(declaracao.valor, escopoRetorno.tipoRetornoDelegua);
 
         this.instrucoes.push('ret');
     }

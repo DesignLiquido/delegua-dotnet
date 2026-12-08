@@ -357,7 +357,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
 
                 await objeto.aceitar(this as any);
                 if (nome === 'adicionar') this.instrucoes.push('dup');
-                await this.emitirConstrutoParaTipoEsperado(argumentos[0], tipoElemento);
+                await this.emitirConstrutoExigindoValor(argumentos[0], tipoElemento);
                 this.instrucoes.push(
                     nome === 'adicionar'
                         ? `callvirt instance void ${tipoLista}::Add(!0)`
