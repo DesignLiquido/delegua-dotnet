@@ -1004,7 +1004,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(p.falarCom("!"))',
         ]);
 
-        expect(resultado).toContain('.method public hidebysig instance string falarCom(string sufixo) cil managed');
+        expect(resultado).toContain('.method public hidebysig newslot virtual instance string falarCom(string sufixo) cil managed');
         expect(resultado).toContain('callvirt instance string class Pessoa::falarCom(string)');
     });
 
@@ -1136,7 +1136,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(d.valorBase())',
         ]);
 
-        expect(resultado).toContain('callvirt instance int32 class Base::valor()');
+        expect(resultado).toContain('call instance int32 class Base::valor()');
         expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(int32)');
     });
 
@@ -1154,7 +1154,49 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(d.valorBase())',
         ]);
 
-        expect(resultado).toContain('callvirt instance int32 class Base::valor()');
+        expect(resultado).toContain('call instance int32 class Base::valor()');
+    });
+
+    it('Sobrescrita reaproveita a entrada virtual da base', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar([
+            'classe A { f(): inteiro { retorna 1 } }',
+            'classe B herda A { f(): inteiro { retorna 2 }',
+            ' g(): inteiro { retorna 3 } }',
+        ]);
+
+        const classeB = resultado.slice(resultado.indexOf('.class public auto ansi beforefieldinit B'));
+        expect(resultado).toContain('.method public hidebysig newslot virtual instance int32 f() cil managed');
+        expect(classeB).toContain('.method public hidebysig virtual instance int32 f() cil managed');
+        expect(classeB).toContain('.method public hidebysig newslot virtual instance int32 g() cil managed');
+    });
+
+    it('Sobrescrita com outra assinatura falha na compilação', async () => {
+        const compilador = new CompiladorDotnet();
+        await expect(
+            compilador.compilar([
+                'classe A { f(): inteiro { retorna 1 } }',
+                'classe B herda A { f(n: inteiro): inteiro { retorna n } }',
+            ])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            message: "Método 'B.f' sobrescreve 'A.f' com outra assinatura, o que ainda não é suportado.",
+        });
+    });
+
+    it('Argumento de classe sem relação de herança falha na compilação', async () => {
+        const compilador = new CompiladorDotnet();
+        await expect(
+            compilador.compilar([
+                'classe A { }',
+                'classe B { }',
+                'funcao f(a: A): vazio { }',
+                'f(B())',
+            ])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            message: "Argumento 1 da função 'f' deve ser 'A', mas recebeu 'B'.",
+        });
     });
 
     it('Uso de super() com argumentos falha na compilação', async () => {

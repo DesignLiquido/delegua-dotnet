@@ -369,6 +369,55 @@ const casosComparadosComInterpretador: [string, string[]][] = [
         ['var x = 1', 'var x = 2', 'funcao f(): inteiro { retorna x }', 'escreva(f())'],
     ],
     [
+        'Subclasse passada onde se espera a base executa a sobrescrita',
+        [
+            'classe Animal { som(): texto { retorna "..." } }',
+            'classe Gato herda Animal { som(): texto { retorna "miau" } }',
+            'funcao falar(a: Animal): texto { retorna a.som() }',
+            'escreva(falar(Animal()))',
+            'escreva(falar(Gato()))',
+        ],
+    ],
+    [
+        'Variável tipada como base guarda instância da subclasse',
+        [
+            'classe A { f(): inteiro { retorna 1 } }',
+            'classe B herda A { f(): inteiro { retorna 2 } }',
+            'var a: A = B()',
+            'escreva(a.f())',
+        ],
+    ],
+    [
+        'Método da base chama a sobrescrita por isto',
+        [
+            'classe Forma { nome(): texto { retorna "forma" }',
+            ' descrever(): texto { retorna "sou " + isto.nome() } }',
+            'classe Circulo herda Forma { nome(): texto { retorna "círculo" } }',
+            'escreva(Circulo().descrever())',
+            'escreva(Forma().descrever())',
+        ],
+    ],
+    [
+        'Sobrescrita chama a versão da base por super em três níveis',
+        [
+            'classe A { f(): inteiro { retorna 1 } }',
+            'classe B herda A { f(): inteiro { retorna super.f() + 10 } }',
+            'classe C herda B { f(): inteiro { retorna super.f() + 100 } }',
+            'funcao valor(a: A): inteiro { retorna a.f() }',
+            'escreva(valor(C()))',
+            'escreva(valor(B()))',
+        ],
+    ],
+    [
+        'Função com retorno da base devolve instância da subclasse',
+        [
+            'classe A { f(): inteiro { retorna 1 } }',
+            'classe B herda A { f(): inteiro { retorna 2 } }',
+            'funcao criar(): A { retorna B() }',
+            'escreva(criar().f())',
+        ],
+    ],
+    [
         'Escreva números e lógicos como o interpretador',
         [
             'escreva(verdadeiro)',

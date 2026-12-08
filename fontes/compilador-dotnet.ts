@@ -559,7 +559,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         if (tipoIndice === 'texto') {
             return 'texto';
         }
-        if (tipoIndice === tipoChave || (tipoChave === 'numero' && tipoIndice === 'inteiro')) {
+        if (this.tipoAtribuivel(tipoIndice, tipoChave)) {
             return tipoChave;
         }
         throw new ErroCompilador(`Índice de dicionário deve ser '${tipoChave}' ou texto.`);
@@ -597,6 +597,34 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             default:
                 this.instrucoes.push('callvirt instance string [mscorlib]System.Object::ToString()');
         }
+    }
+
+    /**
+     * Diz se um valor do tipo `origem` pode ocupar um lugar do tipo `destino`: mesmo tipo,
+     * `inteiro` onde se espera `numero` (com `conv.r8` na emissão) ou instância de uma
+     * subclasse onde se espera a classe base.
+     */
+    private tipoAtribuivel(origem: string, destino: string): boolean {
+        if (origem === destino || (destino === 'numero' && origem === 'inteiro')) {
+            return true;
+        }
+
+        if (!this.classes.has(origem) || !this.classes.has(destino)) {
+            return false;
+        }
+
+        const visitadas = new Set<string>();
+        let classe = this.classes.get(origem);
+        while (classe && !visitadas.has(classe.nome)) {
+            if (classe.nome === destino) {
+                return true;
+            }
+
+            visitadas.add(classe.nome);
+            classe = classe.superClasseNome ? this.classes.get(classe.superClasseNome) : undefined;
+        }
+
+        return false;
     }
 
     private ehConcatenacaoDeTexto(operador: string, tipoEsquerdo: string, tipoDireito: string): boolean {
@@ -1438,8 +1466,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             const campoExistente = this.localizarCampoClasse(classe.nome, nomeCampo)?.campo;
             if (campoExistente) {
                 const compativel =
-                    tipoValor === campoExistente.tipoDelegua ||
-                    (campoExistente.tipoDelegua === 'numero' && tipoValor === 'inteiro');
+                    this.tipoAtribuivel(tipoValor, campoExistente.tipoDelegua);
                 if (!compativel) {
                     throw new ErroCompilador(
                         `Propriedade '${classe.nome}.${nomeCampo}' é '${campoExistente.tipoDelegua}', mas recebeu '${tipoValor}'.`
@@ -2064,7 +2091,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
         const tipoValor = this.resolverTipoConstruto(expressao.valor);
         const atribuicaoValida =
-            tipoValor === local.tipoDelegua || (local.tipoDelegua === 'numero' && tipoValor === 'inteiro');
+            this.tipoAtribuivel(tipoValor, local.tipoDelegua);
 
         if (!atribuicaoValida) {
             throw new ErroCompilador(
@@ -2102,7 +2129,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
             const tipoValor = this.resolverTipoConstruto(expressao.valor);
             const tipoCompativel =
-                tipoValor === tipoElemento || (tipoElemento === 'numero' && tipoValor === 'inteiro');
+                this.tipoAtribuivel(tipoValor, tipoElemento);
             if (!tipoCompativel) {
                 throw new ErroCompilador(
                     `Não pode atribuir valor do tipo '${tipoValor}' a vetor de elementos '${tipoElemento}'.`
@@ -2131,7 +2158,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
             const tipoValor = this.resolverTipoConstruto(expressao.valor);
             const tipoCompativel =
-                tipoValor === tipoElemento || (tipoElemento === 'numero' && tipoValor === 'inteiro');
+                this.tipoAtribuivel(tipoValor, tipoElemento);
             if (!tipoCompativel) {
                 throw new ErroCompilador(
                     `Não pode atribuir valor do tipo '${tipoValor}' a tupla de elementos '${tipoElemento}'.`
@@ -2165,7 +2192,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
             const tipoValor = this.resolverTipoConstruto(expressao.valor);
             const tipoCompativel =
-                tipoValor === tipos.valor || (tipos.valor === 'numero' && tipoValor === 'inteiro');
+                this.tipoAtribuivel(tipoValor, tipos.valor);
             if (!tipoCompativel) {
                 throw new ErroCompilador(
                     `Não pode atribuir valor do tipo '${tipoValor}' a dicionário de valores '${tipos.valor}'.`
@@ -2566,7 +2593,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                     const tipoElemento = this.obterTipoElementoVetor(tipoObjeto);
                     const tipoArgumento = this.resolverTipoConstruto(expressao.argumentos[0]);
                     const tipoCompativel =
-                        tipoArgumento === tipoElemento || (tipoElemento === 'numero' && tipoArgumento === 'inteiro');
+                        this.tipoAtribuivel(tipoArgumento, tipoElemento);
                     if (!tipoCompativel) {
                         throw new ErroCompilador(`Método 'adicionar' requer '${tipoElemento}', mas recebeu '${tipoArgumento}'.`);
                     }
@@ -2628,8 +2655,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                     const parametro = metodoClasse.parametros[indice];
                     const tipoArgumento = this.resolverTipoConstruto(argumento);
                     const compativel =
-                        tipoArgumento === parametro.tipoDelegua ||
-                        (parametro.tipoDelegua === 'numero' && tipoArgumento === 'inteiro');
+                        this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
                     if (!compativel) {
                         throw new ErroCompilador(
                             `Argumento ${indice + 1} do método '${classe.nome}.${metodoClasse.nome}' deve ser '${parametro.tipoDelegua}', mas recebeu '${tipoArgumento}'.`
@@ -2642,8 +2668,12 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                     }
                 }
 
+                // Métodos de classe são virtuais. Pela `super`, a chamada precisa ser não
+                // virtual: com `callvirt`, voltaria para a sobrescrita da classe derivada.
+                const objeto: any = expressao.entidadeChamada.objeto;
+                const viaSuper = objeto instanceof Super || (objeto instanceof Chamada && objeto.entidadeChamada instanceof Super);
                 this.instrucoes.push(
-                    `callvirt instance ${metodoClasse.tipoRetornoCil} class ${localizacaoMetodo?.classeDona.nome || classe.nome}::${metodoClasse.nomeCil}(${metodoClasse.parametros
+                    `${viaSuper ? 'call' : 'callvirt'} instance ${metodoClasse.tipoRetornoCil} class ${localizacaoMetodo?.classeDona.nome || classe.nome}::${metodoClasse.nomeCil}(${metodoClasse.parametros
                         .map((parametro) => parametro.tipoCil)
                         .join(', ')})`
                 );
@@ -3114,8 +3144,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 const parametro = parametros[indice];
                 const tipoArgumento = this.resolverTipoConstruto(argumento);
                 const compativel =
-                    tipoArgumento === parametro.tipoDelegua ||
-                    (parametro.tipoDelegua === 'numero' && tipoArgumento === 'inteiro');
+                    this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
                 if (!compativel) {
                     throw new ErroCompilador(
                         `Argumento ${indice + 1} do construtor '${classe.nome}' deve ser '${parametro.tipoDelegua}', mas recebeu '${tipoArgumento}'.`
@@ -3150,8 +3179,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             const parametro = funcao.parametros[indice];
             const tipoArgumento = this.resolverTipoConstruto(argumento);
             const tipoCompativel =
-                tipoArgumento === parametro.tipoDelegua ||
-                (parametro.tipoDelegua === 'numero' && tipoArgumento === 'inteiro');
+                this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
 
             if (!tipoCompativel) {
                 throw new ErroCompilador(
@@ -3274,8 +3302,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         const compativel =
-            tipoValor === campo.tipoDelegua ||
-            (campo.tipoDelegua === 'numero' && tipoValor === 'inteiro');
+            this.tipoAtribuivel(tipoValor, campo.tipoDelegua);
         if (!compativel) {
             throw new ErroCompilador(
                 `Propriedade '${classe.nome}.${nomeCampo}' é '${campo.tipoDelegua}', mas recebeu '${tipoValor}'.`
@@ -3378,6 +3405,32 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         this.emitirRotulo(rotuloFim);
     }
 
+    /**
+     * Métodos de classe são virtuais, para que uma instância de subclasse guardada como
+     * a classe base execute a sobrescrita, como no interpretador. Um método novo abre
+     * uma entrada na tabela virtual (`newslot`); uma sobrescrita reaproveita a da base,
+     * o que exige a mesma assinatura no CIL.
+     */
+    private resolverModificadoresVirtuais(metodo: MetodoClasseCompilado): string {
+        const classe = this.classeAtual;
+        const metodoBase = classe.superClasseNome
+            ? this.localizarMetodoClasse(classe.superClasseNome, metodo.nome)
+            : null;
+        if (!metodoBase) {
+            return 'newslot virtual';
+        }
+
+        const assinatura = (alvo: MetodoClasseCompilado) =>
+            `${alvo.tipoRetornoCil}(${alvo.parametros.map((parametro) => parametro.tipoCil).join(', ')})`;
+        if (assinatura(metodo) !== assinatura(metodoBase.metodo)) {
+            throw new ErroCompilador(
+                `Método '${classe.nome}.${metodo.nome}' sobrescreve '${metodoBase.classeDona.nome}.${metodo.nome}' com outra assinatura, o que ainda não é suportado.`
+            );
+        }
+
+        return 'virtual';
+    }
+
     private async compilarMetodoClasse(declaracaoMetodo: FuncaoDeclaracao): Promise<string> {
         if (!this.classeAtual) {
             throw new ErroCompilador('Contexto de classe ausente durante compilação de método.');
@@ -3387,6 +3440,8 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         if (!metodoClasse) {
             throw new ErroCompilador(`Método '${declaracaoMetodo.simbolo.lexema}' não registrado na classe '${this.classeAtual.nome}'.`);
         }
+
+        const modificadoresVirtuais = metodoClasse.eConstrutor ? '' : this.resolverModificadoresVirtuais(metodoClasse);
 
         const estadoAnterior = this.capturarEstadoCompilacao();
         this.instrucoes = [];
@@ -3444,7 +3499,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 ? `.method public hidebysig specialname rtspecialname instance void ${metodoClasse.nomeCil}(${metodoClasse.parametros
                       .map((parametro) => `${parametro.tipoCil} ${parametro.nome}`)
                       .join(', ')}) cil managed`
-                : `.method public hidebysig instance ${metodoClasse.tipoRetornoCil} ${metodoClasse.nomeCil}(${metodoClasse.parametros
+                : `.method public hidebysig ${modificadoresVirtuais} instance ${metodoClasse.tipoRetornoCil} ${metodoClasse.nomeCil}(${metodoClasse.parametros
                       .map((parametro) => `${parametro.tipoCil} ${parametro.nome}`)
                       .join(', ')}) cil managed`;
 
@@ -3739,8 +3794,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
         const tipoValor = this.resolverTipoConstruto(declaracao.valor);
         const tipoCompativel =
-            tipoValor === escopoRetorno.tipoRetornoDelegua ||
-            (escopoRetorno.tipoRetornoDelegua === 'numero' && tipoValor === 'inteiro');
+            this.tipoAtribuivel(tipoValor, escopoRetorno.tipoRetornoDelegua);
 
         if (!tipoCompativel) {
             throw new ErroCompilador(
