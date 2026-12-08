@@ -186,8 +186,9 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
     /**
      * Tipo comum dos elementos de um vetor ou tupla: `inteiro` com `numero` dá `numero`,
-     * e `nulo` assume o tipo dos demais elementos, se ele aceitar nulo. Devolve `nulo`
-     * quando todos os elementos são `nulo`.
+     * subclasse com a base dá a base (como nos ramos do ternário), e `nulo` assume o tipo
+     * dos demais elementos, se ele aceitar nulo. Devolve `nulo` quando todos os elementos
+     * são `nulo`.
      */
     private resolverTipoElementos(elementos: any[], mensagemIncompativel: string): string {
         const tipos = elementos.map((elemento) => this.resolverTipoConstruto(elemento));
@@ -196,15 +197,25 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             return 'nulo';
         }
 
-        const tipoElemento = tiposNaoNulos[0];
+        let tipoElemento = tiposNaoNulos[0];
         for (const tipoAtual of tiposNaoNulos.slice(1)) {
             const tiposCompativeis =
                 tipoAtual === tipoElemento ||
                 (tipoEhNumerico(tipoElemento) && tipoEhNumerico(tipoAtual));
-
-            if (!tiposCompativeis) {
-                throw new ErroCompilador(mensagemIncompativel);
+            if (tiposCompativeis) {
+                continue;
             }
+
+            const ambasClasses = this.classes.has(tipoAtual) && this.classes.has(tipoElemento);
+            if (ambasClasses && this.tipoAtribuivel(tipoAtual, tipoElemento)) {
+                continue;
+            }
+            if (ambasClasses && this.tipoAtribuivel(tipoElemento, tipoAtual)) {
+                tipoElemento = tipoAtual;
+                continue;
+            }
+
+            throw new ErroCompilador(mensagemIncompativel);
         }
 
         const tipoNormalizado = tipoEhNumerico(tipoElemento)

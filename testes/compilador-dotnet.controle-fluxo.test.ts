@@ -2063,6 +2063,31 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('.locals init (class A V_0)');
     });
 
+    it('Vetor com subclasse e base tem elementos do tipo da base', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe A { }',
+            'classe B herda A { }',
+            'classe C herda B { }',
+            'var v = [C(), B(), A()]',
+            'var w: A[] = [A(), C()]',
+        ]);
+
+        expect(resultado).toContain(
+            '.locals init (class [mscorlib]System.Collections.Generic.List`1<class A> V_0, class [mscorlib]System.Collections.Generic.List`1<class A> V_1)'
+        );
+        expect(resultado).toMatch(/newobj instance void class C::\.ctor\(\)\s+callvirt instance void class \[mscorlib\]System\.Collections\.Generic\.List`1<class A>::Add\(!0\)/);
+    });
+
+    it('Vetor com classes sem relação de herança falha na compilação com a linha', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['classe A { }', 'classe B { }', 'var v = [A(), B()]'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 3,
+            message: 'Vetor com elementos de tipos incompatíveis não é suportado nesta fase do compilador.',
+        });
+    });
+
     it('Ternário com ramos incompatíveis falha na compilação com a linha', async () => {
         const erro = await new CompiladorDotnet().compilar(['var x = 1', 'escreva(x > 0 ? 1 : "a")']).catch((e) => e);
 
