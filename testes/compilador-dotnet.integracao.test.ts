@@ -636,6 +636,27 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva(soma([4, 5, 6]))',
         ],
     ],
+    [
+        'Operador ternário escolhe um dos ramos',
+        [
+            'var x = 3',
+            'escreva(x > 0 ? "pos" : "neg")',
+            'escreva(x < 0 ? "pos" : "neg")',
+            'escreva(verdadeiro ? 1 : 2.5)',
+            'escreva(falso ? 1 : 2.5)',
+            'escreva(x > 2 ? x > 5 ? "a" : "b" : "c")',
+            'escreva(0 ? "s" : "n")',
+            'var y = x == 3 e verdadeiro ? x * 2 : 0',
+            'escreva(y + 1)',
+            'escreva("valor: " + (x > 1 ? "grande" : "pequeno"))',
+            'funcao sinal(n: inteiro): inteiro { retorna n >= 0 ? 1 : -1 }',
+            'escreva(sinal(-4))',
+            'classe A { f(): inteiro { retorna 1 } }',
+            'classe B herda A { f(): inteiro { retorna 2 } }',
+            'var a: A = x > 1 ? B() : A()',
+            'escreva(a.f())',
+        ],
+    ],
 ];
 
 testarComIlasm.each(casosComparadosComInterpretador)('%s', async (_nome, codigo) => {

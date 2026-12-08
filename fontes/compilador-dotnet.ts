@@ -34,6 +34,7 @@ import {
     ParaCada,
     Retorna,
     Se,
+    SeTernario,
     Super,
     TuplaN,
     Unario,
@@ -1512,7 +1513,40 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         if (construto instanceof Agrupamento) {
             return this.resolverTipoConstruto((construto as any).expressao);
         }
+        if (construto instanceof SeTernario) {
+            return this.resolverTipoTernario(construto);
+        }
         throw new ErroCompilador('Não foi possível resolver o tipo da expressão.');
+    }
+
+    /**
+     * Tipo de `condição ? a : b`: o tipo comum aos dois ramos. `inteiro` com `numero`
+     * dá `numero`, e uma subclasse com a base dá a base.
+     */
+    private resolverTipoTernario(expressao: SeTernario): string {
+        const tipoSe = this.resolverTipoConstruto(expressao.expressaoSe);
+        const tipoSenao = this.resolverTipoConstruto(expressao.expressaoSenao);
+        if (tipoSe !== 'vazio' && this.tipoAtribuivel(tipoSenao, tipoSe)) return tipoSe;
+        if (tipoSenao !== 'vazio' && this.tipoAtribuivel(tipoSe, tipoSenao)) return tipoSenao;
+
+        throw new ErroCompilador(
+            `Os ramos do operador ternário têm tipos incompatíveis: '${tipoSe}' e '${tipoSenao}'.`,
+            expressao.linha
+        );
+    }
+
+    async visitarExpressaoSeTernario(expressao: SeTernario): Promise<string> {
+        const tipo = this.resolverTipoTernario(expressao);
+        const rotuloSenao = this.gerarRotulo();
+        const rotuloFim = this.gerarRotulo();
+
+        await this.emitirSaltoCondicional(expressao.condicao, rotuloSenao, false);
+        await this.emitirConstrutoParaTipoEsperado(expressao.expressaoSe, tipo);
+        this.instrucoes.push(`br ${rotuloFim}`);
+        this.emitirRotulo(rotuloSenao);
+        await this.emitirConstrutoParaTipoEsperado(expressao.expressaoSenao, tipo);
+        this.emitirRotulo(rotuloFim);
+        return tipo;
     }
 
     private formatarDouble(valor: number): string {

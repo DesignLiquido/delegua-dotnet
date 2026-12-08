@@ -1668,4 +1668,43 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             "'para cada' suportado apenas em vetores e textos nesta fase do compilador, mas recebeu 'inteiro'."
         );
     });
+
+    it('Ternário salta para o senão e junta os ramos com um valor na pilha', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var x = 1', 'escreva(x > 0 ? "s" : "n")']);
+
+        expect(resultado).toMatch(
+            /cgt\n {4}brfalse (IL_\d{4})\n {4}ldstr "s"\n {4}br (IL_\d{4})\n {4}\1:\n {4}ldstr "n"\n {4}\2:\n {4}call void \[mscorlib\]System\.Console::WriteLine\(string\)/
+        );
+    });
+
+    it('Ternário com inteiro e numero converte o ramo inteiro', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var r = verdadeiro ? 1 : 2.5']);
+
+        expect(resultado).toContain('ldc.i4 1\n    conv.r8\n    br');
+        expect(resultado).toContain('.locals init (float64 V_0)');
+    });
+
+    it('Ternário com subclasse e base tem o tipo da base', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe A { }',
+            'classe B herda A { }',
+            'var a = verdadeiro ? B() : A()',
+        ]);
+
+        expect(resultado).toContain('.locals init (class A V_0)');
+    });
+
+    it('Ternário com ramos incompatíveis falha na compilação com a linha', async () => {
+        const erro = await new CompiladorDotnet().compilar(['var x = 1', 'escreva(x > 0 ? 1 : "a")']).catch((e) => e);
+
+        expect(erro).toBeInstanceOf(ErroCompilador);
+        expect(erro.message).toBe("Os ramos do operador ternário têm tipos incompatíveis: 'inteiro' e 'texto'.");
+        expect(erro.linha).toBe(2);
+    });
+
+    it('Ternário com ramos vazios falha na compilação', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['funcao f(): vazio { }', 'verdadeiro ? f() : f()'])
+        ).rejects.toThrow("Os ramos do operador ternário têm tipos incompatíveis: 'vazio' e 'vazio'.");
+    });
 });
