@@ -10,6 +10,9 @@ export interface VariavelLocal {
     presenca?: VariavelLocal;
     // Declarada com `const`, `constante` ou `fixo`.
     constante?: boolean;
+    // Declarada com tipo (`var t: texto`): como no interpretador, não aceita `nulo` numa
+    // atribuição posterior.
+    tipoExplicito?: boolean;
 }
 
 export interface ParametroCompilado {
@@ -40,6 +43,8 @@ export interface CampoClasseCompilado {
     nome: string;
     tipoDelegua: string;
     tipoCil: string;
+    // Declarada no corpo da classe (`nome: texto`), e não criada por uma atribuição.
+    declarado?: boolean;
 }
 
 export interface ClasseCompilada {

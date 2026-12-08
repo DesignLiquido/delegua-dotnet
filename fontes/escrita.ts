@@ -17,6 +17,22 @@ import {
 // A mesma expressão regular que o interpretador de Delégua usa para achar `${...}` em textos.
 export const REGEX_INTERPOLACAO = /\${(.*?)}/;
 
+// Troca uma referência de texto nula por `nulo`, que é o que o interpretador escreve.
+// Anexado ao módulo só quando usado (`usaTextoOuNulo`).
+export const TEXTO_OU_NULO_CIL = `
+.method assembly static string 'texto_ou_nulo'(string valor) cil managed
+{
+    .maxstack 2
+    ldarg 0
+    dup
+    brtrue presente
+    pop
+    ldstr "nulo"
+presente:
+    ret
+}
+`;
+
 /**
  * `escreva`, interpolação de texto e a conversão de valores para o texto que o
  * interpretador escreve, inclusive os métodos auxiliares que escrevem vetores,
@@ -50,15 +66,14 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 if (!construto) continue;
 
                 const tipo = this.resolverTipoConstruto(construto);
-                if (!tipoEhPrimitivoSuportado(tipo)) {
+                if (!tipoEhPrimitivoSuportado(tipo) && tipo !== 'nulo') {
                     throw new ErroCompilador(
                         `Interpolação de valor do tipo '${tipo}' não é suportada nesta fase do compilador.`,
                         linha
                     );
                 }
 
-                await construto.aceitar(this as any);
-                this.emitirConversaoParaTexto(tipo);
+                await this.emitirOperandoComoTexto(construto, tipo);
             }
 
             if (possuiValorNaPilha) {
@@ -70,6 +85,29 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         if (!possuiValorNaPilha) {
             this.instrucoes.push('ldstr ""');
         }
+    }
+
+    /**
+     * Empilha o texto de um valor primitivo (ou `nulo`) numa concatenação ou interpolação,
+     * como o interpretador: `nulo` vira o texto `nulo`.
+     */
+    protected async emitirOperandoComoTexto(construto: any, tipo: string): Promise<void> {
+        await construto.aceitar(this as any);
+        if (tipo === 'nulo') {
+            this.instrucoes.push('pop', 'ldstr "nulo"');
+            return;
+        }
+
+        this.emitirConversaoParaTexto(tipo);
+        if (tipo === 'texto' && this.podeSerNulo(construto)) {
+            this.emitirTextoOuNulo();
+        }
+    }
+
+    // Troca a referência de texto do topo da pilha por `nulo` quando ela é nula.
+    protected emitirTextoOuNulo(): void {
+        this.usaTextoOuNulo = true;
+        this.instrucoes.push("call string 'texto_ou_nulo'(string)");
     }
 
     private analisarExpressaoInterpolada(expressao: string, linha: number): any {
@@ -139,13 +177,13 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)', `br ${fim}`);
                 this.emitirRotulo(presente);
                 this.emitirCarregamentoVariavel(opcional);
-                this.emitirEscritaDeValor(opcional.tipoDelegua);
+                this.emitirEscritaDeValor(opcional.tipoDelegua, true);
                 this.emitirRotulo(fim);
                 continue;
             }
 
             const tipo: string = await (argumento as any).aceitar(this as any);
-            this.emitirEscritaDeValor(tipo);
+            this.emitirEscritaDeValor(tipo, this.podeSerNulo(argumento));
         }
     }
 
@@ -154,7 +192,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         const opcional = await this.emitirLeituraOpcional(argumento);
         if (!opcional) {
             const tipo: string = await argumento.aceitar(this as any);
-            this.emitirConversaoParaTextoDeEscrita(tipo);
+            this.emitirConversaoParaTextoDeEscrita(tipo, this.podeSerNulo(argumento));
             return;
         }
 
@@ -163,20 +201,22 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         this.instrucoes.push(`brtrue ${presente}`, 'ldstr "nulo"', `br ${fim}`);
         this.emitirRotulo(presente);
         this.emitirCarregamentoVariavel(opcional);
-        this.emitirConversaoParaTextoDeEscrita(opcional.tipoDelegua);
+        this.emitirConversaoParaTextoDeEscrita(opcional.tipoDelegua, true);
         this.emitirRotulo(fim);
     }
 
-    private emitirEscritaDeValor(tipo: string): void {
+    // `podeSerNulo`: o texto do topo da pilha pode ser uma referência nula, escrita como `nulo`.
+    private emitirEscritaDeValor(tipo: string, podeSerNulo: boolean): void {
         switch (tipo) {
             case 'inteiro':
                 this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(int32)');
                 break;
             case 'texto':
+                if (podeSerNulo) this.emitirTextoOuNulo();
                 this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)');
                 break;
             default:
-                this.emitirConversaoParaTextoDeEscrita(tipo);
+                this.emitirConversaoParaTextoDeEscrita(tipo, podeSerNulo);
                 this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)');
         }
     }
@@ -184,11 +224,19 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
     /**
      * Troca o valor do topo da pilha pelo texto que `escreva` mostra no interpretador.
      * Primitivos passam por `emitirConversaoParaTexto`; vetores, tuplas e dicionários
-     * chamam um método auxiliar gerado uma vez por tipo (`obterMetodoTextoDeColecao`).
+     * chamam um método auxiliar gerado uma vez por tipo (`obterMetodoTextoDeColecao`),
+     * que escreve `nulo` quando a coleção é nula. Com `podeSerNulo`, um texto nulo
+     * também vira `nulo`.
      */
-    private emitirConversaoParaTextoDeEscrita(tipo: string): void {
+    private emitirConversaoParaTextoDeEscrita(tipo: string, podeSerNulo = false): void {
+        if (tipo === 'nulo') {
+            this.instrucoes.push('pop', 'ldstr "nulo"');
+            return;
+        }
+
         if (tipoEhPrimitivoSuportado(tipo)) {
             this.emitirConversaoParaTexto(tipo);
+            if (tipo === 'texto' && podeSerNulo) this.emitirTextoOuNulo();
             return;
         }
 
@@ -239,7 +287,21 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
             const corpoLaco = this.gerarRotulo();
             const testarPosicao = this.gerarRotulo();
             const semSeparador = this.gerarRotulo();
+            // Elemento nulo sai como `null`, como no interpretador (que usa o JavaScript). Os
+            // rótulos têm nome fixo, que vale só dentro do método, para não renumerar os demais.
+            const elementoPodeSerNulo = this.tipoAceitaNulo(tipoElemento);
+            const abrirTesteElementoNulo = (...carregar: string[]) => {
+                if (!elementoPodeSerNulo) return;
+                this.instrucoes.push(...carregar, 'brtrue elemento_presente');
+                acrescentar('ldstr "null"');
+                this.instrucoes.push('br elemento_escrito', 'elemento_presente:');
+            };
+            const fecharTesteElementoNulo = () => {
+                if (elementoPodeSerNulo) this.instrucoes.push('elemento_escrito:');
+            };
 
+            // A coleção nula é escrita como `nulo`.
+            this.instrucoes.push('ldarg 0', 'brtrue nao_nulo', 'ldstr "nulo"', 'ret', 'nao_nulo:');
             this.instrucoes.push('newobj instance void [mscorlib]System.Text.StringBuilder::.ctor()', 'stloc 0');
             acrescentar(instrucaoCarregarTexto(abre));
             if (ehDicionario) {
@@ -254,25 +316,34 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
             acrescentar(instrucaoCarregarTexto(separador));
             this.emitirRotulo(semSeparador);
             if (ehVetor) {
+                const carregarElemento = ['ldarg 0', 'ldloc 1', `callvirt instance !0 ${tipoCil}::get_Item(int32)`];
+                abrirTesteElementoNulo(...carregarElemento);
                 if (tipoElemento === 'texto') acrescentar(`ldstr "'"`);
-                this.instrucoes.push('ldloc 0', 'ldarg 0', 'ldloc 1', `callvirt instance !0 ${tipoCil}::get_Item(int32)`);
+                this.instrucoes.push('ldloc 0', ...carregarElemento);
                 this.emitirConversaoParaTextoDeEscrita(tipoElemento);
                 this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
                 if (tipoElemento === 'texto') acrescentar(`ldstr "'"`);
+                fecharTesteElementoNulo();
             } else if (ehTupla) {
-                this.instrucoes.push('ldloc 0', 'ldarg 0', 'ldloc 1', this.instrucaoCarregarElementoTupla(tipoElemento));
+                const carregarElemento = ['ldarg 0', 'ldloc 1', this.instrucaoCarregarElementoTupla(tipoElemento)];
+                abrirTesteElementoNulo(...carregarElemento);
+                this.instrucoes.push('ldloc 0', ...carregarElemento);
                 this.emitirConversaoParaTextoComoJavaScript(tipoElemento);
                 this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
+                fecharTesteElementoNulo();
             } else {
                 this.usaTextoJson = true;
                 acrescentar('ldloc 2', 'ldloc 1', 'ldelem.ref', "call string 'texto_json'(string)");
                 acrescentar('ldstr ":"');
-                this.instrucoes.push('ldloc 0', 'ldarg 0', 'ldloc 2', 'ldloc 1', 'ldelem.ref', `callvirt instance !1 ${tipoCil}::get_Item(!0)`);
+                const carregarElemento = ['ldarg 0', 'ldloc 2', 'ldloc 1', 'ldelem.ref', `callvirt instance !1 ${tipoCil}::get_Item(!0)`];
+                abrirTesteElementoNulo(...carregarElemento);
+                this.instrucoes.push('ldloc 0', ...carregarElemento);
                 this.emitirConversaoParaTexto(tipoElemento);
                 if (tipoElemento === 'texto' || tipoElemento === 'logico') {
                     this.instrucoes.push("call string 'texto_json'(string)");
                 }
                 this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
+                fecharTesteElementoNulo();
             }
             this.instrucoes.push('ldloc 1', 'ldc.i4.1', 'add', 'stloc 1');
 

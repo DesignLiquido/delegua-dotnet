@@ -57,7 +57,9 @@ describe('CompiladorDotnet - Var', () => {
         ]);
 
         expect(resultado).toContain('.locals init (int32 V_0, string V_1)');
-        expect(resultado).toMatch(/stloc 1\s+ldloc 1\s+call void \[mscorlib\]System\.Console::WriteLine\(string\)/);
+        expect(resultado).toMatch(
+            /stloc 1\s+ldloc 1\s+call string 'texto_ou_nulo'\(string\)\s+call void \[mscorlib\]System\.Console::WriteLine\(string\)/
+        );
         expect(resultado).toMatch(/ldloc 0\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)/);
     });
 

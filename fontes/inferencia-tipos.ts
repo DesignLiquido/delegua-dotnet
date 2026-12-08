@@ -102,6 +102,12 @@ export const METODOS_TEXTO = new Map<string, MetodoTexto>(
 export const ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR =
     'Atribuição por índice não pode ser usada como valor nesta fase do compilador.';
 
+// `nulo` em `inteiro`, `numero` e `logico` só existe em variáveis, que guardam a ausência
+// num local de presença; argumentos, retornos, propriedades e elementos não têm onde guardá-la.
+export function erroNuloPrimitivo(tipo: string): ErroCompilador {
+    return new ErroCompilador(`Nulo como valor do tipo '${tipo}' só é suportado em variáveis nesta fase do compilador.`);
+}
+
 // Funções de conversão da biblioteca global e o tipo que cada uma devolve.
 export const CONVERSOES: Record<string, string> = {
     texto: 'texto',
@@ -123,13 +129,19 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             throw new ErroCompilador(`Não foi possível deduzir o tipo de ${contexto} vazio.`);
         }
 
-        let tipo = this.resolverTipoConstruto(construtos[0]);
+        // `nulo` assume o tipo dos demais valores (`{"a": "x", "b": nulo}`).
+        const tipos = construtos.map((construto) => this.resolverTipoConstruto(construto));
+        const tiposNaoNulos = tipos.filter((tipo) => tipo !== 'nulo');
+        if (!tiposNaoNulos.length) {
+            throw new ErroCompilador(`Não foi possível deduzir o tipo de ${contexto} só com nulo.`);
+        }
+
+        let tipo = tiposNaoNulos[0];
         if (!tipoEhPrimitivoSuportado(tipo)) {
             throw new ErroCompilador(`${contexto} suporta apenas tipos primitivos nesta fase do compilador.`);
         }
 
-        for (let indice = 1; indice < construtos.length; indice++) {
-            const tipoAtual = this.resolverTipoConstruto(construtos[indice]);
+        for (const tipoAtual of tiposNaoNulos.slice(1)) {
             const tiposCompativeis =
                 tipoAtual === tipo || (tipoEhNumerico(tipo) && tipoEhNumerico(tipoAtual));
 
@@ -142,20 +154,65 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             }
         }
 
+        if (tipos.includes('nulo')) {
+            this.tipoAtribuivel('nulo', tipo);
+        }
         return tipo;
     }
 
-    private ehVetorVazio(construto: any): boolean {
-        return construto instanceof Vetor && construto.elementos.length === 0;
+    /**
+     * Tipo comum dos elementos de um vetor ou tupla: `inteiro` com `numero` dá `numero`,
+     * e `nulo` assume o tipo dos demais elementos, se ele aceitar nulo. Devolve `nulo`
+     * quando todos os elementos são `nulo`.
+     */
+    private resolverTipoElementos(elementos: any[], mensagemIncompativel: string): string {
+        const tipos = elementos.map((elemento) => this.resolverTipoConstruto(elemento));
+        const tiposNaoNulos = tipos.filter((tipo) => tipo !== 'nulo');
+        if (!tiposNaoNulos.length) {
+            return 'nulo';
+        }
+
+        const tipoElemento = tiposNaoNulos[0];
+        for (const tipoAtual of tiposNaoNulos.slice(1)) {
+            const tiposCompativeis =
+                tipoAtual === tipoElemento ||
+                (tipoEhNumerico(tipoElemento) && tipoEhNumerico(tipoAtual));
+
+            if (!tiposCompativeis) {
+                throw new ErroCompilador(mensagemIncompativel);
+            }
+        }
+
+        const tipoNormalizado = tipoEhNumerico(tipoElemento)
+            ? tiposNaoNulos.includes('numero')
+                ? 'numero'
+                : 'inteiro'
+            : tipoElemento;
+        if (tipos.includes('nulo')) {
+            this.tipoAtribuivel('nulo', tipoNormalizado);
+        }
+
+        return tipoNormalizado;
+    }
+
+    // Vetor sem tipo próprio: vazio (`[]`) ou só com `nulo` (`[nulo]`).
+    private ehVetorSemTipo(construto: any): boolean {
+        return (
+            construto instanceof Vetor &&
+            construto.elementos.every((elemento: any) => this.resolverTipoConstruto(elemento) === 'nulo')
+        );
     }
 
     /**
      * Tipo de um valor que vai ocupar um lugar do tipo `destino`. Igual a
-     * `resolverTipoConstruto`, exceto pelo vetor vazio (`[]`), que não tem tipo próprio
-     * e assume o do destino quando ele é um vetor.
+     * `resolverTipoConstruto`, exceto pelo vetor vazio (`[]`) e pelo vetor só com `nulo`,
+     * que não têm tipo próprio e assumem o do destino quando ele é um vetor.
      */
     protected resolverTipoParaDestino(construto: any, destino: string): string {
-        if (this.ehVetorVazio(construto) && tipoEhVetor(destino)) {
+        if (this.ehVetorSemTipo(construto) && tipoEhVetor(destino)) {
+            if (construto.elementos.length) {
+                this.tipoAtribuivel('nulo', obterTipoElementoVetor(destino));
+            }
             return destino;
         }
 
@@ -163,10 +220,14 @@ export abstract class CompiladorInferencia extends CompiladorBase {
     }
 
     // Emite um valor para um lugar do tipo esperado: promove `inteiro` a `numero` e cria
-    // o vetor vazio com o tipo do destino. Use com `resolverTipoParaDestino`.
+    // o vetor vazio (ou só com `nulo`) com o tipo do destino. Use com `resolverTipoParaDestino`.
     protected async emitirConstrutoParaTipoEsperado(construto: any, tipoEsperado: string): Promise<void> {
-        if (this.ehVetorVazio(construto) && tipoEhVetor(tipoEsperado)) {
-            this.instrucoes.push(`newobj instance void ${this.mapearTipoCil(tipoEsperado)}::.ctor()`);
+        if (this.ehVetorSemTipo(construto) && tipoEhVetor(tipoEsperado)) {
+            const tipoCil = this.mapearTipoCil(tipoEsperado);
+            this.instrucoes.push(`newobj instance void ${tipoCil}::.ctor()`);
+            for (let indice = 0; indice < construto.elementos.length; indice++) {
+                this.instrucoes.push('dup', 'ldnull', `callvirt instance void ${tipoCil}::Add(!0)`);
+            }
             return;
         }
 
@@ -199,6 +260,17 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             return true;
         }
 
+        // `nulo` (o tipo do literal) ocupa qualquer lugar de tipo de referência. Em
+        // `inteiro`, `numero` e `logico`, só variáveis o aceitam, e quem as atribui
+        // confere antes de chegar aqui.
+        if (origem === 'nulo') {
+            if (tipoEhPrimitivoSuportado(destino) && destino !== 'texto') {
+                throw erroNuloPrimitivo(destino);
+            }
+
+            return this.tipoAceitaNulo(destino);
+        }
+
         if (!this.classes.has(origem) || !this.classes.has(destino)) {
             return false;
         }
@@ -217,8 +289,75 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         return false;
     }
 
+    /**
+     * Diz se o tipo é de referência no CIL (texto, vetor, tupla, dicionário ou classe) e
+     * por isso guarda `nulo` como `ldnull`. `inteiro`, `numero` e `logico` não aceitam.
+     */
+    protected tipoAceitaNulo(tipo: string): boolean {
+        return (
+            tipo === 'nulo' ||
+            tipoEhTexto(tipo) ||
+            tipoEhVetor(tipo) ||
+            tipoEhTupla(tipo) ||
+            tipoEhDicionario(tipo) ||
+            this.classes.has(tipo)
+        );
+    }
+
+    /**
+     * Diz se o valor de `construto` pode ser uma referência nula em execução. Literais (fora
+     * o `nulo`), operações, conversões e métodos de texto sempre produzem um valor; variáveis,
+     * propriedades, elementos e chamadas de funções e métodos do usuário podem guardar `nulo`.
+     */
+    protected podeSerNulo(construto: any): boolean {
+        while (construto instanceof Agrupamento) {
+            construto = (construto as any).expressao;
+        }
+
+        if (construto instanceof Literal) {
+            return construto.valor === null;
+        }
+
+        if (construto instanceof SeTernario) {
+            return this.podeSerNulo(construto.expressaoSe) || this.podeSerNulo(construto.expressaoSenao);
+        }
+
+        if (construto instanceof AcessoIndiceVariavel) {
+            return !tipoEhTexto(this.resolverTipoConstruto(construto.entidadeChamada));
+        }
+
+        if (construto instanceof Chamada) {
+            // Funções e métodos do usuário e `removerUltimo` podem devolver `nulo`; construtores,
+            // conversões e os demais métodos nativos, não.
+            const entidade: any = construto.entidadeChamada;
+            if (entidade instanceof Variavel) {
+                return this.funcoes.has(entidade.simbolo.lexema);
+            }
+
+            if (entidade instanceof AcessoMetodo || entidade instanceof AcessoMetodoOuPropriedade) {
+                const nome = entidade instanceof AcessoMetodo ? entidade.nomeMetodo : entidade.simbolo.lexema;
+                const tipoObjeto = this.resolverTipoConstruto(entidade.objeto);
+                return this.classes.has(tipoObjeto) || (tipoEhVetor(tipoObjeto) && nome.startsWith('remover'));
+            }
+
+            return false;
+        }
+
+        return (
+            construto instanceof Variavel ||
+            construto instanceof AcessoMetodoOuPropriedade ||
+            construto instanceof Atribuir ||
+            construto instanceof DefinirValor
+        );
+    }
+
     protected tiposCompativeisParaIgualdade(tipoEsquerdo: string, tipoDireito: string): boolean {
         if (tipoEhNumerico(tipoEsquerdo) && tipoEhNumerico(tipoDireito)) {
+            return true;
+        }
+
+        // `caso nulo` em `escolha` sobre texto.
+        if (tipoEhTexto(tipoEsquerdo) && tipoDireito === 'nulo') {
             return true;
         }
 
@@ -259,6 +398,8 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         }
 
         if (construto instanceof Literal) {
+            // `nulo` tem tipo próprio, atribuível a todo tipo de referência (`tipoAtribuivel`).
+            if (construto.valor === null) return 'nulo';
             // O parser marca todo literal numérico genericamente como 'número',
             // mesmo quando o valor é um inteiro (ex.: `123`). Por isso o valor
             // real decide inteiro-vs-numero aqui, e não `construto.tipo`.
@@ -286,25 +427,18 @@ export abstract class CompiladorInferencia extends CompiladorBase {
                 );
             }
 
-            const tipoElemento = this.resolverTipoConstruto(elementos[0]);
-            for (let indice = 1; indice < elementos.length; indice++) {
-                const tipoAtual = this.resolverTipoConstruto(elementos[indice]);
-                const tiposCompativeis =
-                    tipoAtual === tipoElemento ||
-                    (tipoEhNumerico(tipoElemento) && tipoEhNumerico(tipoAtual));
-
-                if (!tiposCompativeis) {
-                    throw new ErroCompilador('Vetor com elementos de tipos incompatíveis não é suportado nesta fase do compilador.');
-                }
+            const tipoElemento = this.resolverTipoElementos(
+                elementos,
+                'Vetor com elementos de tipos incompatíveis não é suportado nesta fase do compilador.'
+            );
+            if (tipoElemento === 'nulo') {
+                throw new ErroCompilador(
+                    'Vetor só com nulo requer um tipo conhecido nesta fase do compilador, como em `var v: texto[] = [nulo]`.',
+                    construto.linha
+                );
             }
 
-            const tipoNormalizado = tipoEhNumerico(tipoElemento)
-                ? elementos.some((elemento: any) => this.resolverTipoConstruto(elemento) === 'numero')
-                    ? 'numero'
-                    : 'inteiro'
-                : tipoElemento;
-
-            return `${tipoNormalizado}[]`;
+            return `${tipoElemento}[]`;
         }
         if (construto instanceof TuplaN) {
             const elementos = construto.elementos || [];
@@ -312,25 +446,15 @@ export abstract class CompiladorInferencia extends CompiladorBase {
                 throw new ErroCompilador('Não foi possível deduzir o tipo de uma tupla vazia.');
             }
 
-            const tipoElemento = this.resolverTipoConstruto(elementos[0]);
-            for (let indice = 1; indice < elementos.length; indice++) {
-                const tipoAtual = this.resolverTipoConstruto(elementos[indice]);
-                const tiposCompativeis =
-                    tipoAtual === tipoElemento ||
-                    (tipoEhNumerico(tipoElemento) && tipoEhNumerico(tipoAtual));
-
-                if (!tiposCompativeis) {
-                    throw new ErroCompilador('Tupla com elementos de tipos incompatíveis não é suportada nesta fase do compilador.');
-                }
+            const tipoElemento = this.resolverTipoElementos(
+                elementos,
+                'Tupla com elementos de tipos incompatíveis não é suportada nesta fase do compilador.'
+            );
+            if (tipoElemento === 'nulo') {
+                throw new ErroCompilador('Não foi possível deduzir o tipo de uma tupla só com nulo.');
             }
 
-            const tipoNormalizado = tipoEhNumerico(tipoElemento)
-                ? elementos.some((elemento: any) => this.resolverTipoConstruto(elemento) === 'numero')
-                    ? 'numero'
-                    : 'inteiro'
-                : tipoElemento;
-
-            return `${tipoNormalizado}()`;
+            return `${tipoElemento}()`;
         }
         if (construto instanceof Dicionario) {
             const tipoChave = this.resolverTipoPrimitivoHomogeneo(construto.chaves, 'dicionário');
@@ -530,6 +654,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
                 return campoExistente.tipoDelegua;
             }
 
+            this.verificarCampoNovoNaoNulo(classe.nome, nomeCampo, tipoValor);
             classe.campos.set(nomeCampo, {
                 nome: nomeCampo,
                 tipoDelegua: tipoValor,
@@ -552,13 +677,22 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         throw new ErroCompilador('Não foi possível resolver o tipo da expressão.');
     }
 
+    // Uma propriedade criada por atribuição ganha o tipo do valor, e `nulo` não tem tipo.
+    protected verificarCampoNovoNaoNulo(nomeClasse: string, nomeCampo: string, tipoValor: string): void {
+        if (tipoValor === 'nulo') {
+            throw new ErroCompilador(
+                `Propriedade '${nomeClasse}.${nomeCampo}' recebe nulo e requer tipo declarado na classe nesta fase do compilador.`
+            );
+        }
+    }
+
     /**
      * Tipo de `condição ? a : b`: o tipo comum aos dois ramos. `inteiro` com `numero`
      * dá `numero`, e uma subclasse com a base dá a base.
      */
     protected resolverTipoTernario(expressao: SeTernario): string {
-        // Um ramo `[]` assume o tipo do outro.
-        const tipoSe = this.ehVetorVazio(expressao.expressaoSe)
+        // Um ramo `[]` (ou `[nulo]`) assume o tipo do outro.
+        const tipoSe = this.ehVetorSemTipo(expressao.expressaoSe)
             ? this.resolverTipoParaDestino(expressao.expressaoSe, this.resolverTipoConstruto(expressao.expressaoSenao))
             : this.resolverTipoConstruto(expressao.expressaoSe);
         const tipoSenao = this.resolverTipoParaDestino(expressao.expressaoSenao, tipoSe);

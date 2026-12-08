@@ -84,7 +84,8 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
     /**
      * Troca o valor de `construto`, já na pilha, pelo lógico que o interpretador usa
      * numa condição: números são falsos só quando valem zero (ou `NaN`), e textos,
-     * vetores, dicionários e objetos são sempre verdadeiros, mesmo vazios.
+     * vetores, dicionários e objetos são verdadeiros, mesmo vazios, exceto quando são
+     * `nulo`. O teste da referência só é emitido quando o valor pode ser nulo.
      */
     private emitirValorLogico(construto: any, tipo: string): void {
         switch (tipo) {
@@ -96,17 +97,40 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             case 'numero':
                 this.instrucoes.push('call float64 [mscorlib]System.Math::Abs(float64)', 'ldc.r8 0.0', 'cgt');
                 return;
+            case 'nulo':
+                this.instrucoes.push('pop', 'ldc.i4.0');
+                return;
             default:
-                if (this.construtoDeixaValorNaPilha(construto)) {
-                    this.instrucoes.push('pop');
+                if (!this.construtoDeixaValorNaPilha(construto)) {
+                    this.instrucoes.push('ldc.i4.1');
+                } else if (this.podeSerNulo(construto)) {
+                    this.instrucoes.push('ldnull', 'cgt.un');
+                } else {
+                    this.instrucoes.push('pop', 'ldc.i4.1');
                 }
-                this.instrucoes.push('ldc.i4.1');
         }
     }
 
     private async emitirOperacaoComparacao(expressao: Binario, tipoComparacao: string): Promise<void> {
         const tipoEsquerdo = this.resolverTipoConstruto(expressao.esquerda);
         const tipoDireito = this.resolverTipoConstruto(expressao.direita);
+        const igualdade = tipoComparacao === 'IGUAL_IGUAL' || tipoComparacao === 'DIFERENTE';
+
+        // `x == nulo` com um tipo de referência compara a referência; `nulo == nulo` é verdadeiro.
+        if (
+            igualdade &&
+            (tipoEsquerdo === 'nulo' || tipoDireito === 'nulo') &&
+            this.tipoAceitaNulo(tipoEsquerdo) &&
+            this.tipoAceitaNulo(tipoDireito)
+        ) {
+            await expressao.esquerda.aceitar(this as any);
+            await expressao.direita.aceitar(this as any);
+            this.instrucoes.push('ceq');
+            if (tipoComparacao === 'DIFERENTE') {
+                this.instrucoes.push('ldc.i4.0', 'ceq');
+            }
+            return;
+        }
 
         if (tipoEhNumerico(tipoEsquerdo) && tipoEhNumerico(tipoDireito)) {
             const tipoPrevalente = tipoEsquerdo === 'numero' || tipoDireito === 'numero' ? 'numero' : 'inteiro';
@@ -224,6 +248,9 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                 break;
             case 'logico':
                 this.instrucoes.push(expressao.valor ? 'ldc.i4.1' : 'ldc.i4.0');
+                break;
+            case 'nulo':
+                this.instrucoes.push('ldnull');
                 break;
             case 'texto':
                 if (REGEX_INTERPOLACAO.test(expressao.valor as string)) {
@@ -443,15 +470,14 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                 [expressao.direita, tipoDireito],
             ];
             for (const [operando, tipo] of operandos) {
-                if (!tipoEhPrimitivoSuportado(tipo)) {
+                if (!tipoEhPrimitivoSuportado(tipo) && tipo !== 'nulo') {
                     throw new ErroCompilador(
                         `Concatenação de texto com '${tipo}' não é suportada nesta fase do compilador.`,
                         expressao.linha
                     );
                 }
 
-                await operando.aceitar(this as any);
-                this.emitirConversaoParaTexto(tipo);
+                await this.emitirOperandoComoTexto(operando, tipo);
             }
 
             this.instrucoes.push('call string [mscorlib]System.String::Concat(string, string)');
@@ -749,6 +775,13 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         this.verificarAtribuivel(expressao.alvo.simbolo.lexema, local, expressao.linha);
 
         const tipoValor = this.resolverTipoParaDestino(expressao.valor, local.tipoDelegua);
+        // O interpretador recusa em execução, com esta mensagem, `nulo` atribuído a uma
+        // variável declarada com tipo (`var t: texto = "a"` e depois `t = nulo`).
+        if (tipoValor === 'nulo' && local.tipoExplicito) {
+            throw new ErroCompilador(
+                `Variável '${expressao.alvo.simbolo.lexema}' é do tipo '${local.tipoDelegua}' e não pode receber um valor do tipo 'nulo'.`
+            );
+        }
         const atribuicaoValida =
             this.tipoAtribuivel(tipoValor, local.tipoDelegua);
 
@@ -1182,6 +1215,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             : this.resolverTipoConstruto(expressao.valor);
 
         if (!campo) {
+            this.verificarCampoNovoNaoNulo(classe.nome, nomeCampo, tipoValor);
             campo = {
                 nome: nomeCampo,
                 tipoDelegua: tipoValor,

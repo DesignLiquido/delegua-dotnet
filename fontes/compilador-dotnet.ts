@@ -22,11 +22,13 @@ import {
 
 import { anotarLinha } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
+import { TEXTO_OU_NULO_CIL } from './escrita';
 import { CompiladorExpressoes } from './expressoes';
 import { NORMALIZAR_INDICE_CIL } from './indice-cil';
 import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
 import {
     CampoClasseCompilado,
+    ClasseCompilada,
     MetodoClasseCompilado,
     VariavelLocal,
     normalizarTipo,
@@ -116,6 +118,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.usaOrdenacaoChaves = false;
         this.metodosTextoDeColecao = new Map();
         this.usaTextoJson = false;
+        this.usaTextoOuNulo = false;
         this.usaNormalizacaoIndice = false;
         this.funcaoAtual = null;
         this.classeAtual = null;
@@ -234,6 +237,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
             [...this.metodosTextoDeColecao.values()].map((metodo) => `
 ${metodo.corpo}`).join('') +
             (this.usaTextoJson ? this.montarMetodoTextoJson() : '') +
+            (this.usaTextoOuNulo ? TEXTO_OU_NULO_CIL : '') +
             (this.usaNormalizacaoIndice ? NORMALIZAR_INDICE_CIL : '')
         );
     }
@@ -383,6 +387,7 @@ ${metodo.corpo}`).join('') +
                 nome: nomePropriedade,
                 tipoDelegua: tipoPropriedade,
                 tipoCil: this.mapearTipoCil(tipoPropriedade),
+                declarado: true,
             });
         }
 
@@ -464,6 +469,13 @@ ${metodo.corpo}`).join('') +
             ? this.resolverTipoParaDestino(declaracao.inicializador, normalizarTipo(declaracao.tipo))
             : this.resolverTipoConstruto(declaracao.inicializador);
         const tipoDelegua = declaracao.tipoExplicito ? normalizarTipo(declaracao.tipo) : tipoInicializador;
+        if (tipoDelegua === 'nulo') {
+            throw new ErroCompilador(
+                `Variável '${declaracao.simbolo.lexema}' declarada com nulo requer tipo explícito nesta fase do compilador, ` +
+                    `como em \`var ${declaracao.simbolo.lexema}: texto = nulo\`.`,
+                declaracao.linha
+            );
+        }
         if (!this.tipoAtribuivel(tipoInicializador, tipoDelegua)) {
             throw new ErroCompilador(
                 `Variável '${declaracao.simbolo.lexema}' é '${tipoDelegua}', mas recebeu '${tipoInicializador}'.`,
@@ -516,6 +528,7 @@ ${metodo.corpo}`).join('') +
         if (this.declaracoesGlobais.has(declaracao)) {
             const variavel = this.globalRedeclarada(declaracao, tipoDelegua) ?? this.criarCampoGlobal(nome, tipoDelegua);
             variavel.constante = constante;
+            variavel.tipoExplicito = declaracao.tipoExplicito;
             this.globais.set(nome, variavel);
             this.variaveis.set(nome, variavel);
             return variavel;
@@ -527,6 +540,7 @@ ${metodo.corpo}`).join('') +
             tipoDelegua,
             armazenamento: 'local',
             constante,
+            tipoExplicito: declaracao.tipoExplicito,
         };
         this.declararLocal(nome, local);
         return local;
@@ -749,6 +763,17 @@ ${metodo.corpo}`).join('') +
         return 'virtual';
     }
 
+    /**
+     * Como no interpretador, as propriedades de texto declaradas na classe começam com o
+     * texto vazio, e não com `nulo` (as numéricas e lógicas começam com zero e falso, que
+     * já são os valores padrão do .NET).
+     */
+    private instrucoesIniciarCamposTexto(classe: ClasseCompilada): string[] {
+        return [...classe.campos.values()]
+            .filter((campo) => campo.declarado && campo.tipoDelegua === 'texto')
+            .flatMap((campo) => ['ldarg 0', 'ldstr ""', `stfld string class ${classe.nome}::${campo.nome}`]);
+    }
+
     private async compilarMetodoClasse(declaracaoMetodo: FuncaoDeclaracao): Promise<string> {
         if (!this.classeAtual) {
             throw new ErroCompilador('Contexto de classe ausente durante compilação de método.');
@@ -800,6 +825,7 @@ ${metodo.corpo}`).join('') +
                 } else {
                     this.instrucoes.push('call instance void [mscorlib]System.Object::.ctor()');
                 }
+                this.instrucoes.push(...this.instrucoesIniciarCamposTexto(this.classeAtual));
             }
 
             for (const item of declaracaoMetodo.funcao.corpo) {
@@ -882,6 +908,7 @@ ${metodo.corpo}`).join('') +
                         `    .maxstack 8\n` +
                         `    ldarg 0\n` +
                         `    ${chamadaBase}\n` +
+                        this.instrucoesIniciarCamposTexto(classe).map((instrucao) => `    ${instrucao}\n`).join('') +
                         `    ret\n` +
                         `  }`
                 );

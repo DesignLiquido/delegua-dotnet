@@ -61,6 +61,7 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     // Métodos auxiliares que escrevem coleções como texto, um por tipo Delégua.
     protected metodosTextoDeColecao: Map<string, { nome: string; corpo: string }>;
     protected usaTextoJson: boolean;
+    protected usaTextoOuNulo: boolean;
     protected usaNormalizacaoIndice: boolean;
     protected funcaoAtual: FuncaoCompilada | null;
     protected classeAtual: ClasseCompilada | null;
