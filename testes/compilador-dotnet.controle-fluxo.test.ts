@@ -191,7 +191,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         await expect(
             compilador.compilar(['var x = "texto"', 'escolha x {', 'caso 1:', '  escreva(1)', '}'])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
     it('Funcao com retorno explícito compila para método estático e chamada', async () => {
@@ -291,7 +291,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 '  retorna interna(a)',
                 '}',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
     it('Retorna sem valor em função não-vazia falha na compilação', async () => {
@@ -299,7 +299,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         await expect(
             compilador.compilar(['funcao soma(a: inteiro, b: inteiro): inteiro { retorna }'])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 1 });
     });
 
     it('Retorna com tipo incompatível falha na compilação', async () => {
@@ -307,7 +307,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         await expect(
             compilador.compilar(['funcao soma(): inteiro { retorna "texto" }'])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 1 });
     });
 
     it('Chamada com tipo de argumento incompatível falha na compilação', async () => {
@@ -318,7 +318,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 'funcao soma(a: inteiro, b: inteiro): inteiro { retorna a + b }',
                 'escreva(soma("1", 2))',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
     it('Vetor literal compila para List com leituras por índice', async () => {
@@ -351,7 +351,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         await expect(
             compilador.compilar(['var itens = [1, 2, 3]', 'itens[1] = "texto"'])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
     it('Vetor numérico misto promove para float64', async () => {
@@ -505,7 +505,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 'var t = (1, 2, 3)',
                 't[1] = "texto"',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
     it('Tupla com tipos incompatíveis falha na compilação', async () => {
@@ -515,7 +515,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             compilador.compilar([
                 'var t = (1, "a")',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 1 });
     });
 
     it('Dicionário com chaves inteiras compila', async () => {
@@ -594,7 +594,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         await expect(
             compilador.compilar(['var mapa = { "a": 1 }', 'mapa["a"] = "texto"'])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
     it('Texto maiusculo e minusculo compilam para ToUpper/ToLower', async () => {
@@ -640,7 +640,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 'var t = "Delegua"',
                 'escreva(t.substituir(1, "x"))',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
     it('FormatacaoEscrita aplica casas decimais e espaços', async () => {
@@ -861,7 +861,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 'var t = "abcabc"',
                 'escreva(t.encontrar("bc", 1.5))',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
     it('Texto aparar compila para String.Trim', async () => {
@@ -883,7 +883,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 'var t = "Delegua"',
                 'escreva(t.contem(1))',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
     it('Tente com falhar e pegue compila para try/catch', async () => {
@@ -956,7 +956,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             compilador.compilar([
                 'falhar(1)',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 1 });
     });
 
     it('Classe com construtor e método de instância compila', async () => {
@@ -1019,7 +1019,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 'var p = Pessoa("Ada")',
                 'escreva(p.sobrenome)',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 5 });
     });
 
     it('Construtor com aridade inválida falha na compilação', async () => {
@@ -1032,7 +1032,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 '}',
                 'var p = Pessoa()',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 4 });
     });
 
     it('Construtor com tipo de argumento inválido falha na compilação', async () => {
@@ -1045,7 +1045,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 '}',
                 'var p = Pessoa(1)',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 4 });
     });
 
     it('Método de instância com aridade inválida falha na compilação', async () => {
@@ -1060,7 +1060,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 'var p = Pessoa("Ada")',
                 'escreva(p.falarCom())',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 6 });
     });
 
     it('Método de instância com tipo de argumento inválido falha na compilação', async () => {
@@ -1075,7 +1075,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 'var p = Pessoa("Ada")',
                 'escreva(p.falarCom(1))',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 6 });
     });
 
     it('Reatribuição de campo com tipo incompatível falha na compilação', async () => {
@@ -1088,7 +1088,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 '  quebrar(): vazio { isto.nome = 1 }',
                 '}',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 3 });
     });
 
     it('Classe sem construtor explícito gera construtor padrão', async () => {
@@ -1180,6 +1180,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             ])
         ).rejects.toMatchObject({
             name: 'ErroCompilador',
+            linha: 2,
             message: "Método 'B.f' sobrescreve 'A.f' com outra assinatura, o que ainda não é suportado.",
         });
     });
@@ -1195,6 +1196,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             ])
         ).rejects.toMatchObject({
             name: 'ErroCompilador',
+            linha: 4,
             message: "Argumento 1 da função 'f' deve ser 'A', mas recebeu 'B'.",
         });
     });
@@ -1212,7 +1214,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 '  valorBase(): inteiro { retorna super(1).valor() }',
                 '}',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 6 });
     });
 
     it('Herança com construtor da base com parâmetros falha nesta fase', async () => {
@@ -1225,7 +1227,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 '}',
                 'classe Derivada herda Base {}',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 4 });
     });
 
     it('Implementação de interface ainda não é suportada', async () => {
@@ -1236,7 +1238,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 'interface ITeste {}',
                 'classe Pessoa implementa ITeste {}',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
     it('Classe abstrata ainda não é suportada', async () => {
@@ -1246,7 +1248,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             compilador.compilar([
                 'classe abstrata Pessoa {}',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 1 });
     });
 
     it('Classe estatica ainda não é suportada', async () => {
@@ -1256,7 +1258,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             compilador.compilar([
                 'classe estatica Util {}',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 1 });
     });
 
     it('Nao lógico inverte condição booleana', async () => {
@@ -1320,14 +1322,22 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         async (intervalo) => {
             const compilador = new CompiladorDotnet();
             await expect(compilador.compilar(['var v = [1, 2, 3]', `var recorte = v${intervalo}`]))
-                .rejects.toThrow('Índice de intervalo deve ser inteiro.');
+                .rejects.toMatchObject({
+                    name: 'ErroCompilador',
+                    linha: 2,
+                    message: 'Índice de intervalo deve ser inteiro.',
+                });
         }
     );
 
     it('Intervalo com passo explícito falha na compilação', async () => {
         const compilador = new CompiladorDotnet();
         await expect(compilador.compilar(['var v = [1, 2, 3]', 'var recorte = v[0:3:2]']))
-            .rejects.toThrow('Intervalo com passo ainda não é suportado.');
+            .rejects.toMatchObject({
+                name: 'ErroCompilador',
+                linha: 2,
+                message: 'Intervalo com passo ainda não é suportado.',
+            });
     });
 
     it('Intervalo em vetor de texto compila com tipo correto', async () => {
@@ -1351,7 +1361,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 'var t = (1, 2, 3, 4, 5)',
                 'var intervalo = t[1:3]',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
     it('Intervalo não suportado para dicionários falha na compilação', async () => {
@@ -1362,7 +1372,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 'var mapa = { 1: "a", 2: "b" }',
                 'var intervalo = mapa[1:2]',
             ])
-        ).rejects.toThrow(ErroCompilador);
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
     it('Intervalo em vetor numérico misto funciona com promoção', async () => {
@@ -1467,9 +1477,11 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     });
 
     it('Incremento de texto falha na compilação', async () => {
-        await expect(new CompiladorDotnet().compilar(['var t = "a"', 't++'])).rejects.toThrow(
-            "Operador '++' requer variável numérica, mas 't' é 'texto'."
-        );
+        await expect(new CompiladorDotnet().compilar(['var t = "a"', 't++'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Operador '++' requer variável numérica, mas 't' é 'texto'.",
+        });
     });
 
     it('Atribuição composta em variável reaproveita a atribuição simples', async () => {
@@ -1500,6 +1512,28 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(composta).toBe(simples);
+    });
+
+    it.each([
+        [
+            'no corpo de função',
+            ['funcao f(): inteiro {', '    var a = 1', '    retorna a * "x"', '}'],
+            3,
+            "Operador '*' requer operandos numéricos, mas recebeu 'inteiro' e 'texto'.",
+        ],
+        [
+            'em método de classe',
+            ['escreva(1)', 'classe A {', '  m(): vazio {', '    escreva(isto.z)', '  }', '}'],
+            4,
+            "Propriedade 'z' não definida na classe 'A'.",
+        ],
+        ['em construto sem suporte', ['escreva(1)', 'var n = nulo'], 2, 'Não foi possível deduzir o tipo do literal.'],
+    ])('Erro do gerador %s sai com a linha do construto', async (_onde, codigo, linha, mensagem) => {
+        await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha,
+            message: mensagem,
+        });
     });
 
     it('Atribuição usada como valor duplica o valor antes de guardar', async () => {
@@ -1545,15 +1579,19 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     });
 
     it('Outras atribuições compostas em texto falham na compilação', async () => {
-        await expect(new CompiladorDotnet().compilar(['var t = "a"', 't *= "b"'])).rejects.toThrow(
-            "Operador '*=' não pode ser aplicado a um texto."
-        );
+        await expect(new CompiladorDotnet().compilar(['var t = "a"', 't *= "b"'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Operador '*=' não pode ser aplicado a um texto.",
+        });
     });
 
     it('Divisão composta em variável inteira falha na compilação', async () => {
-        await expect(new CompiladorDotnet().compilar(['var x = 7', 'x /= 2'])).rejects.toThrow(
-            "Não pode atribuir valor do tipo 'numero' à variável 'x' do tipo 'inteiro'."
-        );
+        await expect(new CompiladorDotnet().compilar(['var x = 7', 'x /= 2'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Não pode atribuir valor do tipo 'numero' à variável 'x' do tipo 'inteiro'.",
+        });
     });
 
     it('Var numero com valor inteiro converte para float64', async () => {
@@ -1600,7 +1638,11 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     it('Constante de topo não aceita atribuição dentro de função', async () => {
         await expect(
             new CompiladorDotnet().compilar(['const a = 1', 'funcao f(): vazio { a = 2 }'])
-        ).rejects.toThrow("Constante 'a' não pode receber novos valores.");
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Constante 'a' não pode receber novos valores.",
+        });
     });
 
     it('Elemento de vetor constante pode ser alterado', async () => {
@@ -1692,9 +1734,11 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
     it('Para cada em número falha na compilação', async () => {
         // Com uma variável numérica, o próprio parser de Delégua recusa o laço.
-        await expect(new CompiladorDotnet().compilar(['funcao n(): inteiro { retorna 3 }', 'para cada k em n() { }'])).rejects.toThrow(
-            "'para cada' suportado apenas em vetores e textos nesta fase do compilador, mas recebeu 'inteiro'."
-        );
+        await expect(new CompiladorDotnet().compilar(['funcao n(): inteiro { retorna 3 }', 'para cada k em n() { }'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "'para cada' suportado apenas em vetores e textos nesta fase do compilador, mas recebeu 'inteiro'.",
+        });
     });
 
     it('Ternário salta para o senão e junta os ramos com um valor na pilha', async () => {
@@ -1733,7 +1777,11 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     it('Ternário com ramos vazios falha na compilação', async () => {
         await expect(
             new CompiladorDotnet().compilar(['funcao f(): vazio { }', 'verdadeiro ? f() : f()'])
-        ).rejects.toThrow("Os ramos do operador ternário têm tipos incompatíveis: 'vazio' e 'vazio'.");
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Os ramos do operador ternário têm tipos incompatíveis: 'vazio' e 'vazio'.",
+        });
     });
 
     it('Vetor vazio tipado cria a lista do tipo declarado', async () => {
@@ -1773,9 +1821,11 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     });
 
     it('Vetor vazio onde se espera um não vetor falha na compilação', async () => {
-        await expect(new CompiladorDotnet().compilar(['var x: inteiro = []'])).rejects.toThrow(
-            'Vetor vazio requer um tipo conhecido nesta fase do compilador'
-        );
+        await expect(new CompiladorDotnet().compilar(['var x: inteiro = []'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 1,
+            message: 'Vetor vazio requer um tipo conhecido nesta fase do compilador, como em `var v: inteiro[] = []`.',
+        });
     });
 
     it.each([
@@ -1793,9 +1843,11 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
     it('Comparação de ordem entre texto e número falha na compilação', async () => {
         // Com um literal numérico, o próprio parser de Delégua recusa a comparação.
-        await expect(new CompiladorDotnet().compilar(['funcao n(): inteiro { retorna 1 }', 'escreva("a" < n())'])).rejects.toThrow(
-            "Comparação '<' não implementada para 'texto' e 'inteiro'."
-        );
+        await expect(new CompiladorDotnet().compilar(['funcao n(): inteiro { retorna 1 }', 'escreva("a" < n())'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Comparação '<' não implementada para 'texto' e 'inteiro'.",
+        });
     });
 
     it('Índice em texto soma o tamanho quando negativo e usa Substring', async () => {
@@ -1816,9 +1868,11 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     });
 
     it('Atribuição por índice em texto falha na compilação', async () => {
-        await expect(new CompiladorDotnet().compilar(['var s = "abc"', 's[0] = "x"'])).rejects.toThrow(
-            'Atribuição por índice suportada apenas para vetores, tuplas e dicionários nesta fase do compilador.'
-        );
+        await expect(new CompiladorDotnet().compilar(['var s = "abc"', 's[0] = "x"'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: 'Atribuição por índice suportada apenas para vetores, tuplas e dicionários nesta fase do compilador.',
+        });
     });
 
     it('Texto() de lógico escreve true e false como o interpretador', async () => {

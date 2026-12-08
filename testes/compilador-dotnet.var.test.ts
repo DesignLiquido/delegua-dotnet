@@ -65,7 +65,7 @@ describe('CompiladorDotnet - Var', () => {
         const compilador = new CompiladorDotnet();
         await expect(
             compilador.compilar(['escolha (1) { caso 1: var z = 3 }', 'escreva(z)'])
-        ).rejects.toMatchObject({ name: 'ErroCompilador' });
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2, message: "Variável 'z' não declarada." });
     });
 
     it('Var de topo usada em função vira campo estático', async () => {

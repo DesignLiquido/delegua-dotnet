@@ -58,9 +58,11 @@ describe('CompiladorDotnet - Aritmética', () => {
     });
 
     it('Potência não pode ser usada como índice de vetor', async () => {
-        await expect(new CompiladorDotnet().compilar(['var v = [1, 2]', 'escreva(v[2 ** 0])'])).rejects.toThrow(
-            'Índice de vetor deve ser inteiro nesta fase do compilador.'
-        );
+        await expect(new CompiladorDotnet().compilar(['var v = [1, 2]', 'escreva(v[2 ** 0])'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: 'Índice de vetor deve ser inteiro nesta fase do compilador.',
+        });
     });
 
     it('Divisão inteira entre inteiros arredonda para baixo sem passar por float64', async () => {
@@ -101,5 +103,6 @@ describe('CompiladorDotnet - Aritmética', () => {
         const erro = await new CompiladorDotnet().compilar(['var v = [1, 2]', 'escreva(v[1.0])']).catch((e) => e);
         expect(erro).toBeInstanceOf(ErroCompilador);
         expect(erro.message).toBe('Índice de vetor deve ser inteiro nesta fase do compilador.');
+        expect(erro.linha).toBe(2);
     });
 });

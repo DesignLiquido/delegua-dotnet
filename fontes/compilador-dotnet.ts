@@ -134,6 +134,19 @@ const OPERADORES_COMPOSTOS: Record<string, string> = {
 // classe, elemento de vetor de vetores).
 const METODOS_VETOR = new Set(['adicionar', 'inclui', 'ordenar', 'juntar', 'removerUltimo', 'removerÚltimo']);
 
+/**
+ * Dá a um `ErroCompilador` sem linha a linha do nó em que ele nasceu. Os construtos
+ * criados pelo próprio compilador (como em `desdobrarAtribuicao`) herdam a linha do
+ * original; nós sem linha válida não mudam o erro.
+ */
+function anotarLinha(erro: unknown, no: any): unknown {
+    const linha = Number(no?.linha);
+    if (erro instanceof ErroCompilador && erro.linha === undefined && Number.isInteger(linha) && linha > 0) {
+        erro.linha = linha;
+    }
+    return erro;
+}
+
 // O interpretador dá `nulo` para `var w = v[0] = 1`; o compilador recusa.
 const ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR =
     'Atribuição por índice não pode ser usada como valor nesta fase do compilador.';
@@ -213,6 +226,37 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         super();
         this.lexador = new Lexador();
         this.avaliadorSintatico = new AvaliadorSintaticoDotnet();
+        this.anotarLinhaNosVisitantes();
+    }
+
+    /**
+     * Envolve cada `visitar...` (os deste compilador e os não implementados da base) para
+     * que um `ErroCompilador` sem linha receba a linha do nó visitado. Como o nó mais
+     * interno é o primeiro a capturar o erro, a linha é a do construto em que ele nasceu.
+     * `resolverTipoConstruto` faz o mesmo para erros de inferência de tipo.
+     */
+    private anotarLinhaNosVisitantes(): void {
+        const nomes = new Set<string>();
+        for (let prototipo = Object.getPrototypeOf(this); prototipo && prototipo !== Object.prototype; prototipo = Object.getPrototypeOf(prototipo)) {
+            for (const nome of Object.getOwnPropertyNames(prototipo)) {
+                if (nome.startsWith('visitar')) nomes.add(nome);
+            }
+        }
+
+        for (const nome of nomes) {
+            const original = (this as any)[nome];
+            if (typeof original !== 'function') continue;
+            (this as any)[nome] = (no: any, ...argumentos: any[]) => {
+                try {
+                    const resultado = original.call(this, no, ...argumentos);
+                    return resultado instanceof Promise
+                        ? resultado.catch((erro: unknown) => { throw anotarLinha(erro, no); })
+                        : resultado;
+                } catch (erro) {
+                    throw anotarLinha(erro, no);
+                }
+            };
+        }
     }
 
     async compilar(codigo: string[]): Promise<string> {
@@ -238,12 +282,16 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         const declaracoes = await this.analisarCodigo(codigo);
 
         for (const declaracao of declaracoes) {
-            if (declaracao instanceof Classe) {
-                this.registrarClasse(declaracao);
-            }
+            try {
+                if (declaracao instanceof Classe) {
+                    this.registrarClasse(declaracao);
+                }
 
-            if (declaracao instanceof FuncaoDeclaracao) {
-                this.registrarAssinaturaFuncao(declaracao);
+                if (declaracao instanceof FuncaoDeclaracao) {
+                    this.registrarAssinaturaFuncao(declaracao);
+                }
+            } catch (erro) {
+                throw anotarLinha(erro, declaracao);
             }
         }
 
@@ -1195,6 +1243,14 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     private resolverTipoConstruto(construto: any): string {
+        try {
+            return this.inferirTipoConstruto(construto);
+        } catch (erro) {
+            throw anotarLinha(erro, construto);
+        }
+    }
+
+    private inferirTipoConstruto(construto: any): string {
         if (construto instanceof AtribuicaoPorIndice) {
             throw new ErroCompilador(ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, construto.linha);
         }
