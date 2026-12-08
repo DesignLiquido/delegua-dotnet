@@ -27,16 +27,18 @@ Erros léxicos e sintáticos interrompem a compilação antes da geração do `.
 
 | Recurso | Emissão de CIL |
 | --- | --- |
-| Variáveis e expressões | `var`, atribuição, aritmética básica, comparações, `e`, `ou`, `não` e `escreva` com formatação. |
+| Variáveis e expressões | `var`, inclusive tipada sem valor inicial, atribuição, aritmética básica, comparações, `e`, `ou`, `não` e `escreva` com formatação. Blocos, casos de `escolha` e blocos de `tente` têm escopo próprio. |
 | Controle de fluxo | `se` / `senão`, `enquanto`, `para`, `escolha`, `continua` e `sustar`. |
-| Funções | Funções com parâmetros tipados, chamadas, retornos e recursão. |
+| Funções | Funções com parâmetros tipados, chamadas, retornos e recursão. Funções e métodos leem e alteram as variáveis de topo. |
 | Vetores e tuplas | Literais, leitura e atribuição por índice e `tamanho()`. Vetores também aceitam `adicionar()`, `valores()` e intervalos como `v[1:3]`, `v[:3]`, `v[1:]` e `v[:]`. |
 | Dicionários | Literais com chaves e valores primitivos, leitura e atribuição por chave, `tamanho()`, `chaves()` e `valores()`. |
-| Texto | Métodos como `tamanho()`, `aparar()`, `substituir()`, `dividir()`, `encontrar()` e `maiusculo()`. |
-| Exceções | `tente` com `pegue` sem parâmetro ou `finalmente`, e `falhar` com mensagem de texto. |
-| Classes | Campos, métodos de instância, `isto`, construtores explícitos ou padrão, herança simples e `super`. |
+| Texto | Concatenação com `+`, interpolação com `${expressão}` e métodos como `tamanho()`, `aparar()`, `substituir()`, `dividir()`, `encontrar()` e `maiusculo()`. |
+| Exceções | `tente` com `pegue` sem parâmetro, `finalmente` ou os dois, e `falhar` com mensagem de texto. |
+| Classes | Campos, métodos de instância, `isto`, construtores explícitos ou padrão, herança simples, `super` e polimorfismo: uma instância de subclasse pode ser usada onde se espera a classe base, e a sobrescrita é executada. |
 
-Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= início <= fim <= tamanho`. O limite final é exclusivo. Na herança, o construtor da classe base precisa ser sem parâmetros.
+Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= início <= fim <= tamanho`. O limite final é exclusivo. Na herança, o construtor da classe base precisa ser sem parâmetros, e uma sobrescrita precisa ter a mesma assinatura do método da base.
+
+`escreva`, a concatenação e a interpolação convertem valores para texto como o interpretador de Delégua: lógicos aparecem como `verdadeiro` e `falso`, e números usam ponto decimal em qualquer cultura. Com a saída redirecionada para um arquivo ou outro programa, o executável escreve em UTF-8.
 
 ### Limitações conhecidas
 
@@ -71,7 +73,7 @@ yarn testes-unitarios
 
 Os testes unitários verificam o CIL gerado e os erros de compilação. Eles precisam apenas das dependências Node.js do projeto.
 
-Os testes de integração conferem a saída de programas com intervalos de vetores, funções globais, recursão e dicionários após montar e executar o CIL no .NET. Para incluí-los na suíte, defina `ILASM` com o caminho do montador. O exemplo abaixo usa PowerShell.
+Os testes de integração montam e executam o CIL no .NET. A maioria compara a saída do executável com a do interpretador de Delégua para o mesmo programa. Para incluí-los na suíte, defina `ILASM` com o caminho do montador; o `ilasm.exe` do .NET Framework, em `C:\Windows\Microsoft.NET\Framework64\v4.0.30319`, também serve. O exemplo abaixo usa PowerShell.
 
 ```powershell
 $env:ILASM = 'C:\caminho\para\ilasm.exe'
