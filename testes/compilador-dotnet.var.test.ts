@@ -68,6 +68,33 @@ describe('CompiladorDotnet - Var', () => {
         ).rejects.toMatchObject({ name: 'ErroCompilador' });
     });
 
+    it('Var de topo usada em função vira campo estático', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar([
+            'var x = 1',
+            'var y = 2',
+            'funcao f(): inteiro { retorna x }',
+            'escreva(y)',
+        ]);
+
+        expect(resultado).toContain(".field public static int32 'global_x'");
+        expect(resultado).toContain("stsfld int32 'global_x'");
+        expect(resultado).toContain("ldsfld int32 'global_x'");
+        expect(resultado).not.toContain("'global_y'");
+        expect(resultado).toContain('.locals init (int32 V_0)');
+    });
+
+    it('Var de bloco com o nome de uma variável usada em função continua local', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar([
+            'se (verdadeiro) { var x = 1 }',
+            'funcao f(x: inteiro): inteiro { retorna x }',
+        ]);
+
+        expect(resultado).not.toContain('.field');
+        expect(resultado).toContain('.locals init (int32 V_0)');
+    });
+
     it('Leitura de variável em escreva', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar(['var x = 10', 'escreva(x)']);

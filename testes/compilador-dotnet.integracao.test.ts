@@ -319,6 +319,56 @@ const casosComparadosComInterpretador: [string, string[]][] = [
         ['var x = 1', 'funcao f(): inteiro { var x = 2', ' retorna x }', 'escreva(f())', 'escreva(x)'],
     ],
     [
+        'Função lê o valor atual de uma variável de topo',
+        ['var x = 1', 'funcao f(): vazio { escreva(x) }', 'f()', 'x = 5', 'f()'],
+    ],
+    [
+        'Função altera uma variável de topo',
+        [
+            'var contador = 0',
+            'funcao incrementar(): vazio { contador = contador + 1 }',
+            'incrementar()',
+            'incrementar()',
+            'escreva(contador)',
+        ],
+    ],
+    [
+        'Método de classe usa variáveis de topo de vários tipos',
+        [
+            'var prefixo = "Sr. "',
+            'var taxa = 1.5',
+            'var nomes = ["Ada", "Alan"]',
+            'classe Saudacao { ola(i: inteiro): texto { retorna prefixo + nomes[i] + " " + taxa } }',
+            'escreva(Saudacao().ola(1))',
+        ],
+    ],
+    [
+        'Parâmetro e var local de função sombreiam a variável de topo',
+        [
+            'var x = 1',
+            'var y = 10',
+            'funcao f(x: inteiro): inteiro { var y = 20', ' retorna x + y }',
+            'escreva(f(5))',
+            'escreva(x)',
+            'escreva(y)',
+        ],
+    ],
+    [
+        'Variável de topo lida de chave ausente continua escrevendo nulo em função',
+        [
+            'var numeros = { "a": 1 }',
+            'var leitura = numeros["b"]',
+            'funcao mostrar(): vazio { escreva(leitura) }',
+            'mostrar()',
+            'leitura = numeros["a"]',
+            'mostrar()',
+        ],
+    ],
+    [
+        'Função vê a última redeclaração da variável de topo',
+        ['var x = 1', 'var x = 2', 'funcao f(): inteiro { retorna x }', 'escreva(f())'],
+    ],
+    [
         'Escreva números e lógicos como o interpretador',
         [
             'escreva(verdadeiro)',

@@ -47,7 +47,9 @@ interface VariavelLocal {
     indice: number;
     tipoCil: string;
     tipoDelegua: string;
-    armazenamento: 'argumento' | 'local';
+    armazenamento: 'argumento' | 'local' | 'global';
+    // Nome do campo estático, para armazenamento global.
+    nomeCampo?: string;
     presenca?: VariavelLocal;
 }
 
@@ -161,6 +163,12 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     private funcaoAtual: FuncaoCompilada | null;
     private classeAtual: ClasseCompilada | null;
     private metodoClasseAtual: MetodoClasseCompilado | null;
+    // `var` de topo que viram campos estáticos (ver `marcarVariaveisGlobais`).
+    private declaracoesGlobais: Set<Var>;
+    // Variáveis globais visíveis por nome no início de funções e métodos.
+    private globais: Map<string, VariavelLocal>;
+    // Todos os campos estáticos do módulo, na ordem de criação.
+    private camposGlobais: VariavelLocal[];
 
     constructor() {
         super();
@@ -184,6 +192,9 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         this.funcaoAtual = null;
         this.classeAtual = null;
         this.metodoClasseAtual = null;
+        this.declaracoesGlobais = new Set();
+        this.globais = new Map();
+        this.camposGlobais = [];
 
         const declaracoes = await this.analisarCodigo(codigo);
 
@@ -197,7 +208,16 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             }
         }
 
-        for (const declaracao of declaracoes) {
+        this.marcarVariaveisGlobais(declaracoes);
+
+        // Funções e classes são compiladas depois do código de topo, quando todas as
+        // variáveis globais e seus tipos já estão registrados.
+        const ehFuncaoOuClasse = (declaracao: Declaracao) =>
+            declaracao instanceof FuncaoDeclaracao || declaracao instanceof Classe;
+        for (const declaracao of declaracoes.filter((declaracao) => !ehFuncaoOuClasse(declaracao))) {
+            await declaracao.aceitar(this as any);
+        }
+        for (const declaracao of declaracoes.filter(ehFuncaoOuClasse)) {
             await declaracao.aceitar(this as any);
         }
 
@@ -252,10 +272,13 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             ? PROLOGO_SAIDA_UTF8.map((instrucao) => `    ${instrucao}\n`).join('')
             : '';
 
+        const campos = this.camposGlobais.map((campo) => `.field public static ${campo.tipoCil} ${campo.nomeCampo}\n`).join('');
+
         return (
             `.assembly extern mscorlib {}\n` +
             `.assembly Programa {}\n` +
             `.module programa.exe\n\n` +
+            (campos ? `${campos}\n` : '') +
             `.method public static void Main() cil managed\n` +
             `{\n` +
             `    .entrypoint\n` +
@@ -509,10 +532,20 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     private emitirCarregamentoVariavel(local: VariavelLocal): void {
+        if (local.armazenamento === 'global') {
+            this.instrucoes.push(`ldsfld ${local.tipoCil} ${local.nomeCampo}`);
+            return;
+        }
+
         this.instrucoes.push(`${local.armazenamento === 'argumento' ? 'ldarg' : 'ldloc'} ${local.indice}`);
     }
 
     private emitirArmazenamentoVariavel(local: VariavelLocal): void {
+        if (local.armazenamento === 'global') {
+            this.instrucoes.push(`stsfld ${local.tipoCil} ${local.nomeCampo}`);
+            return;
+        }
+
         this.instrucoes.push(`${local.armazenamento === 'argumento' ? 'starg' : 'stloc'} ${local.indice}`);
     }
 
@@ -1469,10 +1502,13 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             ? this.normalizarTipo(declaracao.tipo)
             : this.resolverTipoConstruto(declaracao.inicializador);
 
+        const global = this.declaracoesGlobais.has(declaracao);
         const opcional = await this.emitirLeituraOpcional(declaracao.inicializador);
         let presenca: VariavelLocal | undefined;
         if (opcional) {
-            presenca = this.reservarLocalTemporario('logico');
+            presenca = global
+                ? this.criarCampoGlobal(`${declaracao.simbolo.lexema}_presente`, 'logico')
+                : this.reservarLocalTemporario('logico');
             this.emitirArmazenamentoVariavel(presenca);
             this.emitirCarregamentoVariavel(opcional);
             if (tipoDelegua === 'numero' && opcional.tipoDelegua === 'inteiro') {
@@ -1482,14 +1518,87 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             await declaracao.inicializador.aceitar(this as any);
         }
 
-        const indice = this.proximoIndiceLocal++;
-        const tipoCil = this.mapearTipoCil(tipoDelegua);
-        const local = { indice, tipoCil, tipoDelegua, armazenamento: 'local' as const, presenca };
-        this.declararLocal(declaracao.simbolo.lexema, local);
-        this.emitirArmazenamentoVariavel(local);
+        const variavel = this.declararVariavel(declaracao, tipoDelegua);
+        variavel.presenca = presenca;
+        this.emitirArmazenamentoVariavel(variavel);
     }
 
-    // O `.locals init` zera o local; ele começa com o valor padrão do tipo no .NET.
+    /**
+     * Declara a variável de uma `var`. As de topo usadas dentro de funções ou métodos
+     * viram campos estáticos do módulo, para que esses corpos as enxerguem; as demais
+     * são locais do método em compilação.
+     */
+    private declararVariavel(declaracao: Var, tipoDelegua: string): VariavelLocal {
+        const nome = declaracao.simbolo.lexema;
+        if (this.declaracoesGlobais.has(declaracao)) {
+            const variavel = this.criarCampoGlobal(nome, tipoDelegua);
+            this.globais.set(nome, variavel);
+            this.variaveis.set(nome, variavel);
+            return variavel;
+        }
+
+        const local: VariavelLocal = {
+            indice: this.proximoIndiceLocal++,
+            tipoCil: this.mapearTipoCil(tipoDelegua),
+            tipoDelegua,
+            armazenamento: 'local',
+        };
+        this.declararLocal(nome, local);
+        return local;
+    }
+
+    // Cria um campo estático com nome único; uma redeclaração ganha um campo novo.
+    private criarCampoGlobal(nome: string, tipoDelegua: string): VariavelLocal {
+        const nomesUsados = new Set(this.camposGlobais.map((campo) => campo.nomeCampo));
+        let nomeCampo = `'global_${nome}'`;
+        for (let sufixo = 2; nomesUsados.has(nomeCampo); sufixo++) {
+            nomeCampo = `'global_${nome}_${sufixo}'`;
+        }
+
+        const campo: VariavelLocal = {
+            indice: -1,
+            tipoCil: this.mapearTipoCil(tipoDelegua),
+            tipoDelegua,
+            armazenamento: 'global',
+            nomeCampo,
+        };
+        this.camposGlobais.push(campo);
+        return campo;
+    }
+
+    /**
+     * Escolhe as `var` de topo que precisam virar campos estáticos: as que têm o nome
+     * de alguma variável lida ou atribuída dentro de uma função ou método.
+     */
+    private marcarVariaveisGlobais(declaracoes: Declaracao[]): void {
+        const nomesUsadosEmCorpos = new Set<string>();
+        const visitados = new Set<any>();
+        const coletar = (no: any): void => {
+            if (!no || typeof no !== 'object' || visitados.has(no)) return;
+            visitados.add(no);
+            if (no instanceof Variavel) {
+                nomesUsadosEmCorpos.add(no.simbolo.lexema);
+            }
+            for (const valor of Object.values(no)) {
+                coletar(valor);
+            }
+        };
+
+        for (const declaracao of declaracoes) {
+            if (declaracao instanceof FuncaoDeclaracao || declaracao instanceof Classe) {
+                coletar(declaracao);
+            }
+        }
+
+        for (const declaracao of declaracoes) {
+            if (declaracao instanceof Var && nomesUsadosEmCorpos.has(declaracao.simbolo.lexema)) {
+                this.declaracoesGlobais.add(declaracao);
+            }
+        }
+    }
+
+    // O `.locals init` zera o local, e o campo estático também começa zerado:
+    // a variável começa com o valor padrão do tipo no .NET.
     private declararVariavelSemValor(declaracao: Var): void {
         const nome = declaracao.simbolo.lexema;
         const tipoDelegua = declaracao.tipoExplicito ? this.normalizarTipo(declaracao.tipo) : 'qualquer';
@@ -1500,13 +1609,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             );
         }
 
-        const local = {
-            indice: this.proximoIndiceLocal++,
-            tipoCil: this.mapearTipoCil(tipoDelegua),
-            tipoDelegua,
-            armazenamento: 'local' as const,
-        };
-        this.declararLocal(nome, local);
+        this.declararVariavel(declaracao, tipoDelegua);
     }
 
     /**
@@ -3287,7 +3390,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
         const estadoAnterior = this.capturarEstadoCompilacao();
         this.instrucoes = [];
-        this.variaveis = new Map();
+        this.variaveis = new Map(this.globais);
         this.locaisDeclarados = [];
         this.locaisTemporarios = [];
         this.proximoIndiceLocal = 0;
@@ -3447,7 +3550,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
         const estadoAnterior = this.capturarEstadoCompilacao();
         this.instrucoes = [];
-        this.variaveis = new Map();
+        this.variaveis = new Map(this.globais);
         this.locaisDeclarados = [];
         this.locaisTemporarios = [];
         this.proximoIndiceLocal = 0;
