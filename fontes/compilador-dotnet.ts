@@ -1556,18 +1556,39 @@ ${metodo.corpo}`).join('') +
         this.emitirRetorno(escopoRetorno.tipoRetornoDelegua);
     }
 
+    /**
+     * `falhar valor`. Como no interpretador, a mensagem do erro é o texto que `escreva`
+     * mostraria para o valor (`falhar 42` dá `42`; `falhar nulo`, `nulo`; um vetor,
+     * `[1, 2]`). O erro de um `pegue` é lançado de novo como está (`falhar erro`); se for
+     * nulo, vira um erro com a mensagem `nulo`. Objetos de classe não são suportados: no
+     * interpretador, o próprio objeto passa a ser o erro capturado.
+     */
     async visitarExpressaoFalhar(expressao: Falhar | any): Promise<any> {
         if (!expressao.explicacao) {
-            throw new ErroCompilador("'falhar' requer uma explicação de texto nesta fase do compilador.");
+            throw new ErroCompilador("'falhar' requer uma explicação nesta fase do compilador.");
         }
 
-        const explicacao = expressao.explicacao.expressao || expressao.explicacao;
+        const explicacao = expressao.explicacao;
         const tipoExplicacao = this.resolverTipoConstruto(explicacao);
-        if (tipoExplicacao !== 'texto') {
-            throw new ErroCompilador("'falhar' requer explicação do tipo texto nesta fase do compilador.");
+        if (tipoExplicacao === TIPO_EXCECAO) {
+            await explicacao.aceitar(this as any);
+            if (this.podeSerNulo(explicacao)) {
+                const presente = this.gerarRotulo();
+                this.instrucoes.push('dup', `brtrue ${presente}`, 'pop', 'ldstr "nulo"');
+                this.instrucoes.push('newobj instance void [mscorlib]System.Exception::.ctor(string)');
+                this.emitirRotulo(presente);
+            }
+            this.instrucoes.push('throw');
+            return;
         }
 
-        await explicacao.aceitar(this as any);
+        if (this.classes.has(tipoExplicacao)) {
+            throw new ErroCompilador(
+                `'falhar' com objeto da classe '${tipoExplicacao}' ainda não é suportado neste compilador.`
+            );
+        }
+
+        await this.emitirArgumentoDeEscritaComoTexto(explicacao);
         this.instrucoes.push('newobj instance void [mscorlib]System.Exception::.ctor(string)');
         this.instrucoes.push('throw');
     }

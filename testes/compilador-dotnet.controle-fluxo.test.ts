@@ -1294,14 +1294,31 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(corpo).not.toContain('terminou sem retornar');
     });
 
-    it('Falhar com explicação não-texto falha na compilação', async () => {
-        const compilador = new CompiladorDotnet();
+    it('Falhar com valor que não é texto usa o texto de escreva como mensagem', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['falhar(1)', 'falhar [verdadeiro]']);
 
+        expect(resultado).toMatch(
+            /ldc\.i4 1\s+box int32\s+call class \[mscorlib\]System\.Globalization\.CultureInfo \[mscorlib\]System\.Globalization\.CultureInfo::get_InvariantCulture\(\)\s+call string \[mscorlib\]System\.Convert::ToString\(object, class \[mscorlib\]System\.IFormatProvider\)\s+newobj instance void \[mscorlib\]System\.Exception::\.ctor\(string\)\s+throw/
+        );
+        expect(resultado).toMatch(/call string 'texto_de_colecao_0'\(class \[mscorlib\]System\.Collections\.Generic\.List`1<bool>\)\s+newobj instance void \[mscorlib\]System\.Exception::\.ctor\(string\)\s+throw/);
+    });
+
+    it('Falhar com o erro de pegue lança a mesma exceção, ou nulo se ela for nula', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['tente { falhar "a" } pegue erro { falhar erro }']);
+
+        expect(resultado).toMatch(
+            /stloc 0\s+ldloc 0\s+dup\s+brtrue IL_0001\s+pop\s+ldstr "nulo"\s+newobj instance void \[mscorlib\]System\.Exception::\.ctor\(string\)\s+IL_0001:\s+throw/
+        );
+    });
+
+    it('Falhar com objeto de classe falha na compilação', async () => {
         await expect(
-            compilador.compilar([
-                'falhar(1)',
-            ])
-        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 1 });
+            new CompiladorDotnet().compilar(['classe P { }', 'var p = P()', 'falhar p'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 3,
+            message: "'falhar' com objeto da classe 'P' ainda não é suportado neste compilador.",
+        });
     });
 
     it('Classe com construtor e método de instância compila', async () => {

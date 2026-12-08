@@ -2695,6 +2695,47 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             '}',
         ],
     ],
+    [
+        'Falhar com valor que não é texto usa o texto de escreva como mensagem',
+        [
+            'funcao lancar(k: inteiro) {',
+            '    var n: inteiro = nulo',
+            '    var t: texto = nulo',
+            '    var r = 2.5',
+            '    se (k == 0) { falhar 42 }',
+            '    se (k == 1) { falhar r * 2 }',
+            '    se (k == 2) { falhar verdadeiro }',
+            '    se (k == 3) { falhar nulo }',
+            '    se (k == 4) { falhar n }',
+            '    se (k == 5) { falhar t }',
+            '    se (k == 6) { falhar [1, 2] }',
+            '    se (k == 7) { falhar {"a": verdadeiro, "b": falso} }',
+            '    se (k == 8) { falhar (1, 2.5) }',
+            '    se (k == 9) { falhar ["x", "y"] }',
+            '    n = 7',
+            '    falhar n',
+            '}',
+            'para (var i = 0; i <= 10; i++) {',
+            '    tente {',
+            '        lancar(i)',
+            '    } pegue erro {',
+            '        escreva(erro.mensagem)',
+            '        escreva(erro.mensagem + "!")',
+            '        escreva(erro)',
+            '    }',
+            '}',
+            'tente {',
+            '    tente {',
+            '        falhar 5',
+            '    } pegue erro {',
+            '        falhar erro',
+            '    }',
+            '} pegue externo {',
+            '    escreva("externo", externo.mensagem)',
+            '    escreva("${externo}")',
+            '}',
+        ],
+    ],
 ];
 
 // A exceção não tratada é escrita pelo runtime na página de código do console, por isso
@@ -2712,6 +2753,24 @@ testarComIlasm('Índice fora do limite encerra o programa com a mensagem do inte
 
         const erro = await executar(codigo).catch((e) => e);
         expect(String(erro.stderr)).toContain(mensagem.slice(1));
+    }
+});
+
+testarComIlasm('Falhar sem tratamento encerra o programa com o texto do valor', async () => {
+    const casos: [string[], string][] = [
+        [['falhar 42'], '42'],
+        [['falhar [1, 2.5]'], '[1, 2.5]'],
+        [['tente { falhar verdadeiro } pegue erro { falhar erro }'], 'verdadeiro'],
+    ];
+
+    for (const [codigo, mensagem] of casos) {
+        // O erro de `falhar` guarda o objeto `Excecao`, circular para o `JSON.stringify` de `interpretar`.
+        const analisado = await new AvaliadorSintatico().analisar(new Lexador().mapear(codigo, -1), -1);
+        const resultado = await new Interpretador(process.cwd(), false, (): void => undefined).interpretar(analisado.declaracoes, true);
+        expect(resultado.erros.map((erro: any) => erro.erroInterno?.mensagem ?? erro.mensagem)).toEqual([mensagem]);
+
+        const erro = await executar(codigo).catch((e) => e);
+        expect(String(erro.stderr)).toContain(`System.Exception: ${mensagem}`);
     }
 });
 

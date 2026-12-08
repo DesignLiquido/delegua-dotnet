@@ -232,7 +232,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
     }
 
     // Empilha o texto de um argumento de `escreva`, com `nulo` para chave ausente.
-    private async emitirArgumentoDeEscritaComoTexto(argumento: any): Promise<void> {
+    protected async emitirArgumentoDeEscritaComoTexto(argumento: any): Promise<void> {
         const opcional = await this.emitirLeituraOpcional(argumento);
         if (!opcional) {
             const tipo: string = await argumento.aceitar(this as any);
