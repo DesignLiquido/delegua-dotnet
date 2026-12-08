@@ -1468,12 +1468,61 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('starg 0');
     });
 
-    it('Incremento em elemento de vetor falha na compilação com a linha', async () => {
-        const erro = await new CompiladorDotnet().compilar(['var v = [1]', '++v[0]']).catch((e) => e);
+    it('Incremento pós-fixo em elemento de vetor guarda o valor antigo e grava o novo', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1]', 'v[0]++']);
 
-        expect(erro).toBeInstanceOf(ErroCompilador);
-        expect(erro.message).toBe("Operador '++' suportado apenas em variáveis nesta fase do compilador.");
-        expect(erro.linha).toBe(2);
+        expect(resultado).toContain(
+            '    ldloc 0\n    stloc 1\n    ldc.i4 0\n    stloc 2\n    ldloc 1\n    ldloc 2\n    ldloc 1\n    ldloc 2\n' +
+                '    callvirt instance !0 class [mscorlib]System.Collections.Generic.List`1<int32>::get_Item(int32)\n' +
+                '    dup\n    stloc 3\n    ldc.i4.1\n    add\n' +
+                '    callvirt instance void class [mscorlib]System.Collections.Generic.List`1<int32>::set_Item(int32, !0)\n' +
+                '    ldloc 3\n    pop'
+        );
+    });
+
+    it('Decremento prefixo em elemento de dicionário lê com TryGetValue e deixa o valor novo', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var d = {"a": 1.5}', 'escreva(--d["a"])']);
+
+        expect(resultado).toContain(
+            '    ldloca 3\n' +
+                '    callvirt instance bool class [mscorlib]System.Collections.Generic.Dictionary`2<string, float64>::TryGetValue(!0, !1&)\n' +
+                '    pop\n    ldloc 3\n    ldc.r8 1.0\n    sub\n    dup\n    stloc 3\n' +
+                '    callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<string, float64>::set_Item(!0, !1)\n' +
+                '    ldloc 3'
+        );
+    });
+
+    it('Incremento em elemento avalia o índice uma vez só', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var v = [1, 2]',
+            'funcao p(): inteiro { retorna 1 }',
+            'v[p()]++',
+            'var d = {"a": 1}',
+            'funcao k(): texto { retorna "a" }',
+            '++d[k()]',
+        ]);
+
+        expect(resultado.match(/call int32 'funcao_p'\(\)/g)).toHaveLength(1);
+        expect(resultado.match(/call string 'funcao_k'\(\)/g)).toHaveLength(1);
+    });
+
+    it.each([
+        ['elemento de tupla', ['var t = (1, 2)', 't[0]++']],
+        ['propriedade', ['classe P { n: inteiro }', 'var p = P()', '++p.n']],
+    ])('Incremento em %s falha na compilação com a linha', async (_nome, codigo) => {
+        await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: codigo.length,
+            message: "Operador '++' suportado apenas em variáveis e elementos de vetor ou dicionário.",
+        });
+    });
+
+    it('Decremento em elemento de vetor de textos falha na compilação com a linha', async () => {
+        await expect(new CompiladorDotnet().compilar(['var v = ["a"]', 'v[0]--'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Operador '--' requer elemento numérico, mas o elemento é 'texto'.",
+        });
     });
 
     it('Incremento de texto falha na compilação', async () => {

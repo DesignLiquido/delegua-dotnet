@@ -2499,18 +2499,19 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     /**
-     * `x++`, `x--`, `++x` e `--x`. Atualiza a variável e deixa na pilha o valor de antes
-     * (forma pós-fixa) ou o de depois (prefixa); numa declaração de expressão esse valor
-     * é descartado com `pop`. Só aceita variáveis: o interpretador não altera elementos
-     * de vetor nem propriedades com `++`.
+     * `x++`, `x--`, `++x` e `--x`. Atualiza a variável ou o elemento de vetor ou dicionário
+     * e deixa na pilha o valor de antes (forma pós-fixa) ou o de depois (prefixa); numa
+     * declaração de expressão esse valor é descartado com `pop`. Propriedades e elementos
+     * de tupla são recusados: o interpretador devolve o valor sem alterá-los.
      */
-    private emitirIncremento(expressao: Unario, tipoOperando: string): string {
+    private async emitirIncremento(expressao: Unario, tipoOperando: string): Promise<string> {
         const lexema = expressao.operador.lexema;
+        if (expressao.operando instanceof AcessoIndiceVariavel) {
+            return this.emitirIncrementoPorIndice(expressao, expressao.operando, tipoOperando);
+        }
+
         if (!(expressao.operando instanceof Variavel)) {
-            throw new ErroCompilador(
-                `Operador '${lexema}' suportado apenas em variáveis nesta fase do compilador.`,
-                expressao.linha
-            );
+            throw new ErroCompilador(`Operador '${lexema}' suportado apenas em variáveis e elementos de vetor ou dicionário.`);
         }
 
         const nome = expressao.operando.simbolo.lexema;
@@ -2534,6 +2535,74 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         return tipoOperando;
+    }
+
+    /**
+     * `v[i]++`, `--d[c]` etc. A coleção e o índice (ou a chave, já convertida para texto)
+     * são avaliados uma vez só e guardados em temporários; o interpretador os avalia duas
+     * vezes (ver `desdobrarAtribuicao`). Chave ausente de dicionário conta como zero.
+     */
+    private async emitirIncrementoPorIndice(expressao: Unario, alvo: AcessoIndiceVariavel, tipoElemento: string): Promise<string> {
+        const lexema = expressao.operador.lexema;
+        const tipoColecao = this.resolverTipoConstruto(alvo.entidadeChamada);
+        const ehVetor = this.tipoEhVetor(tipoColecao);
+        if (!ehVetor && !this.tipoEhDicionario(tipoColecao)) {
+            throw new ErroCompilador(`Operador '${lexema}' suportado apenas em variáveis e elementos de vetor ou dicionário.`);
+        }
+        if (!this.tipoEhNumerico(tipoElemento)) {
+            throw new ErroCompilador(`Operador '${lexema}' requer elemento numérico, mas o elemento é '${tipoElemento}'.`);
+        }
+
+        const colecao = this.reservarLocalTemporario(tipoColecao);
+        const tipoCil = this.mapearTipoCil(tipoColecao);
+        let indice: VariavelLocal;
+        await alvo.entidadeChamada.aceitar(this as any);
+        this.emitirArmazenamentoVariavel(colecao);
+        if (ehVetor) {
+            if (this.resolverTipoConstruto(alvo.indice) !== 'inteiro') {
+                throw new ErroCompilador('Índice de vetor deve ser inteiro nesta fase do compilador.');
+            }
+            indice = this.reservarLocalTemporario('inteiro');
+            await alvo.indice.aceitar(this as any);
+        } else {
+            const tipoChave = this.resolverTipoIndiceDicionario(alvo.indice, this.obterTiposDicionario(tipoColecao).chave);
+            indice = this.reservarLocalTemporario('texto');
+            await this.emitirChaveDicionario(alvo.indice, tipoChave);
+        }
+        this.emitirArmazenamentoVariavel(indice);
+
+        const resultado = this.reservarLocalTemporario(tipoElemento);
+        this.emitirCarregamentoVariavel(colecao);
+        this.emitirCarregamentoVariavel(indice);
+        if (ehVetor) {
+            this.emitirCarregamentoVariavel(colecao);
+            this.emitirCarregamentoVariavel(indice);
+            this.instrucoes.push(`callvirt instance !0 ${tipoCil}::get_Item(int32)`);
+        } else {
+            // `TryGetValue` deixa o valor padrão (zero) no temporário quando a chave falta.
+            this.emitirCarregamentoVariavel(colecao);
+            this.emitirCarregamentoVariavel(indice);
+            this.instrucoes.push(`ldloca ${resultado.indice}`);
+            this.instrucoes.push(`callvirt instance bool ${tipoCil}::TryGetValue(!0, !1&)`, 'pop');
+            this.emitirCarregamentoVariavel(resultado);
+        }
+
+        const posFixo = (expressao as any).incidenciaOperador === 'DEPOIS';
+        if (posFixo) {
+            this.instrucoes.push('dup');
+            this.emitirArmazenamentoVariavel(resultado);
+        }
+        this.instrucoes.push(tipoElemento === 'numero' ? 'ldc.r8 1.0' : 'ldc.i4.1');
+        this.instrucoes.push(expressao.operador.tipo === 'INCREMENTAR' ? 'add' : 'sub');
+        if (!posFixo) {
+            this.instrucoes.push('dup');
+            this.emitirArmazenamentoVariavel(resultado);
+        }
+        this.instrucoes.push(
+            ehVetor ? `callvirt instance void ${tipoCil}::set_Item(int32, !0)` : `callvirt instance void ${tipoCil}::set_Item(!0, !1)`
+        );
+        this.emitirCarregamentoVariavel(resultado);
+        return tipoElemento;
     }
 
     /**
