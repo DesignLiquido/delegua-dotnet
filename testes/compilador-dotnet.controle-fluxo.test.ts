@@ -1187,16 +1187,66 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toMatch(/\.try\s+\{\s+leave (IL_\d+)\s+leave IL_\d+\s+\}\s+catch \[mscorlib\]System\.Exception\s+\{\s+pop\s+leave IL_\d+\s+\}\s+IL_\d+:\s+ret\s+\1:\s+ret/);
     });
 
-    it.each([
-        ['retorna', ['funcao f(): inteiro {', '    tente { } finalmente { retorna 1 }', '    retorna 0', '}'], 2],
-        ['sustar', ['enquanto (verdadeiro) {', '    tente { } finalmente { sustar }', '}'], 2],
-        ['continua', ['para cada x em [1] {', '    tente { } finalmente {', '        continua', '    }', '}'], 3],
-    ])('%s dentro de finalmente falha na compilação com a linha', async (palavra, codigo, linha) => {
-        await expect(new CompiladorDotnet().compilar(codigo as string[])).rejects.toMatchObject({
-            name: 'ErroCompilador',
-            linha,
-            message: `\`${palavra}\` dentro de \`finalmente\` ainda não é suportado neste compilador.`,
-        });
+    it('Retorna dentro de finalmente põe o finalmente depois de um try/catch que guarda a saída pendente', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(n: inteiro): inteiro {',
+            '    tente {',
+            '        retorna n',
+            '    } finalmente {',
+            '        se (n > 0) {',
+            '            retorna 1',
+            '        }',
+            '    }',
+            '    retorna 0',
+            '}',
+        ]);
+
+        expect(resultado).toContain('.locals init (int32 V_0, class [mscorlib]System.Exception V_1, int32 V_2)');
+        expect(resultado).not.toContain('finally');
+        expect(resultado).toMatch(
+            /ldc\.i4\.0\s+stloc 0\s+\.try\s+\{\s+ldarg 0\s+stloc 2\s+ldc\.i4 2\s+stloc 0\s+leave IL_0000\s+leave IL_0000\s+\}\s+catch \[mscorlib\]System\.Exception\s+\{\s+stloc 1\s+ldc\.i4\.1\s+stloc 0\s+leave IL_0000\s+\}\s+IL_0000:/
+        );
+        expect(resultado).toMatch(/brfalse IL_0004\s+ldc\.i4 1\s+ret/);
+        expect(resultado).toMatch(
+            /ldloc 0\s+switch \(IL_0001, IL_0005, IL_0006\)\s+br IL_0001\s+IL_0005:\s+ldloc 1\s+throw\s+IL_0006:\s+br IL_0002\s+IL_0001:/
+        );
+        expect(resultado).toMatch(/IL_0002:\s+ldloc 2\s+ret\s+\}/);
+    });
+
+    it('Sustar e continua dentro de finalmente saltam do finalmente e retomam os saltos pendentes', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'para cada x em [1, 2] {',
+            '    tente {',
+            '        continua',
+            '    } finalmente {',
+            '        se (x == 2) {',
+            '            sustar',
+            '        }',
+            '    }',
+            '}',
+        ]);
+
+        // O laço usa IL_0000 a IL_0002 (`continua` vai para IL_0001; `sustar`, para IL_0002).
+        expect(resultado).toMatch(/\.try\s+\{\s+ldc\.i4 2\s+stloc 3\s+leave IL_0003\s+leave IL_0003\s+\}/);
+        expect(resultado).toMatch(/IL_0003:\s+ldloc 0\s+ldc\.i4 2\s+ceq\s+brfalse IL_\d+\s+br IL_0002/);
+        expect(resultado).toMatch(/ldloc 3\s+switch \(IL_0004, (IL_\d+), (IL_\d+)\)\s+br IL_0004\s+\1:\s+ldloc 4\s+throw\s+\2:\s+br IL_0001\s+IL_0004:/);
+    });
+
+    it('Retorna em finalmente aninhado sai pelo finalmente emulado de fora', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(): inteiro {',
+            '    tente {',
+            '        tente { retorna 1 } finalmente { retorna 2 }',
+            '    } finalmente {',
+            '        retorna 3',
+            '    }',
+            '}',
+        ]);
+
+        expect(resultado).not.toContain('finally');
+        expect(resultado.match(/switch \(/g)).toHaveLength(2);
+        // O `retorna 2` do finalmente de dentro ainda está na região protegida do de fora.
+        expect(resultado).toMatch(/ldc\.i4 2\s+stloc \d+\s+ldc\.i4 2\s+stloc 0\s+leave IL_0000/);
     });
 
     it('Laço dentro de finalmente usa br para os próprios sustar e continua', async () => {

@@ -7,11 +7,13 @@ import {
     CampoClasseCompilado,
     ClasseCompilada,
     EstadoCompilacao,
+    FinalmenteEmulado,
     FuncaoCompilada,
     MAPA_TIPOS_CIL,
     MetodoClasseCompilado,
     RetornoProtegido,
     RotulosLaco,
+    SaidaDeBloco,
     TIPO_DICIONARIO_CIL,
     TIPO_LISTA_CIL,
     VariavelLocal,
@@ -58,8 +60,8 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected proximoRotulo: number;
     protected pilhaRotulosLoop: RotulosLaco[];
     // Blocos de `tente`, `pegue` e `finalmente` abertos no método em compilação, do mais
-    // externo ao mais interno.
-    protected blocosProtegidos: BlocoProtegido[];
+    // externo ao mais interno, e os `tente` com `finalmente` emulado (ver `FinalmenteEmulado`).
+    protected blocosProtegidos: (BlocoProtegido | FinalmenteEmulado)[];
     // Criado no primeiro `retorna` dentro de um bloco protegido do método.
     protected retornoProtegido: RetornoProtegido | null;
     protected funcoes: Map<string, FuncaoCompilada>;
@@ -219,17 +221,13 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     /**
      * Sai do método com o valor do topo da pilha (ou sem valor, em `vazio`). Dentro de um
      * bloco protegido, o CIL não admite `ret`: o valor vai para um local e a saída é por
-     * `leave` até o fim do método (`emitirFimDeCorpo`). De dentro de `finalmente` não há
-     * saída por salto.
+     * `leave` até o fim do método (`emitirFimDeCorpo`), ou até o `finalmente` emulado no
+     * caminho (`emitirSaidaDeBloco`).
      */
     protected emitirRetorno(tipoRetornoDelegua: string): void {
         if (!this.blocosProtegidos.length) {
             this.instrucoes.push('ret');
             return;
-        }
-
-        if (this.blocosProtegidos.includes('finalmente')) {
-            throw new ErroCompilador('`retorna` dentro de `finalmente` ainda não é suportado neste compilador.');
         }
 
         if (!this.retornoProtegido) {
@@ -242,7 +240,41 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
         if (this.retornoProtegido.valor) {
             this.emitirArmazenamentoVariavel(this.retornoProtegido.valor);
         }
-        this.instrucoes.push(`leave ${this.retornoProtegido.rotulo}`);
+        this.emitirSaidaDeBloco({ tipo: 'retorna' }, 0);
+    }
+
+    /**
+     * Salta para o destino de uma saída (o fim do método, num `retorna` cujo valor já está
+     * guardado, ou um rótulo do laço), atravessando os blocos protegidos a partir da posição
+     * `profundidade` da pilha. Se entre eles houver um `finalmente` emulado, a saída fica
+     * pendente nele: grava o número dela em `acao` e salta para o `finalmente`, que a
+     * retoma depois (ver `visitarDeclaracaoTente`). Senão, sai por `leave` (que executa os
+     * `finalmente` do CIL no caminho) ou, sem blocos no caminho, por `br`. De dentro de um
+     * `finalmente` do CIL não há saída por salto.
+     */
+    protected emitirSaidaDeBloco(saida: SaidaDeBloco, profundidade: number): void {
+        const atravessados = this.blocosProtegidos.slice(profundidade);
+        for (let posicao = atravessados.length - 1; posicao >= 0; posicao--) {
+            const bloco = atravessados[posicao];
+            if (bloco === 'finalmente') {
+                throw new ErroCompilador(`\`${saida.tipo}\` dentro de \`finalmente\` ainda não é suportado neste compilador.`);
+            }
+
+            if (typeof bloco === 'object') {
+                let numero = bloco.saidas.findIndex(
+                    (pendente) =>
+                        pendente.tipo === saida.tipo && (pendente.tipo === 'retorna' || pendente.rotulos === (saida as any).rotulos)
+                );
+                if (numero < 0) numero = bloco.saidas.push(saida) - 1;
+                this.instrucoes.push(`ldc.i4 ${numero + 2}`);
+                this.emitirArmazenamentoVariavel(bloco.acao);
+                this.instrucoes.push(`leave ${bloco.rotulo}`);
+                return;
+            }
+        }
+
+        const destino = saida.tipo === 'retorna' ? this.retornoProtegido.rotulo : saida.rotulos[saida.tipo];
+        this.instrucoes.push(`${atravessados.length ? 'leave' : 'br'} ${destino}`);
     }
 
     // Abre um laço: `continua` e `sustar` dentro dele saltam para estes rótulos.
@@ -251,9 +283,8 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     }
 
     /**
-     * Salta para o `continua` ou o `sustar` do laço mais interno. Se entre o laço e o salto
-     * houver blocos protegidos, a saída é por `leave` (que executa os `finalmente` no
-     * caminho); de dentro de `finalmente`, o CIL não admite a saída.
+     * Salta para o `continua` ou o `sustar` do laço mais interno, atravessando os blocos
+     * protegidos abertos dentro dele (`emitirSaidaDeBloco`).
      */
     protected emitirSaltoDeLaco(destino: 'continua' | 'sustar'): void {
         const rotulos = this.pilhaRotulosLoop[this.pilhaRotulosLoop.length - 1];
@@ -261,12 +292,7 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
             throw new ErroCompilador('`continua` e `sustar` só podem ser usados dentro de laços de repetição.');
         }
 
-        const blocosAtravessados = this.blocosProtegidos.slice(rotulos.profundidadeProtegida);
-        if (blocosAtravessados.includes('finalmente')) {
-            throw new ErroCompilador(`\`${destino}\` dentro de \`finalmente\` ainda não é suportado neste compilador.`);
-        }
-
-        this.instrucoes.push(`${blocosAtravessados.length ? 'leave' : 'br'} ${rotulos[destino]}`);
+        this.emitirSaidaDeBloco({ tipo: destino, rotulos }, rotulos.profundidadeProtegida);
     }
 
     protected mapearTipoCil(tipoDelegua: string): string {

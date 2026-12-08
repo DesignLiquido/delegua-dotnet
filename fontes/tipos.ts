@@ -65,6 +65,21 @@ export interface RotulosLaco {
 // `pegue` saem dele por `leave`; do de `finalmente` não se pode sair por salto.
 export type BlocoProtegido = 'tente' | 'finalmente';
 
+// Uma saída de bloco por `retorna`, ou por `sustar`/`continua` para os rótulos do laço.
+export type SaidaDeBloco = { tipo: 'retorna' } | { tipo: 'sustar' | 'continua'; rotulos: RotulosLaco };
+
+/**
+ * Um `tente` cujo `finalmente` sai do bloco (`retorna`, `sustar` ou `continua`), compilado
+ * sem `finally` do CIL: o `finalmente` fica depois da região protegida, que guarda a saída
+ * pendente em `acao` (0, fim normal; 1, exceção, guardada num local; 2 em diante, uma das
+ * `saidas`) e salta para `rotulo`. Um salto do `finalmente` descarta a saída pendente.
+ */
+export interface FinalmenteEmulado {
+    rotulo: string;
+    acao: VariavelLocal;
+    saidas: SaidaDeBloco[];
+}
+
 // Destino comum dos `retorna` dentro de blocos protegidos: o rótulo no fim do método e o
 // local que guarda o valor (ausente nos métodos `vazio`).
 export interface RetornoProtegido {
@@ -79,7 +94,7 @@ export interface EstadoCompilacao {
     locaisTemporarios: VariavelLocal[];
     proximoIndiceLocal: number;
     pilhaRotulosLoop: RotulosLaco[];
-    blocosProtegidos: BlocoProtegido[];
+    blocosProtegidos: (BlocoProtegido | FinalmenteEmulado)[];
     retornoProtegido: RetornoProtegido | null;
     funcaoAtual: FuncaoCompilada | null;
     classeAtual: ClasseCompilada | null;

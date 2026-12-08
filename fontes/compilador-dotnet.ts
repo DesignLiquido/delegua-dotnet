@@ -5,6 +5,7 @@ import {
     Bloco,
     Classe,
     Const,
+    Continua,
     Declaracao,
     Enquanto,
     ErroAvaliadorSintatico,
@@ -19,6 +20,7 @@ import {
     ParaCada,
     Retorna,
     Se,
+    Sustar,
     Var,
     Variavel,
 } from '@designliquido/delegua';
@@ -36,6 +38,8 @@ import {
     BlocoProtegido,
     CampoClasseCompilado,
     ClasseCompilada,
+    FinalmenteEmulado,
+    MAPA_TIPOS_CIL,
     MetodoClasseCompilado,
     ParametroCompilado,
     TIPO_EXCECAO,
@@ -48,6 +52,26 @@ import {
     tipoEhVetor,
     tipoGuardaNuloEmPresenca,
 } from './tipos';
+
+/**
+ * Diz se as declarações saem do próprio bloco: um `retorna` em qualquer ponto, ou um
+ * `sustar`/`continua` fora de um laço aberto dentro delas. Desce por todos os nós filhos
+ * (blocos, `se`, `escolha`, `tente`), menos funções e classes.
+ */
+function contemSaidaDeBloco(no: any, dentroDeLaco: boolean, visitados = new Set<any>()): boolean {
+    if (!no || typeof no !== 'object' || visitados.has(no)) return false;
+    visitados.add(no);
+
+    if (Array.isArray(no)) {
+        return no.some((filho) => contemSaidaDeBloco(filho, dentroDeLaco, visitados));
+    }
+    if (no instanceof Retorna) return true;
+    if (no instanceof Sustar || no instanceof Continua) return !dentroDeLaco;
+    if (no instanceof FuncaoDeclaracao || no instanceof Classe) return false;
+
+    const ehLaco = no instanceof Enquanto || no instanceof Para || no instanceof ParaCada || no instanceof Fazer;
+    return Object.values(no).some((filho) => contemSaidaDeBloco(filho, dentroDeLaco || ehLaco, visitados));
+}
 
 // Com a saída redirecionada, o .NET no Windows a codifica na página de código do console
 // ou do sistema, e acentos variam conforme a máquina. Nesse caso o programa passa a
@@ -1372,6 +1396,11 @@ ${metodo.corpo}`).join('') +
             throw new ErroCompilador("'tente' requer ao menos um bloco 'pegue', 'senão' ou 'finalmente'.");
         }
 
+        if (caminhoFinalmente && contemSaidaDeBloco(caminhoFinalmente, false)) {
+            await this.emitirTenteComFinalmenteEmulado(declaracao.caminhoTente || [], blocosPegue, caminhoSenao, caminhoFinalmente);
+            return;
+        }
+
         const rotuloFim = this.gerarRotulo();
         // Sem `finalmente`, o `tente` sem `pegue` e o `senão` ficam fora de bloco protegido.
         const emitirBloco = (declaracoes: Declaracao[]) =>
@@ -1403,6 +1432,78 @@ ${metodo.corpo}`).join('') +
             this.instrucoes.push('}');
         }
 
+        this.emitirRotulo(rotuloFim);
+    }
+
+    /**
+     * `tente` cujo `finalmente` sai do bloco por `retorna`, `sustar` ou `continua`. O CIL não
+     * permite saltar para fora de um `finally`, então o `finalmente` fica depois da região
+     * protegida, que é um try/catch de qualquer exceção (`FinalmenteEmulado`). Toda saída da
+     * região passa por ele: o fim normal (ação 0), a exceção (ação 1, guardada num local) e
+     * cada `retorna`, `sustar` ou `continua` de dentro (ações 2 em diante, gravadas por
+     * `emitirSaidaDeBloco`). Depois do `finalmente`, a ação pendente é retomada: a exceção é
+     * lançada de novo, e a saída segue para o seu destino. Como no interpretador, um salto
+     * do próprio `finalmente` a substitui, e uma exceção pendente é descartada.
+     */
+    private async emitirTenteComFinalmenteEmulado(
+        caminhoTente: Declaracao[],
+        blocosPegue: any[],
+        caminhoSenao: Declaracao[] | null,
+        caminhoFinalmente: Declaracao[]
+    ): Promise<void> {
+        const quadro: FinalmenteEmulado = {
+            rotulo: this.gerarRotulo(),
+            acao: this.reservarLocalTemporario('inteiro'),
+            saidas: [],
+        };
+        // A exceção pendente, de tipo fixo: uma classe `Excecao` do programa não a esconde.
+        const excecao: VariavelLocal = {
+            indice: this.proximoIndiceLocal++,
+            tipoCil: MAPA_TIPOS_CIL[TIPO_EXCECAO],
+            tipoDelegua: TIPO_EXCECAO,
+            armazenamento: 'local',
+        };
+        this.locaisTemporarios.push(excecao);
+        const rotuloFim = this.gerarRotulo();
+
+        this.instrucoes.push('ldc.i4.0');
+        this.emitirArmazenamentoVariavel(quadro.acao);
+        this.instrucoes.push('.try', '{');
+        this.blocosProtegidos.push(quadro);
+        try {
+            if (blocosPegue.length === 0) {
+                await this.emitirBlocoProtegido('tente', caminhoTente);
+            } else {
+                await this.emitirTenteComPegue(caminhoTente, blocosPegue, quadro.rotulo, Boolean(caminhoSenao));
+            }
+
+            if (caminhoSenao) {
+                await this.emitirBlocoProtegido('tente', caminhoSenao);
+            }
+        } finally {
+            this.blocosProtegidos.pop();
+        }
+        this.instrucoes.push(`leave ${quadro.rotulo}`, '}');
+        this.instrucoes.push('catch [mscorlib]System.Exception', '{');
+        this.emitirArmazenamentoVariavel(excecao);
+        this.instrucoes.push('ldc.i4.1');
+        this.emitirArmazenamentoVariavel(quadro.acao);
+        this.instrucoes.push(`leave ${quadro.rotulo}`, '}');
+
+        this.emitirRotulo(quadro.rotulo);
+        await this.emitirDeclaracoesEmNovoEscopo(caminhoFinalmente);
+
+        const rotuloExcecao = this.gerarRotulo();
+        const rotulosSaidas = quadro.saidas.map(() => this.gerarRotulo());
+        this.emitirCarregamentoVariavel(quadro.acao);
+        this.instrucoes.push(`switch (${[rotuloFim, rotuloExcecao, ...rotulosSaidas].join(', ')})`, `br ${rotuloFim}`);
+        this.emitirRotulo(rotuloExcecao);
+        this.emitirCarregamentoVariavel(excecao);
+        this.instrucoes.push('throw');
+        for (const [posicao, saida] of quadro.saidas.entries()) {
+            this.emitirRotulo(rotulosSaidas[posicao]);
+            this.emitirSaidaDeBloco(saida, saida.tipo === 'retorna' ? 0 : saida.rotulos.profundidadeProtegida);
+        }
         this.emitirRotulo(rotuloFim);
     }
 
