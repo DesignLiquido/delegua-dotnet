@@ -57,6 +57,47 @@ export const OPERADORES_COMPOSTOS: Record<string, string> = {
 // classe, elemento de vetor de vetores).
 export const METODOS_VETOR = new Set(['adicionar', 'inclui', 'ordenar', 'juntar', 'removerUltimo', 'removerÚltimo']);
 
+export interface MetodoTexto {
+    canonico: string;
+    retorno: string;
+}
+
+// Métodos nativos de texto compilados por `emitirMetodoNativo`, venha a chamada como
+// `AcessoMetodo` ou como `AcessoMetodoOuPropriedade`: cada grafia aceita (com e sem
+// acento, `dividir`) dá o nome canônico e o tipo devolvido.
+export const METODOS_TEXTO = new Map<string, MetodoTexto>(
+    (
+        [
+            ['concatenar', 'concatenar', 'texto'],
+            ['fatiar', 'fatiar', 'texto'],
+            ['subtexto', 'subtexto', 'texto'],
+            ['inverter', 'inverter', 'texto'],
+            ['aparar', 'aparar', 'texto'],
+            ['apararInicio', 'apararInicio', 'texto'],
+            ['apararInício', 'apararInicio', 'texto'],
+            ['apararFim', 'apararFim', 'texto'],
+            ['maiusculo', 'maiusculo', 'texto'],
+            ['maiúsculo', 'maiusculo', 'texto'],
+            ['minusculo', 'minusculo', 'texto'],
+            ['minúsculo', 'minusculo', 'texto'],
+            ['substituir', 'substituir', 'texto'],
+            ['contem', 'contem', 'logico'],
+            ['inclui', 'contem', 'logico'],
+            ['iniciaCom', 'iniciaCom', 'logico'],
+            ['terminaCom', 'terminaCom', 'logico'],
+            ['tudoMaiusculo', 'tudoMaiusculo', 'logico'],
+            ['tudoMaiúsculo', 'tudoMaiusculo', 'logico'],
+            ['tudoMinusculo', 'tudoMinusculo', 'logico'],
+            ['tudoMinúsculo', 'tudoMinusculo', 'logico'],
+            ['encontrar', 'encontrar', 'inteiro'],
+            ['divida', 'divida', 'texto()'],
+            ['dividir', 'divida', 'texto()'],
+            ['particao', 'particao', 'texto()'],
+            ['partição', 'particao', 'texto()'],
+        ] as [string, string, string][]
+    ).map(([nome, canonico, retorno]) => [nome, { canonico, retorno }])
+);
+
 // O interpretador dá `nulo` para `var w = v[0] = 1`; o compilador recusa.
 export const ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR =
     'Atribuição por índice não pode ser usada como valor nesta fase do compilador.';
@@ -332,161 +373,41 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         }
         if (construto instanceof Chamada) {
             if (construto.entidadeChamada instanceof AcessoMetodo) {
+                const nome = construto.entidadeChamada.nomeMetodo;
                 const tipoObjeto = this.resolverTipoConstruto(construto.entidadeChamada.objeto);
-                if (tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(construto.entidadeChamada.nomeMetodo)) {
-                    return this.resolverTipoMetodoVetor(construto.entidadeChamada.nomeMetodo, tipoObjeto);
+                if (tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(nome)) {
+                    return this.resolverTipoMetodoVetor(nome, tipoObjeto);
                 }
 
-                switch (construto.entidadeChamada.nomeMetodo) {
-                    case 'maiusculo':
-                    case 'maiúsculo':
-                    case 'minusculo':
-                    case 'minúsculo':
-                    case 'substituir':
-                    case 'aparar':
-                    case 'apararInicio':
-                    case 'apararFim':
-                    case 'apararInício':
-                    case 'concatenar':
-                    case 'fatiar':
-                    case 'subtexto':
-                    case 'inverter':
-                    case 'particao':
-                    case 'partição':
-                        if (!tipoEhTexto(tipoObjeto)) {
-                            throw new ErroCompilador(`Método '${construto.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                        }
-
-                        if (construto.entidadeChamada.nomeMetodo === 'particao' || construto.entidadeChamada.nomeMetodo === 'partição') {
-                            return 'texto()';
-                        }
-
-                        return 'texto';
-                    case 'contem':
-                    case 'inclui':
-                    case 'iniciaCom':
-                    case 'terminaCom':
-                    case 'tudoMaiusculo':
-                    case 'tudoMaiúsculo':
-                    case 'tudoMinusculo':
-                    case 'tudoMinúsculo':
-                        if (!tipoEhTexto(tipoObjeto)) {
-                            throw new ErroCompilador(`Método '${construto.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                        }
-
-                        return 'logico';
-                    case 'encontrar':
-                        if (!tipoEhTexto(tipoObjeto)) {
-                            throw new ErroCompilador(`Método '${construto.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                        }
-
-                        return 'inteiro';
-                    case 'divida':
-                    case 'dividir':
-                        if (!tipoEhTexto(tipoObjeto)) {
-                            throw new ErroCompilador(`Método '${construto.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                        }
-
-                        return 'texto()';
-                    case 'tamanho':
-                        if (!tipoEhTexto(tipoObjeto) && !tipoEhVetor(tipoObjeto) && !tipoEhDicionario(tipoObjeto) && !tipoEhTupla(tipoObjeto)) {
-                            throw new ErroCompilador(`Método '${construto.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                        }
-
-                        return 'inteiro';
-                    case 'adicionar':
-                        return tipoObjeto;
-                    case 'chaves':
-                        return mapearTipoColecaoChaves(tipoObjeto);
-                    case 'valores':
-                        return mapearTipoColecaoValores(tipoObjeto);
-                    default:
-                        throw new ErroCompilador(`Método '${construto.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
+                // Só por `AcessoMetodo`: `adicionar` fora de vetor dá o tipo do objeto aqui,
+                // e a emissão recusa.
+                if (nome === 'adicionar') {
+                    return tipoObjeto;
                 }
+
+                return this.resolverTipoMetodoNativo(nome, tipoObjeto);
             }
 
             if (construto.entidadeChamada instanceof AcessoMetodoOuPropriedade) {
+                const nome = construto.entidadeChamada.simbolo.lexema;
                 const tipoObjeto = this.resolverTipoConstruto(construto.entidadeChamada.objeto);
 
                 const classe = this.classes.get(tipoObjeto);
                 if (classe) {
-                    const localizacaoMetodo = this.localizarMetodoClasse(classe.nome, construto.entidadeChamada.simbolo.lexema);
+                    const localizacaoMetodo = this.localizarMetodoClasse(classe.nome, nome);
                     const metodoClasse = localizacaoMetodo?.metodo;
                     if (!metodoClasse || metodoClasse.eConstrutor) {
-                        throw new ErroCompilador(`Método '${construto.entidadeChamada.simbolo.lexema}' não existe na classe '${tipoObjeto}'.`);
+                        throw new ErroCompilador(`Método '${nome}' não existe na classe '${tipoObjeto}'.`);
                     }
 
                     return metodoClasse.tipoRetornoDelegua;
                 }
 
-                if (tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(construto.entidadeChamada.simbolo.lexema)) {
-                    return this.resolverTipoMetodoVetor(construto.entidadeChamada.simbolo.lexema, tipoObjeto);
+                if (tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(nome)) {
+                    return this.resolverTipoMetodoVetor(nome, tipoObjeto);
                 }
 
-                switch (construto.entidadeChamada.simbolo.lexema) {
-                    case 'maiusculo':
-                    case 'maiúsculo':
-                    case 'minusculo':
-                    case 'minúsculo':
-                    case 'substituir':
-                    case 'aparar':
-                    case 'apararInicio':
-                    case 'apararFim':
-                    case 'apararInício':
-                    case 'concatenar':
-                    case 'fatiar':
-                    case 'subtexto':
-                    case 'inverter':
-                    case 'particao':
-                    case 'partição':
-                        if (!tipoEhTexto(tipoObjeto)) {
-                            throw new ErroCompilador(`Método '${construto.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-                        }
-
-                        if (construto.entidadeChamada.simbolo.lexema === 'particao' || construto.entidadeChamada.simbolo.lexema === 'partição') {
-                            return 'texto()';
-                        }
-
-                        return 'texto';
-                    case 'contem':
-                    case 'inclui':
-                    case 'iniciaCom':
-                    case 'terminaCom':
-                    case 'tudoMaiusculo':
-                    case 'tudoMaiúsculo':
-                    case 'tudoMinusculo':
-                    case 'tudoMinúsculo':
-                        if (!tipoEhTexto(tipoObjeto)) {
-                            throw new ErroCompilador(`Método '${construto.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-                        }
-
-                        return 'logico';
-                    case 'encontrar':
-                        if (!tipoEhTexto(tipoObjeto)) {
-                            throw new ErroCompilador(`Método '${construto.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-                        }
-
-                        return 'inteiro';
-                    case 'divida':
-                    case 'dividir':
-                        if (!tipoEhTexto(tipoObjeto)) {
-                            throw new ErroCompilador(`Método '${construto.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-                        }
-
-                        return 'texto()';
-                    case 'tamanho':
-                        if (!tipoEhTexto(tipoObjeto) && !tipoEhVetor(tipoObjeto) && !tipoEhDicionario(tipoObjeto) && !tipoEhTupla(tipoObjeto)) {
-                            throw new ErroCompilador(`Método '${construto.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-                        }
-
-                        return 'inteiro';
-                    case 'chaves':
-                        return mapearTipoColecaoChaves(tipoObjeto);
-                    case 'valores':
-                        return mapearTipoColecaoValores(tipoObjeto);
-                    default:
-                        throw new ErroCompilador(`Método '${construto.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-                }
+                return this.resolverTipoMetodoNativo(nome, tipoObjeto);
             }
 
             if (!(construto.entidadeChamada instanceof Variavel)) {
@@ -704,6 +625,36 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         }
 
         return new Atribuir(expressao.hashArquivo, expressao.alvo, novoValor);
+    }
+
+    /**
+     * Tipo devolvido por um método nativo de texto (`METODOS_TEXTO`) ou por `tamanho`,
+     * `chaves` e `valores`. `nome` é a grafia do usuário, usada nas mensagens.
+     */
+    protected resolverTipoMetodoNativo(nome: string, tipoObjeto: string): string {
+        const metodoTexto = METODOS_TEXTO.get(nome);
+        if (metodoTexto) {
+            if (!tipoEhTexto(tipoObjeto)) {
+                throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+            }
+
+            return metodoTexto.retorno;
+        }
+
+        switch (nome) {
+            case 'tamanho':
+                if (!tipoEhTexto(tipoObjeto) && !tipoEhVetor(tipoObjeto) && !tipoEhDicionario(tipoObjeto) && !tipoEhTupla(tipoObjeto)) {
+                    throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+                }
+
+                return 'inteiro';
+            case 'chaves':
+                return mapearTipoColecaoChaves(tipoObjeto);
+            case 'valores':
+                return mapearTipoColecaoValores(tipoObjeto);
+            default:
+                throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+        }
     }
 
     protected resolverTipoMetodoVetor(nome: string, tipoVetor: string): string {

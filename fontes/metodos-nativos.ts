@@ -1,8 +1,8 @@
-import { AcessoMetodo, AcessoMetodoOuPropriedade, Chamada } from '@designliquido/delegua';
+import { Chamada } from '@designliquido/delegua';
 
 import { ErroCompilador } from './erros/erro-compilador';
 import { CompiladorEscrita } from './escrita';
-import { CONVERSOES } from './inferencia-tipos';
+import { CONVERSOES, METODOS_TEXTO } from './inferencia-tipos';
 import {
     mapearTipoColecaoChaves,
     mapearTipoColecaoValores,
@@ -24,840 +24,324 @@ export const ESTILO_NUMERO_CONVERSAO = 36;
  * e as conversões `texto()`, `inteiro()`, `numero()` e `real()`.
  */
 export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
-    protected async emitirMetodoNativoPorAcessoMetodo(expressao: Chamada & { entidadeChamada: AcessoMetodo }, tipoObjeto: string): Promise<string> {
-        switch (expressao.entidadeChamada.nomeMetodo) {
+    /**
+     * Métodos nativos de texto (`METODOS_TEXTO`) e `tamanho`, `chaves` e `valores`, venha a
+     * chamada como `AcessoMetodo` ou como `AcessoMetodoOuPropriedade`. `nome` é a grafia do
+     * usuário, usada nas mensagens; a emissão escolhe pelo nome canônico. Devolve o mesmo
+     * tipo que `resolverTipoMetodoNativo`.
+     */
+    protected async emitirMetodoNativo(nome: string, objeto: any, expressao: Chamada, tipoObjeto: string): Promise<string> {
+        const argumentos = expressao.argumentos;
+        const metodoTexto = METODOS_TEXTO.get(nome);
+        if (!metodoTexto) {
+            return this.emitirMetodoNativoDeColecao(nome, objeto, argumentos, tipoObjeto);
+        }
+
+        if (!tipoEhTexto(tipoObjeto)) {
+            throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+        }
+
+        const exigirSemArgumentos = () => {
+            if (argumentos.length !== 0) {
+                throw new ErroCompilador(`Método '${nome}' não aceita argumentos nesta fase do compilador.`);
+            }
+        };
+        const exigirUmArgumentoDeTexto = () => {
+            if (argumentos.length !== 1) {
+                throw new ErroCompilador(`Método '${nome}' espera 1 argumento.`);
+            }
+            if (this.resolverTipoConstruto(argumentos[0]) !== 'texto') {
+                throw new ErroCompilador(`Método '${nome}' requer argumento de texto.`);
+            }
+        };
+
+        switch (metodoTexto.canonico) {
             case 'concatenar':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
+                if (argumentos.length < 1) {
+                    throw new ErroCompilador(`Método '${nome}' espera ao menos 1 argumento.`);
                 }
-                if (expressao.argumentos.length < 1) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' espera ao menos 1 argumento.`);
-                }
-                if (expressao.argumentos.some((argumento: any) => this.resolverTipoConstruto(argumento) !== 'texto')) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer argumentos de texto.`);
+                if (argumentos.some((argumento: any) => this.resolverTipoConstruto(argumento) !== 'texto')) {
+                    throw new ErroCompilador(`Método '${nome}' requer argumentos de texto.`);
                 }
 
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                for (const argumento of expressao.argumentos) {
+                await objeto.aceitar(this as any);
+                for (const argumento of argumentos) {
                     await this.emitirConstrutoParaTipoEsperado(argumento, 'texto');
                     this.instrucoes.push('call string [mscorlib]System.String::Concat(string, string)');
                 }
-                return 'texto';
+                break;
             case 'fatiar':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
+                if (argumentos.length < 1 || argumentos.length > 2) {
+                    throw new ErroCompilador(`Método '${nome}' espera 1 ou 2 argumentos.`);
                 }
-                if (expressao.argumentos.length < 1 || expressao.argumentos.length > 2) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' espera 1 ou 2 argumentos.`);
+                if (!tipoEhNumerico(this.resolverTipoConstruto(argumentos[0])) || this.resolverTipoConstruto(argumentos[0]) === 'numero') {
+                    throw new ErroCompilador(`Método '${nome}' requer índice inicial inteiro.`);
                 }
-                if (!tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[0])) || this.resolverTipoConstruto(expressao.argumentos[0]) === 'numero') {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer índice inicial inteiro.`);
-                }
-                if (expressao.argumentos[1] && (!tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[1])) || this.resolverTipoConstruto(expressao.argumentos[1]) === 'numero')) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer índice final inteiro.`);
+                if (argumentos[1] && (!tipoEhNumerico(this.resolverTipoConstruto(argumentos[1])) || this.resolverTipoConstruto(argumentos[1]) === 'numero')) {
+                    throw new ErroCompilador(`Método '${nome}' requer índice final inteiro.`);
                 }
 
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                await expressao.argumentos[0].aceitar(this as any);
-                if (expressao.argumentos[1]) {
+                await objeto.aceitar(this as any);
+                await argumentos[0].aceitar(this as any);
+                if (argumentos[1]) {
                     const localInicio = this.reservarLocalTemporario('inteiro');
                     this.instrucoes.push('dup');
                     this.emitirArmazenamentoVariavel(localInicio);
-                    await expressao.argumentos[1].aceitar(this as any);
+                    await argumentos[1].aceitar(this as any);
                     this.emitirCarregamentoVariavel(localInicio);
                     this.instrucoes.push('sub');
                     this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
                 } else {
                     this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32)');
                 }
-                return 'texto';
-            case 'subtexto':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                }
-                if (expressao.argumentos.length !== 2) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' espera 2 argumentos.`);
+                break;
+            case 'subtexto': {
+                if (argumentos.length !== 2) {
+                    throw new ErroCompilador(`Método '${nome}' espera 2 argumentos.`);
                 }
                 if (
-                    !tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[0])) ||
-                    this.resolverTipoConstruto(expressao.argumentos[0]) === 'numero' ||
-                    !tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[1])) ||
-                    this.resolverTipoConstruto(expressao.argumentos[1]) === 'numero'
+                    !tipoEhNumerico(this.resolverTipoConstruto(argumentos[0])) ||
+                    this.resolverTipoConstruto(argumentos[0]) === 'numero' ||
+                    !tipoEhNumerico(this.resolverTipoConstruto(argumentos[1])) ||
+                    this.resolverTipoConstruto(argumentos[1]) === 'numero'
                 ) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer índices inteiros.`);
+                    throw new ErroCompilador(`Método '${nome}' requer índices inteiros.`);
                 }
 
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                await expressao.argumentos[0].aceitar(this as any);
-                const localInicioSubtexto = this.reservarLocalTemporario('inteiro');
+                await objeto.aceitar(this as any);
+                await argumentos[0].aceitar(this as any);
+                const localInicio = this.reservarLocalTemporario('inteiro');
                 this.instrucoes.push('dup');
-                this.emitirArmazenamentoVariavel(localInicioSubtexto);
-                await expressao.argumentos[1].aceitar(this as any);
-                this.emitirCarregamentoVariavel(localInicioSubtexto);
+                this.emitirArmazenamentoVariavel(localInicio);
+                await argumentos[1].aceitar(this as any);
+                this.emitirCarregamentoVariavel(localInicio);
                 this.instrucoes.push('sub');
                 this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
-                return 'texto';
+                break;
+            }
             case 'inverter':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                }
-                if (expressao.argumentos.length !== 0) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não aceita argumentos nesta fase do compilador.`);
-                }
+                exigirSemArgumentos();
 
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
+                await objeto.aceitar(this as any);
                 this.instrucoes.push('callvirt instance char[] [mscorlib]System.String::ToCharArray()');
                 this.instrucoes.push('dup');
                 this.instrucoes.push('call void [mscorlib]System.Array::Reverse(class [mscorlib]System.Array)');
                 this.instrucoes.push('newobj instance void [mscorlib]System.String::.ctor(char[])');
-                return 'texto';
+                break;
             case 'aparar':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                }
-                if (expressao.argumentos.length !== 0) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não aceita argumentos nesta fase do compilador.`);
-                }
-
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                this.instrucoes.push('callvirt instance string [mscorlib]System.String::Trim()');
-                return 'texto';
             case 'apararInicio':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                }
-                if (expressao.argumentos.length !== 0) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não aceita argumentos nesta fase do compilador.`);
-                }
-
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                this.instrucoes.push('callvirt instance string [mscorlib]System.String::TrimStart()');
-                return 'texto';
             case 'apararFim':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                }
-                if (expressao.argumentos.length !== 0) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não aceita argumentos nesta fase do compilador.`);
-                }
+            case 'maiusculo':
+            case 'minusculo': {
+                exigirSemArgumentos();
 
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                this.instrucoes.push('callvirt instance string [mscorlib]System.String::TrimEnd()');
-                return 'texto';
+                const metodoCil = {
+                    aparar: 'Trim',
+                    apararInicio: 'TrimStart',
+                    apararFim: 'TrimEnd',
+                    maiusculo: 'ToUpper',
+                    minusculo: 'ToLower',
+                }[metodoTexto.canonico];
+                await objeto.aceitar(this as any);
+                this.instrucoes.push(`callvirt instance string [mscorlib]System.String::${metodoCil}()`);
+                break;
+            }
             case 'contem':
-            case 'inclui':
+            case 'iniciaCom':
+            case 'terminaCom': {
+                exigirUmArgumentoDeTexto();
+
+                const metodoCil = { contem: 'Contains', iniciaCom: 'StartsWith', terminaCom: 'EndsWith' }[metodoTexto.canonico];
+                await objeto.aceitar(this as any);
+                await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
+                this.instrucoes.push(`callvirt instance bool [mscorlib]System.String::${metodoCil}(string)`);
+                break;
+            }
             case 'tudoMaiusculo':
-            case 'tudoMaiúsculo':
             case 'tudoMinusculo':
-            case 'tudoMinúsculo':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                }
-                if (
-                    (expressao.entidadeChamada.nomeMetodo === 'contem' || expressao.entidadeChamada.nomeMetodo === 'inclui') &&
-                    expressao.argumentos.length !== 1
-                ) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' espera 1 argumento.`);
-                }
-                if (
-                    (expressao.entidadeChamada.nomeMetodo === 'contem' || expressao.entidadeChamada.nomeMetodo === 'inclui') &&
-                    this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto'
-                ) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer argumento de texto.`);
-                }
-
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                if (expressao.entidadeChamada.nomeMetodo === 'contem' || expressao.entidadeChamada.nomeMetodo === 'inclui') {
-                    await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
-                    this.instrucoes.push('callvirt instance bool [mscorlib]System.String::Contains(string)');
-                } else {
-                    this.instrucoes.push('dup');
-                    if (expressao.entidadeChamada.nomeMetodo === 'tudoMaiusculo' || expressao.entidadeChamada.nomeMetodo === 'tudoMaiúsculo') {
-                        this.instrucoes.push('callvirt instance string [mscorlib]System.String::ToUpper()');
-                    } else {
-                        this.instrucoes.push('callvirt instance string [mscorlib]System.String::ToLower()');
-                    }
-                    this.instrucoes.push('call bool [mscorlib]System.String::op_Equality(string, string)');
-                }
-                return 'logico';
+                // Os argumentos são ignorados, sem checagem.
+                await objeto.aceitar(this as any);
+                this.instrucoes.push('dup');
+                this.instrucoes.push(
+                    metodoTexto.canonico === 'tudoMaiusculo'
+                        ? 'callvirt instance string [mscorlib]System.String::ToUpper()'
+                        : 'callvirt instance string [mscorlib]System.String::ToLower()'
+                );
+                this.instrucoes.push('call bool [mscorlib]System.String::op_Equality(string, string)');
+                break;
             case 'encontrar':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
+                if (argumentos.length < 1 || argumentos.length > 2) {
+                    throw new ErroCompilador(`Método '${nome}' espera 1 ou 2 argumentos.`);
                 }
-                if (expressao.argumentos.length < 1 || expressao.argumentos.length > 2) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' espera 1 ou 2 argumentos.`);
+                if (this.resolverTipoConstruto(argumentos[0]) !== 'texto') {
+                    throw new ErroCompilador(`Método '${nome}' requer subtexto de tipo texto.`);
                 }
-                if (this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto') {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer subtexto de tipo texto.`);
-                }
-                if (expressao.argumentos[1]) {
-                    const tipoIndiceInicio = this.resolverTipoConstruto(expressao.argumentos[1]);
+                if (argumentos[1]) {
+                    const tipoIndiceInicio = this.resolverTipoConstruto(argumentos[1]);
                     if (!tipoEhNumerico(tipoIndiceInicio) || tipoIndiceInicio === 'numero') {
-                        throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer índice inicial inteiro.`);
+                        throw new ErroCompilador(`Método '${nome}' requer índice inicial inteiro.`);
                     }
                 }
 
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
-                if (expressao.argumentos[1]) {
-                    await expressao.argumentos[1].aceitar(this as any);
+                await objeto.aceitar(this as any);
+                await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
+                if (argumentos[1]) {
+                    await argumentos[1].aceitar(this as any);
                     this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string, int32)');
                 } else {
                     this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string)');
                 }
-                return 'inteiro';
-            case 'iniciaCom':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                }
-                if (expressao.argumentos.length !== 1) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' espera 1 argumento.`);
-                }
-                if (this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto') {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer argumento de texto.`);
-                }
-
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
-                this.instrucoes.push('callvirt instance bool [mscorlib]System.String::StartsWith(string)');
-                return 'logico';
-            case 'terminaCom':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                }
-                if (expressao.argumentos.length !== 1) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' espera 1 argumento.`);
-                }
-                if (this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto') {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer argumento de texto.`);
-                }
-
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
-                this.instrucoes.push('callvirt instance bool [mscorlib]System.String::EndsWith(string)');
-                return 'logico';
-            case 'maiusculo':
-            case 'maiúsculo':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                }
-                if (expressao.argumentos.length !== 0) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não aceita argumentos nesta fase do compilador.`);
-                }
-
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                this.instrucoes.push('callvirt instance string [mscorlib]System.String::ToUpper()');
-                return 'texto';
-            case 'minusculo':
-            case 'minúsculo':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                }
-                if (expressao.argumentos.length !== 0) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não aceita argumentos nesta fase do compilador.`);
-                }
-
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                this.instrucoes.push('callvirt instance string [mscorlib]System.String::ToLower()');
-                return 'texto';
+                break;
             case 'substituir':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
+                if (argumentos.length !== 2) {
+                    throw new ErroCompilador(`Método '${nome}' espera 2 argumento(s).`);
                 }
-                if (expressao.argumentos.length !== 2) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' espera 2 argumento(s).`);
-                }
-
-                if (this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto' || this.resolverTipoConstruto(expressao.argumentos[1]) !== 'texto') {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer argumentos de texto.`);
+                if (this.resolverTipoConstruto(argumentos[0]) !== 'texto' || this.resolverTipoConstruto(argumentos[1]) !== 'texto') {
+                    throw new ErroCompilador(`Método '${nome}' requer argumentos de texto.`);
                 }
 
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
-                await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[1], 'texto');
+                await objeto.aceitar(this as any);
+                await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
+                await this.emitirConstrutoParaTipoEsperado(argumentos[1], 'texto');
                 this.instrucoes.push('callvirt instance string [mscorlib]System.String::Replace(string, string)');
-                return 'texto';
+                break;
             case 'divida':
-            case 'dividir':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
+                if (argumentos.length < 1 || argumentos.length > 2) {
+                    throw new ErroCompilador(`Método '${nome}' espera 1 ou 2 argumentos.`);
                 }
-                if (expressao.argumentos.length < 1 || expressao.argumentos.length > 2) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' espera 1 ou 2 argumentos.`);
+                if (this.resolverTipoConstruto(argumentos[0]) !== 'texto') {
+                    throw new ErroCompilador(`Método '${nome}' requer argumento de texto.`);
                 }
-
-                if (this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto') {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer argumento de texto.`);
-                }
-
-                if (expressao.argumentos[1]) {
-                    const tipoLimite = this.resolverTipoConstruto(expressao.argumentos[1]);
+                if (argumentos[1]) {
+                    const tipoLimite = this.resolverTipoConstruto(argumentos[1]);
                     if (!tipoEhNumerico(tipoLimite) || tipoLimite === 'numero') {
-                        throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer limite inteiro quando informado.`);
+                        throw new ErroCompilador(`Método '${nome}' requer limite inteiro quando informado.`);
                     }
                 }
 
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
+                await objeto.aceitar(this as any);
+                await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
                 this.instrucoes.push('callvirt instance char[] [mscorlib]System.String::ToCharArray()');
-                if (expressao.argumentos[1]) {
-                    await expressao.argumentos[1].aceitar(this as any);
+                if (argumentos[1]) {
+                    await argumentos[1].aceitar(this as any);
                     this.instrucoes.push('callvirt instance string[] [mscorlib]System.String::Split(char[], int32)');
                 } else {
                     this.instrucoes.push('callvirt instance string[] [mscorlib]System.String::Split(char[])');
                 }
-                return 'texto()';
+                break;
             case 'particao':
-            case 'partição':
-                if (!tipoEhTexto(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                }
-                if (expressao.argumentos.length !== 1) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' espera 1 argumento.`);
-                }
-                if (this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto') {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' requer argumento de texto.`);
-                }
-
-                const localTextoParticao = this.reservarLocalTemporario('texto');
-                const localSeparadorParticao = this.reservarLocalTemporario('texto');
-                const localIndiceParticao = this.reservarLocalTemporario('inteiro');
-                const localResultadoParticao = this.reservarLocalTemporario('texto()');
-                const rotuloSeparadorEncontrado = this.gerarRotulo();
-                const rotuloFimParticao = this.gerarRotulo();
-
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                this.emitirArmazenamentoVariavel(localTextoParticao);
-                await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
-                this.emitirArmazenamentoVariavel(localSeparadorParticao);
-
-                this.emitirCarregamentoVariavel(localTextoParticao);
-                this.emitirCarregamentoVariavel(localSeparadorParticao);
-                this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string)');
-                this.emitirArmazenamentoVariavel(localIndiceParticao);
-
-                this.instrucoes.push('ldc.i4.3');
-                this.instrucoes.push('newarr string');
-                this.emitirArmazenamentoVariavel(localResultadoParticao);
-
-                this.emitirCarregamentoVariavel(localIndiceParticao);
-                this.instrucoes.push('ldc.i4.m1');
-                this.instrucoes.push('ceq');
-                this.instrucoes.push(`brfalse ${rotuloSeparadorEncontrado}`);
-
-                this.emitirCarregamentoVariavel(localResultadoParticao);
-                this.instrucoes.push('ldc.i4.0');
-                this.emitirCarregamentoVariavel(localTextoParticao);
-                this.instrucoes.push('stelem.ref');
-                this.emitirCarregamentoVariavel(localResultadoParticao);
-                this.instrucoes.push('ldc.i4.1');
-                this.instrucoes.push('ldstr ""');
-                this.instrucoes.push('stelem.ref');
-                this.emitirCarregamentoVariavel(localResultadoParticao);
-                this.instrucoes.push('ldc.i4.2');
-                this.instrucoes.push('ldstr ""');
-                this.instrucoes.push('stelem.ref');
-                this.instrucoes.push(`br ${rotuloFimParticao}`);
-
-                this.emitirRotulo(rotuloSeparadorEncontrado);
-                this.emitirCarregamentoVariavel(localResultadoParticao);
-                this.instrucoes.push('ldc.i4.0');
-                this.emitirCarregamentoVariavel(localTextoParticao);
-                this.instrucoes.push('ldc.i4.0');
-                this.emitirCarregamentoVariavel(localIndiceParticao);
-                this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
-                this.instrucoes.push('stelem.ref');
-                this.emitirCarregamentoVariavel(localResultadoParticao);
-                this.instrucoes.push('ldc.i4.1');
-                this.emitirCarregamentoVariavel(localSeparadorParticao);
-                this.instrucoes.push('stelem.ref');
-                this.emitirCarregamentoVariavel(localResultadoParticao);
-                this.instrucoes.push('ldc.i4.2');
-                this.emitirCarregamentoVariavel(localTextoParticao);
-                this.emitirCarregamentoVariavel(localIndiceParticao);
-                this.emitirCarregamentoVariavel(localSeparadorParticao);
-                this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::get_Length()');
-                this.instrucoes.push('add');
-                this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32)');
-                this.instrucoes.push('stelem.ref');
-
-                this.emitirRotulo(rotuloFimParticao);
-                this.emitirCarregamentoVariavel(localResultadoParticao);
-                return 'texto()';
-            case 'tamanho':
-                if (expressao.argumentos.length !== 0) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não aceita argumentos nesta fase do compilador.`);
-                }
-
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                this.emitirCarregamentoTamanhoColecao(tipoObjeto);
-                return 'inteiro';
-            case 'chaves':
-                if (expressao.argumentos.length !== 0) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não aceita argumentos nesta fase do compilador.`);
-                }
-                if (!tipoEhDicionario(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
-                }
-
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                this.emitirConstrucaoListaDeChavesDicionario(tipoObjeto);
-                return mapearTipoColecaoChaves(tipoObjeto);
-            case 'valores':
-                if (expressao.argumentos.length !== 0) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não aceita argumentos nesta fase do compilador.`);
-                }
-
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
-                if (tipoEhVetor(tipoObjeto)) {
-                    return tipoObjeto;
-                }
-                if (tipoEhDicionario(tipoObjeto)) {
-                    this.emitirConstrucaoListaDeValoresDicionario(tipoObjeto);
-                    return mapearTipoColecaoValores(tipoObjeto);
-                }
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
+                exigirUmArgumentoDeTexto();
+                await this.emitirParticao(objeto, argumentos[0]);
+                break;
         }
 
-        throw new ErroCompilador(`Método '${expressao.entidadeChamada.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
+        return metodoTexto.retorno;
     }
 
-    protected async emitirMetodoNativoPorAcessoMetodoOuPropriedade(
-        expressao: Chamada & { entidadeChamada: AcessoMetodoOuPropriedade },
-        tipoObjeto: string
-    ): Promise<string> {
-        if (expressao.entidadeChamada.simbolo.lexema === 'maiusculo' || expressao.entidadeChamada.simbolo.lexema === 'maiúsculo') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length !== 0) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não aceita argumentos nesta fase do compilador.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            this.instrucoes.push('callvirt instance string [mscorlib]System.String::ToUpper()');
-            return 'texto';
+    // `tamanho`, `chaves` e `valores`; qualquer outro nome não é método nativo.
+    private async emitirMetodoNativoDeColecao(nome: string, objeto: any, argumentos: any[], tipoObjeto: string): Promise<string> {
+        if (nome !== 'tamanho' && nome !== 'chaves' && nome !== 'valores') {
+            throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+        }
+        if (argumentos.length !== 0) {
+            throw new ErroCompilador(`Método '${nome}' não aceita argumentos nesta fase do compilador.`);
         }
 
-        if (expressao.entidadeChamada.simbolo.lexema === 'concatenar') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length < 1) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' espera ao menos 1 argumento.`);
-            }
-            if (expressao.argumentos.some((argumento: any) => this.resolverTipoConstruto(argumento) !== 'texto')) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer argumentos de texto.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            for (const argumento of expressao.argumentos) {
-                await this.emitirConstrutoParaTipoEsperado(argumento, 'texto');
-                this.instrucoes.push('call string [mscorlib]System.String::Concat(string, string)');
-            }
-            return 'texto';
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'fatiar') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length < 1 || expressao.argumentos.length > 2) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' espera 1 ou 2 argumentos.`);
-            }
-            if (!tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[0])) || this.resolverTipoConstruto(expressao.argumentos[0]) === 'numero') {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer índice inicial inteiro.`);
-            }
-            if (expressao.argumentos[1] && (!tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[1])) || this.resolverTipoConstruto(expressao.argumentos[1]) === 'numero')) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer índice final inteiro.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            await expressao.argumentos[0].aceitar(this as any);
-            if (expressao.argumentos[1]) {
-                const localInicio = this.reservarLocalTemporario('inteiro');
-                this.instrucoes.push('dup');
-                this.emitirArmazenamentoVariavel(localInicio);
-                await expressao.argumentos[1].aceitar(this as any);
-                this.emitirCarregamentoVariavel(localInicio);
-                this.instrucoes.push('sub');
-                this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
-            } else {
-                this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32)');
-            }
-            return 'texto';
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'subtexto') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length !== 2) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' espera 2 argumentos.`);
-            }
-            if (
-                !tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[0])) ||
-                this.resolverTipoConstruto(expressao.argumentos[0]) === 'numero' ||
-                !tipoEhNumerico(this.resolverTipoConstruto(expressao.argumentos[1])) ||
-                this.resolverTipoConstruto(expressao.argumentos[1]) === 'numero'
-            ) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer índices inteiros.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            await expressao.argumentos[0].aceitar(this as any);
-            const localInicioSubtexto = this.reservarLocalTemporario('inteiro');
-            this.instrucoes.push('dup');
-            this.emitirArmazenamentoVariavel(localInicioSubtexto);
-            await expressao.argumentos[1].aceitar(this as any);
-            this.emitirCarregamentoVariavel(localInicioSubtexto);
-            this.instrucoes.push('sub');
-            this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
-            return 'texto';
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'inverter') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length !== 0) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não aceita argumentos nesta fase do compilador.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            this.instrucoes.push('callvirt instance char[] [mscorlib]System.String::ToCharArray()');
-            this.instrucoes.push('dup');
-            this.instrucoes.push('call void [mscorlib]System.Array::Reverse(class [mscorlib]System.Array)');
-            this.instrucoes.push('newobj instance void [mscorlib]System.String::.ctor(char[])');
-            return 'texto';
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'aparar') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length !== 0) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não aceita argumentos nesta fase do compilador.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            this.instrucoes.push('callvirt instance string [mscorlib]System.String::Trim()');
-            return 'texto';
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'apararInício') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length !== 0) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não aceita argumentos nesta fase do compilador.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            this.instrucoes.push('callvirt instance string [mscorlib]System.String::TrimStart()');
-            return 'texto';
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'apararInicio') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length !== 0) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não aceita argumentos nesta fase do compilador.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            this.instrucoes.push('callvirt instance string [mscorlib]System.String::TrimStart()');
-            return 'texto';
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'apararFim') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length !== 0) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não aceita argumentos nesta fase do compilador.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            this.instrucoes.push('callvirt instance string [mscorlib]System.String::TrimEnd()');
-            return 'texto';
-        }
-
-        if (
-            expressao.entidadeChamada.simbolo.lexema === 'contem' ||
-            expressao.entidadeChamada.simbolo.lexema === 'inclui' ||
-            expressao.entidadeChamada.simbolo.lexema === 'tudoMaiusculo' ||
-            expressao.entidadeChamada.simbolo.lexema === 'tudoMaiúsculo' ||
-            expressao.entidadeChamada.simbolo.lexema === 'tudoMinusculo' ||
-            expressao.entidadeChamada.simbolo.lexema === 'tudoMinúsculo'
-        ) {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (
-                (expressao.entidadeChamada.simbolo.lexema === 'contem' || expressao.entidadeChamada.simbolo.lexema === 'inclui') &&
-                expressao.argumentos.length !== 1
-            ) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' espera 1 argumento.`);
-            }
-            if (
-                (expressao.entidadeChamada.simbolo.lexema === 'contem' || expressao.entidadeChamada.simbolo.lexema === 'inclui') &&
-                this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto'
-            ) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer argumento de texto.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            if (expressao.entidadeChamada.simbolo.lexema === 'contem' || expressao.entidadeChamada.simbolo.lexema === 'inclui') {
-                await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
-                this.instrucoes.push('callvirt instance bool [mscorlib]System.String::Contains(string)');
-            } else {
-                this.instrucoes.push('dup');
-                if (expressao.entidadeChamada.simbolo.lexema === 'tudoMaiusculo' || expressao.entidadeChamada.simbolo.lexema === 'tudoMaiúsculo') {
-                    this.instrucoes.push('callvirt instance string [mscorlib]System.String::ToUpper()');
-                } else {
-                    this.instrucoes.push('callvirt instance string [mscorlib]System.String::ToLower()');
-                }
-                this.instrucoes.push('call bool [mscorlib]System.String::op_Equality(string, string)');
-            }
-            return 'logico';
-        }
-        if (expressao.entidadeChamada.simbolo.lexema === 'particao' || expressao.entidadeChamada.simbolo.lexema === 'partição') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length !== 1) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' espera 1 argumento.`);
-            }
-            if (this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto') {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer argumento de texto.`);
-            }
-
-            const localTextoParticao = this.reservarLocalTemporario('texto');
-            const localSeparadorParticao = this.reservarLocalTemporario('texto');
-            const localIndiceParticao = this.reservarLocalTemporario('inteiro');
-            const localResultadoParticao = this.reservarLocalTemporario('texto()');
-            const rotuloSeparadorEncontrado = this.gerarRotulo();
-            const rotuloFimParticao = this.gerarRotulo();
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            this.emitirArmazenamentoVariavel(localTextoParticao);
-            await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
-            this.emitirArmazenamentoVariavel(localSeparadorParticao);
-
-            this.emitirCarregamentoVariavel(localTextoParticao);
-            this.emitirCarregamentoVariavel(localSeparadorParticao);
-            this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string)');
-            this.emitirArmazenamentoVariavel(localIndiceParticao);
-
-            this.instrucoes.push('ldc.i4.3');
-            this.instrucoes.push('newarr string');
-            this.emitirArmazenamentoVariavel(localResultadoParticao);
-
-            this.emitirCarregamentoVariavel(localIndiceParticao);
-            this.instrucoes.push('ldc.i4.m1');
-            this.instrucoes.push('ceq');
-            this.instrucoes.push(`brfalse ${rotuloSeparadorEncontrado}`);
-
-            this.emitirCarregamentoVariavel(localResultadoParticao);
-            this.instrucoes.push('ldc.i4.0');
-            this.emitirCarregamentoVariavel(localTextoParticao);
-            this.instrucoes.push('stelem.ref');
-            this.emitirCarregamentoVariavel(localResultadoParticao);
-            this.instrucoes.push('ldc.i4.1');
-            this.instrucoes.push('ldstr ""');
-            this.instrucoes.push('stelem.ref');
-            this.emitirCarregamentoVariavel(localResultadoParticao);
-            this.instrucoes.push('ldc.i4.2');
-            this.instrucoes.push('ldstr ""');
-            this.instrucoes.push('stelem.ref');
-            this.instrucoes.push(`br ${rotuloFimParticao}`);
-
-            this.emitirRotulo(rotuloSeparadorEncontrado);
-            this.emitirCarregamentoVariavel(localResultadoParticao);
-            this.instrucoes.push('ldc.i4.0');
-            this.emitirCarregamentoVariavel(localTextoParticao);
-            this.instrucoes.push('ldc.i4.0');
-            this.emitirCarregamentoVariavel(localIndiceParticao);
-            this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
-            this.instrucoes.push('stelem.ref');
-            this.emitirCarregamentoVariavel(localResultadoParticao);
-            this.instrucoes.push('ldc.i4.1');
-            this.emitirCarregamentoVariavel(localSeparadorParticao);
-            this.instrucoes.push('stelem.ref');
-            this.emitirCarregamentoVariavel(localResultadoParticao);
-            this.instrucoes.push('ldc.i4.2');
-            this.emitirCarregamentoVariavel(localTextoParticao);
-            this.emitirCarregamentoVariavel(localIndiceParticao);
-            this.emitirCarregamentoVariavel(localSeparadorParticao);
-            this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::get_Length()');
-            this.instrucoes.push('add');
-            this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32)');
-            this.instrucoes.push('stelem.ref');
-
-            this.emitirRotulo(rotuloFimParticao);
-            this.emitirCarregamentoVariavel(localResultadoParticao);
-            return 'texto()';
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'encontrar') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length < 1 || expressao.argumentos.length > 2) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' espera 1 ou 2 argumentos.`);
-            }
-            if (this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto') {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer subtexto de tipo texto.`);
-            }
-            if (expressao.argumentos[1]) {
-                const tipoIndiceInicio = this.resolverTipoConstruto(expressao.argumentos[1]);
-                if (!tipoEhNumerico(tipoIndiceInicio) || tipoIndiceInicio === 'numero') {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer índice inicial inteiro.`);
-                }
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
-            if (expressao.argumentos[1]) {
-                await expressao.argumentos[1].aceitar(this as any);
-                this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string, int32)');
-            } else {
-                this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string)');
-            }
-            return 'inteiro';
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'iniciaCom') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length !== 1) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' espera 1 argumento.`);
-            }
-            if (this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto') {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer argumento de texto.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
-            this.instrucoes.push('callvirt instance bool [mscorlib]System.String::StartsWith(string)');
-            return 'logico';
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'terminaCom') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length !== 1) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' espera 1 argumento.`);
-            }
-            if (this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto') {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer argumento de texto.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
-            this.instrucoes.push('callvirt instance bool [mscorlib]System.String::EndsWith(string)');
-            return 'logico';
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'minusculo') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length !== 0) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não aceita argumentos nesta fase do compilador.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            this.instrucoes.push('callvirt instance string [mscorlib]System.String::ToLower()');
-            return 'texto';
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'substituir') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length !== 2) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' espera 2 argumento(s).`);
-            }
-            if (this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto' || this.resolverTipoConstruto(expressao.argumentos[1]) !== 'texto') {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer argumentos de texto.`);
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
-            await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[1], 'texto');
-            this.instrucoes.push('callvirt instance string [mscorlib]System.String::Replace(string, string)');
-            return 'texto';
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'divida' || expressao.entidadeChamada.simbolo.lexema === 'dividir') {
-            if (!tipoEhTexto(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-            if (expressao.argumentos.length < 1 || expressao.argumentos.length > 2) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' espera 1 ou 2 argumentos.`);
-            }
-            if (this.resolverTipoConstruto(expressao.argumentos[0]) !== 'texto') {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer argumento de texto.`);
-            }
-
-            if (expressao.argumentos[1]) {
-                const tipoLimite = this.resolverTipoConstruto(expressao.argumentos[1]);
-                if (!tipoEhNumerico(tipoLimite) || tipoLimite === 'numero') {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' requer limite inteiro quando informado.`);
-                }
-            }
-
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            await this.emitirConstrutoParaTipoEsperado(expressao.argumentos[0], 'texto');
-            this.instrucoes.push('callvirt instance char[] [mscorlib]System.String::ToCharArray()');
-            if (expressao.argumentos[1]) {
-                await expressao.argumentos[1].aceitar(this as any);
-                this.instrucoes.push('callvirt instance string[] [mscorlib]System.String::Split(char[], int32)');
-            } else {
-                this.instrucoes.push('callvirt instance string[] [mscorlib]System.String::Split(char[])');
-            }
-            return 'texto()';
-        }
-
-        if (expressao.argumentos.length !== 0) {
-            throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não aceita argumentos nesta fase do compilador.`);
-        }
-
-        if (expressao.entidadeChamada.simbolo.lexema === 'tamanho') {
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
+        if (nome === 'tamanho') {
+            await objeto.aceitar(this as any);
             this.emitirCarregamentoTamanhoColecao(tipoObjeto);
             return 'inteiro';
         }
 
-        if (expressao.entidadeChamada.simbolo.lexema === 'chaves') {
+        if (nome === 'chaves') {
             if (!tipoEhDicionario(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
+                throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
             }
 
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
+            await objeto.aceitar(this as any);
             this.emitirConstrucaoListaDeChavesDicionario(tipoObjeto);
             return mapearTipoColecaoChaves(tipoObjeto);
         }
 
-        if (expressao.entidadeChamada.simbolo.lexema === 'valores') {
-            await expressao.entidadeChamada.objeto.aceitar(this as any);
-            if (tipoEhVetor(tipoObjeto)) {
-                return tipoObjeto;
-            }
-            if (tipoEhDicionario(tipoObjeto)) {
-                this.emitirConstrucaoListaDeValoresDicionario(tipoObjeto);
-                return mapearTipoColecaoValores(tipoObjeto);
-            }
-
-            throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
+        await objeto.aceitar(this as any);
+        if (tipoEhVetor(tipoObjeto)) {
+            return tipoObjeto;
+        }
+        if (tipoEhDicionario(tipoObjeto)) {
+            this.emitirConstrucaoListaDeValoresDicionario(tipoObjeto);
+            return mapearTipoColecaoValores(tipoObjeto);
         }
 
-        throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
+        throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+    }
+
+    // `texto.particao(separador)`: o vetor `[antes, separador, depois]`, ou `[texto, "", ""]`
+    // quando o separador não aparece.
+    private async emitirParticao(objeto: any, separador: any): Promise<void> {
+        const localTexto = this.reservarLocalTemporario('texto');
+        const localSeparador = this.reservarLocalTemporario('texto');
+        const localIndice = this.reservarLocalTemporario('inteiro');
+        const localResultado = this.reservarLocalTemporario('texto()');
+        const rotuloSeparadorEncontrado = this.gerarRotulo();
+        const rotuloFim = this.gerarRotulo();
+
+        await objeto.aceitar(this as any);
+        this.emitirArmazenamentoVariavel(localTexto);
+        await this.emitirConstrutoParaTipoEsperado(separador, 'texto');
+        this.emitirArmazenamentoVariavel(localSeparador);
+
+        this.emitirCarregamentoVariavel(localTexto);
+        this.emitirCarregamentoVariavel(localSeparador);
+        this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string)');
+        this.emitirArmazenamentoVariavel(localIndice);
+
+        this.instrucoes.push('ldc.i4.3');
+        this.instrucoes.push('newarr string');
+        this.emitirArmazenamentoVariavel(localResultado);
+
+        this.emitirCarregamentoVariavel(localIndice);
+        this.instrucoes.push('ldc.i4.m1');
+        this.instrucoes.push('ceq');
+        this.instrucoes.push(`brfalse ${rotuloSeparadorEncontrado}`);
+
+        this.emitirCarregamentoVariavel(localResultado);
+        this.instrucoes.push('ldc.i4.0');
+        this.emitirCarregamentoVariavel(localTexto);
+        this.instrucoes.push('stelem.ref');
+        this.emitirCarregamentoVariavel(localResultado);
+        this.instrucoes.push('ldc.i4.1');
+        this.instrucoes.push('ldstr ""');
+        this.instrucoes.push('stelem.ref');
+        this.emitirCarregamentoVariavel(localResultado);
+        this.instrucoes.push('ldc.i4.2');
+        this.instrucoes.push('ldstr ""');
+        this.instrucoes.push('stelem.ref');
+        this.instrucoes.push(`br ${rotuloFim}`);
+
+        this.emitirRotulo(rotuloSeparadorEncontrado);
+        this.emitirCarregamentoVariavel(localResultado);
+        this.instrucoes.push('ldc.i4.0');
+        this.emitirCarregamentoVariavel(localTexto);
+        this.instrucoes.push('ldc.i4.0');
+        this.emitirCarregamentoVariavel(localIndice);
+        this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
+        this.instrucoes.push('stelem.ref');
+        this.emitirCarregamentoVariavel(localResultado);
+        this.instrucoes.push('ldc.i4.1');
+        this.emitirCarregamentoVariavel(localSeparador);
+        this.instrucoes.push('stelem.ref');
+        this.emitirCarregamentoVariavel(localResultado);
+        this.instrucoes.push('ldc.i4.2');
+        this.emitirCarregamentoVariavel(localTexto);
+        this.emitirCarregamentoVariavel(localIndice);
+        this.emitirCarregamentoVariavel(localSeparador);
+        this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::get_Length()');
+        this.instrucoes.push('add');
+        this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32)');
+        this.instrucoes.push('stelem.ref');
+
+        this.emitirRotulo(rotuloFim);
+        this.emitirCarregamentoVariavel(localResultado);
     }
 
     /**

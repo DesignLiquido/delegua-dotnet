@@ -1087,6 +1087,14 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva(A().f())',
         ],
     ],
+    [
+        'apararInício com acento em variável de texto',
+        ['var t: texto = "  a  "', 'escreva("[" + t.apararInício() + "]")'],
+    ],
+    [
+        'minúsculo com acento no retorno de função',
+        ['funcao f(): texto { retorna "AbC" }', 'escreva(f().minúsculo())'],
+    ],
 ];
 
 // A exceção não tratada é escrita pelo runtime na página de código do console, por isso

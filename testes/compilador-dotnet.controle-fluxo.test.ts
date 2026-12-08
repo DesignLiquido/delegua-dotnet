@@ -825,6 +825,41 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('callvirt instance string [mscorlib]System.String::TrimEnd()');
     });
 
+    it('Texto apararInício com acento em variável compila para TrimStart', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar([
+            'var t: texto = "  Delegua  "',
+            'escreva(t.apararInício())',
+        ]);
+
+        expect(resultado).toContain('callvirt instance string [mscorlib]System.String::TrimStart()');
+    });
+
+    it('Texto minúsculo com acento no retorno de função compila para ToLower', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar([
+            'funcao f(): texto { retorna "DeLeGuA" }',
+            'escreva(f().minúsculo())',
+        ]);
+
+        expect(resultado).toContain('callvirt instance string [mscorlib]System.String::ToLower()');
+    });
+
+    it('Método desconhecido com argumentos no retorno de função falha como não implementado', async () => {
+        const compilador = new CompiladorDotnet();
+
+        await expect(
+            compilador.compilar([
+                'funcao f(): texto { retorna "a" }',
+                'f().foo(1)',
+            ])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Método 'foo' não implementado para 'texto'.",
+        });
+    });
+
     it('Texto concatenar compila para String.Concat em cadeia', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([

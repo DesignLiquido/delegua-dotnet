@@ -899,22 +899,26 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
     async visitarExpressaoDeChamada(expressao: Chamada): Promise<string> {
         if (expressao.entidadeChamada instanceof AcessoMetodo) {
-            const tipoObjeto = this.resolverTipoConstruto(expressao.entidadeChamada.objeto);
-            if (tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(expressao.entidadeChamada.nomeMetodo)) {
-                return this.emitirMetodoVetor(expressao.entidadeChamada.nomeMetodo, expressao.entidadeChamada.objeto, expressao, tipoObjeto);
+            const nome = expressao.entidadeChamada.nomeMetodo;
+            const objeto = expressao.entidadeChamada.objeto;
+            const tipoObjeto = this.resolverTipoConstruto(objeto);
+            if (tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(nome)) {
+                return this.emitirMetodoVetor(nome, objeto, expressao, tipoObjeto);
             }
 
-            return this.emitirMetodoNativoPorAcessoMetodo(expressao as Chamada & { entidadeChamada: AcessoMetodo }, tipoObjeto);
+            return this.emitirMetodoNativo(nome, objeto, expressao, tipoObjeto);
         }
 
         if (expressao.entidadeChamada instanceof AcessoMetodoOuPropriedade) {
-            const tipoObjeto = this.resolverTipoConstruto(expressao.entidadeChamada.objeto);
+            const nome = expressao.entidadeChamada.simbolo.lexema;
+            const objeto: any = expressao.entidadeChamada.objeto;
+            const tipoObjeto = this.resolverTipoConstruto(objeto);
             const classe = this.classes.get(tipoObjeto);
             if (classe) {
-                const localizacaoMetodo = this.localizarMetodoClasse(classe.nome, expressao.entidadeChamada.simbolo.lexema);
+                const localizacaoMetodo = this.localizarMetodoClasse(classe.nome, nome);
                 const metodoClasse = localizacaoMetodo?.metodo;
                 if (!metodoClasse || metodoClasse.eConstrutor) {
-                    throw new ErroCompilador(`Método '${expressao.entidadeChamada.simbolo.lexema}' não existe na classe '${classe.nome}'.`);
+                    throw new ErroCompilador(`Método '${nome}' não existe na classe '${classe.nome}'.`);
                 }
 
                 if (expressao.argumentos.length !== metodoClasse.parametros.length) {
@@ -923,7 +927,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                     );
                 }
 
-                await expressao.entidadeChamada.objeto.aceitar(this as any);
+                await objeto.aceitar(this as any);
                 for (let indice = 0; indice < expressao.argumentos.length; indice++) {
                     const argumento = expressao.argumentos[indice];
                     const parametro = metodoClasse.parametros[indice];
@@ -941,8 +945,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
                 // Métodos de classe são virtuais. Pela `super`, a chamada precisa ser não
                 // virtual: com `callvirt`, voltaria para a sobrescrita da classe derivada.
-                const objeto: any = expressao.entidadeChamada.objeto;
-                const viaSuper = objeto instanceof Super || (objeto instanceof Chamada && objeto.entidadeChamada instanceof Super);
+                const viaSuper =objeto instanceof Super || (objeto instanceof Chamada && objeto.entidadeChamada instanceof Super);
                 this.instrucoes.push(
                     `${viaSuper ? 'call' : 'callvirt'} instance ${metodoClasse.tipoRetornoCil} class ${localizacaoMetodo?.classeDona.nome || classe.nome}::${metodoClasse.nomeCil}(${metodoClasse.parametros
                         .map((parametro) => parametro.tipoCil)
@@ -951,11 +954,11 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                 return metodoClasse.tipoRetornoDelegua;
             }
 
-            if (tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(expressao.entidadeChamada.simbolo.lexema)) {
-                return this.emitirMetodoVetor(expressao.entidadeChamada.simbolo.lexema, expressao.entidadeChamada.objeto, expressao, tipoObjeto);
+            if (tipoEhVetor(tipoObjeto) && METODOS_VETOR.has(nome)) {
+                return this.emitirMetodoVetor(nome, objeto, expressao, tipoObjeto);
             }
 
-            return this.emitirMetodoNativoPorAcessoMetodoOuPropriedade(expressao as Chamada & { entidadeChamada: AcessoMetodoOuPropriedade }, tipoObjeto);
+            return this.emitirMetodoNativo(nome, objeto, expressao, tipoObjeto);
         }
 
         if (!(expressao.entidadeChamada instanceof Variavel)) {
