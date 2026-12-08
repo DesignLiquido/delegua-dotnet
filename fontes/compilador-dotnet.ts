@@ -1,4 +1,6 @@
 import {
+    Agrupamento,
+    Atribuir,
     AvaliadorSintatico,
     Bloco,
     Classe,
@@ -12,6 +14,7 @@ import {
     Fazer,
     FuncaoDeclaracao,
     Lexador,
+    Literal,
     Para,
     ParaCada,
     Retorna,
@@ -30,12 +33,15 @@ import {
     CampoClasseCompilado,
     ClasseCompilada,
     MetodoClasseCompilado,
+    ParametroCompilado,
     VariavelLocal,
+    instrucaoValorPadrao,
     normalizarTipo,
     obterTipoElementoVetor,
     tipoEhNumerico,
     tipoEhTexto,
     tipoEhVetor,
+    tipoGuardaNuloEmPresenca,
 } from './tipos';
 
 // Com a saída redirecionada, o .NET no Windows a codifica na página de código do console
@@ -126,6 +132,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.declaracoesGlobais = new Set();
         this.globais = new Map();
         this.camposGlobais = [];
+        this.nomesQueRecebemNulo = new Set();
 
         const declaracoes = await this.analisarCodigo(codigo);
 
@@ -144,6 +151,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         }
 
         this.marcarVariaveisGlobais(declaracoes);
+        this.marcarVariaveisQueRecebemNulo(declaracoes);
 
         // Funções e classes são compiladas depois do código de topo, quando todas as
         // variáveis globais e seus tipos já estão registrados.
@@ -249,6 +257,28 @@ ${metodo.corpo}`).join('') +
             throw new ErroCompilador(
                 `Não pode comparar valor do tipo '${local.tipoDelegua}' com caso do tipo '${tipoConstruto}' em 'escolha'.`
             );
+        }
+
+        // Valor primitivo: `caso nulo` vale quando a presença está desligada, e os demais
+        // casos exigem a presença ligada.
+        if (tipoGuardaNuloEmPresenca(local.tipoDelegua)) {
+            if (tipoConstruto === 'nulo') {
+                await this.emitirNuloSemValor(construto);
+                if (local.presenca) {
+                    this.emitirCarregamentoVariavel(local.presenca);
+                    this.instrucoes.push('ldc.i4.0', 'ceq');
+                } else {
+                    this.instrucoes.push('ldc.i4.0');
+                }
+                return;
+            }
+
+            if (local.presenca) {
+                await this.emitirComparacaoIgualdadeComLocal({ ...local, presenca: undefined }, construto);
+                this.emitirCarregamentoVariavel(local.presenca);
+                this.instrucoes.push('and');
+                return;
+            }
         }
 
         if (tipoEhNumerico(local.tipoDelegua) && tipoEhNumerico(tipoConstruto)) {
@@ -476,7 +506,8 @@ ${metodo.corpo}`).join('') +
                 declaracao.linha
             );
         }
-        if (!this.tipoAtribuivel(tipoInicializador, tipoDelegua)) {
+        const nuloEmPresenca = tipoInicializador === 'nulo' && tipoGuardaNuloEmPresenca(tipoDelegua);
+        if (!nuloEmPresenca && !this.tipoAtribuivel(tipoInicializador, tipoDelegua)) {
             throw new ErroCompilador(
                 `Variável '${declaracao.simbolo.lexema}' é '${tipoDelegua}', mas recebeu '${tipoInicializador}'.`,
                 declaracao.linha
@@ -486,12 +517,28 @@ ${metodo.corpo}`).join('') +
         const global = this.declaracoesGlobais.has(declaracao);
         // Uma redeclaração de topo reaproveita o campo (e o de presença) da anterior.
         const presencaGlobalAnterior = global ? this.globalRedeclarada(declaracao, tipoDelegua)?.presenca : undefined;
-        const opcional = await this.emitirLeituraOpcional(declaracao.inicializador);
+        const nome = declaracao.simbolo.lexema;
+        const criarPresenca = () =>
+            presencaGlobalAnterior ??
+            (global ? this.criarCampoGlobal(`${nome}_presente`, 'logico') : this.reservarLocalTemporario('logico'));
         let presenca: VariavelLocal | undefined;
+
+        // `var n: inteiro = nulo`: a variável começa com o valor padrão e a presença desligada.
+        if (nuloEmPresenca) {
+            presenca = criarPresenca();
+            await this.emitirNuloSemValor(declaracao.inicializador);
+            this.instrucoes.push('ldc.i4.0');
+            this.emitirArmazenamentoVariavel(presenca);
+            this.instrucoes.push(instrucaoValorPadrao(this.mapearTipoCil(tipoDelegua)));
+            const variavelNula = this.declararVariavel(declaracao, tipoDelegua);
+            variavelNula.presenca = presenca;
+            this.emitirArmazenamentoVariavel(variavelNula);
+            return;
+        }
+
+        const opcional = await this.emitirLeituraOpcional(declaracao.inicializador);
         if (opcional) {
-            presenca = global
-                ? presencaGlobalAnterior ?? this.criarCampoGlobal(`${declaracao.simbolo.lexema}_presente`, 'logico')
-                : this.reservarLocalTemporario('logico');
+            presenca = criarPresenca();
             this.emitirArmazenamentoVariavel(presenca);
             this.emitirCarregamentoVariavel(opcional);
             if (tipoDelegua === 'numero' && opcional.tipoDelegua === 'inteiro') {
@@ -499,7 +546,9 @@ ${metodo.corpo}`).join('') +
             }
         } else {
             await this.emitirConstrutoParaTipoEsperado(declaracao.inicializador, tipoDelegua);
-            presenca = presencaGlobalAnterior;
+            presenca =
+                presencaGlobalAnterior ??
+                (tipoGuardaNuloEmPresenca(tipoDelegua) && this.nomesQueRecebemNulo.has(nome) ? criarPresenca() : undefined);
             if (presenca) {
                 this.instrucoes.push('ldc.i4.1');
                 this.emitirArmazenamentoVariavel(presenca);
@@ -615,6 +664,60 @@ ${metodo.corpo}`).join('') +
         }
     }
 
+    /**
+     * Marca os nomes das variáveis que recebem `nulo` numa declaração ou atribuição, seja
+     * o literal, seja outra variável marcada (`x = y`). As variáveis `inteiro`, `numero` e
+     * `logico` com esses nomes ganham um local (ou campo) de presença: na declaração, ou no
+     * início da função ou método, para parâmetros. A marcação é por nome, em todo o
+     * programa: uma variável homônima em outro escopo também ganha a presença, sem efeito
+     * no resultado.
+     */
+    private marcarVariaveisQueRecebemNulo(declaracoes: Declaracao[]): void {
+        const atribuicoes: Array<{ nome: string; valor: any }> = [];
+        const visitados = new Set<any>();
+        const coletar = (no: any): void => {
+            if (!no || typeof no !== 'object' || visitados.has(no)) return;
+            visitados.add(no);
+            if ((no instanceof Var || no instanceof Const) && no.inicializador) {
+                atribuicoes.push({ nome: no.simbolo.lexema, valor: no.inicializador });
+            }
+            if (no instanceof Atribuir && no.alvo instanceof Variavel && !no.indice) {
+                atribuicoes.push({ nome: no.alvo.simbolo.lexema, valor: no.valor });
+            }
+            for (const valor of Object.values(no)) {
+                coletar(valor);
+            }
+        };
+        declaracoes.forEach(coletar);
+
+        for (let mudou = true; mudou; ) {
+            mudou = false;
+            for (const { nome, valor } of atribuicoes) {
+                let origem = valor;
+                while (origem instanceof Agrupamento) origem = (origem as any).expressao;
+                const recebeNulo =
+                    (origem instanceof Literal && origem.valor === null) ||
+                    (origem instanceof Variavel && this.nomesQueRecebemNulo.has(origem.simbolo.lexema));
+                if (recebeNulo && !this.nomesQueRecebemNulo.has(nome)) {
+                    this.nomesQueRecebemNulo.add(nome);
+                    mudou = true;
+                }
+            }
+        }
+    }
+
+    // Parâmetros `inteiro`, `numero` e `logico` que recebem `nulo` no corpo ganham um local
+    // de presença, ligado no início do método.
+    private criarPresencaDeParametros(parametros: ParametroCompilado[]): void {
+        for (const parametro of parametros) {
+            if (!tipoGuardaNuloEmPresenca(parametro.tipoDelegua) || !this.nomesQueRecebemNulo.has(parametro.nome)) continue;
+            const variavel = this.variaveis.get(parametro.nome);
+            variavel.presenca = this.reservarLocalTemporario('logico');
+            this.instrucoes.push('ldc.i4.1');
+            this.emitirArmazenamentoVariavel(variavel.presenca);
+        }
+    }
+
     // O `.locals init` zera o local, e o campo estático também começa zerado:
     // a variável começa com o valor padrão do tipo no .NET. A redeclaração de uma
     // global reaproveita o campo, que então é zerado aqui.
@@ -631,10 +734,7 @@ ${metodo.corpo}`).join('') +
         const redeclarada = this.declaracoesGlobais.has(declaracao) && this.globalRedeclarada(declaracao, tipoDelegua);
         const variavel = this.declararVariavel(declaracao, tipoDelegua);
         if (redeclarada) {
-            const tipoCil = variavel.tipoCil;
-            this.instrucoes.push(
-                tipoCil === 'int32' || tipoCil === 'bool' ? 'ldc.i4.0' : tipoCil === 'float64' ? 'ldc.r8 0.0' : 'ldnull'
-            );
+            this.instrucoes.push(instrucaoValorPadrao(variavel.tipoCil));
             this.emitirArmazenamentoVariavel(variavel);
             if (variavel.presenca) {
                 this.instrucoes.push('ldc.i4.1');
@@ -706,8 +806,19 @@ ${metodo.corpo}`).join('') +
             throw new ErroCompilador(`Tipo '${tipoEscolha}' não suportado em 'escolha'.`);
         }
 
+        // Um valor primitivo que pode ser nulo leva a presença junto (`caso nulo`).
+        const presencaEscolha = tipoGuardaNuloEmPresenca(tipoEscolha) && this.ehLeituraOpcional(declaracao.identificadorOuLiteral)
+            ? this.reservarLocalTemporario('logico')
+            : undefined;
         const localEscolha = this.reservarLocalTemporario(tipoEscolha);
-        await declaracao.identificadorOuLiteral.aceitar(this as any);
+        if (presencaEscolha) {
+            const opcional = await this.emitirLeituraOpcional(declaracao.identificadorOuLiteral);
+            this.emitirArmazenamentoVariavel(presencaEscolha);
+            this.emitirCarregamentoVariavel(opcional);
+            localEscolha.presenca = presencaEscolha;
+        } else {
+            await declaracao.identificadorOuLiteral.aceitar(this as any);
+        }
         this.emitirArmazenamentoVariavel(localEscolha);
 
         const rotuloFim = this.gerarRotulo();
@@ -806,6 +917,7 @@ ${metodo.corpo}`).join('') +
                     armazenamento: 'argumento',
                 });
             }
+            this.criarPresencaDeParametros(metodoClasse.parametros);
 
             if (metodoClasse.eConstrutor) {
                 this.instrucoes.push('ldarg 0');
@@ -967,6 +1079,7 @@ ${metodo.corpo}`).join('') +
                     armazenamento: 'argumento',
                 });
             }
+            this.criarPresencaDeParametros(funcao.parametros);
 
             for (const item of declaracao.funcao.corpo) {
                 await item.aceitar(this as any);
@@ -1048,6 +1161,9 @@ ${metodo.corpo}`).join('') +
                 armazenamento: 'local',
             };
             this.declararLocal(nome, variavel);
+            if (tipoGuardaNuloEmPresenca(tipoElemento) && this.nomesQueRecebemNulo.has(nome)) {
+                variavel.presenca = this.reservarLocalTemporario('logico');
+            }
         }
 
         const colecao = this.reservarLocalTemporario(tipoColecao);

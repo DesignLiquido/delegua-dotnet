@@ -100,6 +100,17 @@ export function tipoEhPrimitivoSuportado(tipo: string): boolean {
     return ['inteiro', 'numero', 'logico', 'texto'].includes(tipo);
 }
 
+// `inteiro`, `numero` e `logico` são tipos de valor no CIL: uma variável desses tipos guarda
+// `nulo` num local (ou campo) de presença, que vale 0 quando ela é nula.
+export function tipoGuardaNuloEmPresenca(tipo: string): boolean {
+    return tipo === 'inteiro' || tipo === 'numero' || tipo === 'logico';
+}
+
+// Instrução que carrega o valor padrão do .NET para o tipo CIL (zero, falso ou `null`).
+export function instrucaoValorPadrao(tipoCil: string): string {
+    return tipoCil === 'int32' || tipoCil === 'bool' ? 'ldc.i4.0' : tipoCil === 'float64' ? 'ldc.r8 0.0' : 'ldnull';
+}
+
 export function tipoEhTexto(tipo: string): boolean {
     return tipo === 'texto';
 }

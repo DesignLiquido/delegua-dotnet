@@ -123,6 +123,22 @@ export abstract class CompiladorColecoes extends CompiladorInferencia {
         return valor;
     }
 
+    // Diz, sem emitir nada, se `emitirLeituraOpcional` trata a expressão.
+    protected ehLeituraOpcional(expressao: any): boolean {
+        while (expressao instanceof Agrupamento) {
+            expressao = expressao.expressao;
+        }
+
+        if (expressao instanceof Variavel) {
+            return Boolean(this.variaveis.get(expressao.simbolo.lexema)?.presenca);
+        }
+
+        return (
+            expressao instanceof AcessoIndiceVariavel &&
+            tipoEhDicionario(this.resolverTipoConstruto(expressao.entidadeChamada))
+        );
+    }
+
     // Deixa a presença na pilha e retorna o local que guarda o valor da leitura.
     protected async emitirLeituraOpcional(expressao: any): Promise<VariavelLocal | undefined> {
         while (expressao instanceof Agrupamento) {

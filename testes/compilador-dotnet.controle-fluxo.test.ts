@@ -2277,6 +2277,49 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toMatch(/ldloc 0\s+call string 'texto_ou_nulo'\(string\)\s+call string \[mscorlib\]System\.String::Concat\(string, string\)/);
     });
 
+    it('Variável primitiva declarada com nulo desliga a presença e guarda o valor padrão', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var n: inteiro = nulo', 'escreva(n == nulo)', 'n = 5']);
+
+        expect(resultado).toContain('.locals init (bool V_0, int32 V_1)');
+        expect(resultado).toMatch(/saida_configurada:\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4\.0\s+stloc 1\s+ldloc 0\s+ldc\.i4\.0\s+ceq/);
+        expect(resultado).toMatch(/ldc\.i4 5\s+ldc\.i4\.1\s+stloc 0\s+stloc 1/);
+    });
+
+    it('Variável primitiva que recebe nulo depois ganha presença ligada na declaração', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var m = 2', 'm = nulo', 'var k = 3']);
+
+        expect(resultado).toContain('.locals init (bool V_0, int32 V_1, int32 V_2)');
+        expect(resultado).toMatch(/ldc\.i4 2\s+ldc\.i4\.1\s+stloc 0\s+stloc 1\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4\.0\s+stloc 1\s+ldc\.i4 3\s+stloc 2/);
+    });
+
+    it('Igualdade entre primitivos com presença compara valores e presenças', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var n: inteiro = nulo', 'var m = 2', 'escreva(n == m)']);
+
+        expect(resultado).toMatch(/ldloc 0\s+stloc 3\s+ldloc 1\s+stloc 4\s+ldloc 2\s+stloc 5\s+ldloc 4\s+ldloc 5\s+ceq\s+ldloc 3\s+ldc\.i4\.1\s+ceq\s+and/);
+    });
+
+    it('Parâmetro primitivo que recebe nulo ganha presença ligada no início da função', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['funcao p(n: inteiro) {', '    n = nulo', '}']);
+
+        expect(resultado).toMatch(/\.locals init \(bool V_0\)\s+ldc\.i4\.1\s+stloc 0\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4\.0\s+starg 0\s+ret/);
+    });
+
+    it('Escolha com caso nulo sobre variável primitiva testa a presença', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var n: inteiro = nulo',
+            'escolha (n) {',
+            '    caso 0:',
+            '        escreva("zero")',
+            '    caso nulo:',
+            '        escreva("nulo")',
+            '}',
+        ]);
+
+        expect(resultado).toMatch(/ldloc 0\s+stloc 2\s+ldloc 1\s+stloc 3/);
+        expect(resultado).toMatch(/ldloc 3\s+ldc\.i4 0\s+ceq\s+ldloc 2\s+and\s+brtrue/);
+        expect(resultado).toMatch(/ldloc 2\s+ldc\.i4\.0\s+ceq\s+brtrue/);
+    });
+
     it('Propriedade de texto declarada começa com o texto vazio no construtor', async () => {
         const resultado = await new CompiladorDotnet().compilar([
             'classe P { nome: texto',
@@ -2302,6 +2345,9 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         [['escreva(1)', 'var v = [nulo]'], 2, 'Vetor só com nulo requer um tipo conhecido nesta fase do compilador, como em `var v: texto[] = [nulo]`.'],
         [['var t = (nulo, nulo)'], 1, 'Não foi possível deduzir o tipo de uma tupla só com nulo.'],
         [['var d = {"a": nulo}'], 1, 'Não foi possível deduzir o tipo de dicionário só com nulo.'],
+        [['var n: inteiro = 3', 'n = nulo'], 2, "Variável 'n' é do tipo 'inteiro' e não pode receber um valor do tipo 'nulo'."],
+        [['var n = 1', 'var m = n = nulo'], 2, "Nulo como valor do tipo 'inteiro' só é suportado em variáveis nesta fase do compilador."],
+        [['escreva(nulo + 1)'], 1, "Operador '+' requer operandos numéricos, mas recebeu 'nulo' e 'inteiro'."],
     ])('Nulo sem suporte em %j falha na compilação com a linha', async (codigo, linha, mensagem) => {
         await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
             name: 'ErroCompilador',

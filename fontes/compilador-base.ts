@@ -72,6 +72,8 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected globais: Map<string, VariavelLocal>;
     // Todos os campos estáticos do módulo, na ordem de criação.
     protected camposGlobais: VariavelLocal[];
+    // Nomes de variáveis que recebem `nulo` em algum lugar (ver `marcarVariaveisQueRecebemNulo`).
+    protected nomesQueRecebemNulo: Set<string>;
 
     protected calcularLimitePilha(): number {
         // Cada instrução que aumenta a pilha acrescenta no máximo um valor.

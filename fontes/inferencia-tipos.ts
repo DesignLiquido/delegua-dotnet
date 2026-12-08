@@ -356,8 +356,8 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             return true;
         }
 
-        // `caso nulo` em `escolha` sobre texto.
-        if (tipoEhTexto(tipoEsquerdo) && tipoDireito === 'nulo') {
+        // `caso nulo` em `escolha`.
+        if (tipoEhPrimitivoSuportado(tipoEsquerdo) && tipoDireito === 'nulo') {
             return true;
         }
 

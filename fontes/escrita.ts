@@ -89,9 +89,23 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
 
     /**
      * Empilha o texto de um valor primitivo (ou `nulo`) numa concatenação ou interpolação,
-     * como o interpretador: `nulo` vira o texto `nulo`.
+     * como o interpretador: `nulo` vira o texto `nulo`, também numa variável primitiva nula
+     * ou na leitura de uma chave ausente.
      */
     protected async emitirOperandoComoTexto(construto: any, tipo: string): Promise<void> {
+        const opcional = await this.emitirLeituraOpcional(construto);
+        if (opcional) {
+            const presente = this.gerarRotulo();
+            const fim = this.gerarRotulo();
+            this.instrucoes.push(`brtrue ${presente}`, 'ldstr "nulo"', `br ${fim}`);
+            this.emitirRotulo(presente);
+            this.emitirCarregamentoVariavel(opcional);
+            this.emitirConversaoParaTexto(opcional.tipoDelegua);
+            if (opcional.tipoDelegua === 'texto') this.emitirTextoOuNulo();
+            this.emitirRotulo(fim);
+            return;
+        }
+
         await construto.aceitar(this as any);
         if (tipo === 'nulo') {
             this.instrucoes.push('pop', 'ldstr "nulo"');

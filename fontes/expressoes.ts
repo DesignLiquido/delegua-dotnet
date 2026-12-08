@@ -23,7 +23,7 @@ import {
 import { ErroCompilador } from './erros/erro-compilador';
 import { REGEX_INTERPOLACAO } from './escrita';
 import { MENSAGEM_INDICE_TUPLA, MENSAGEM_INDICE_VETOR } from './indice-cil';
-import { CONVERSOES, ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, METODOS_VETOR } from './inferencia-tipos';
+import { CONVERSOES, ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, METODOS_VETOR, erroNuloPrimitivo } from './inferencia-tipos';
 import { CompiladorMetodosNativos } from './metodos-nativos';
 import {
     TIPO_LISTA_CIL,
@@ -31,6 +31,7 @@ import {
     ehConcatenacaoDeTexto,
     formatarDouble,
     instrucaoCarregarTexto,
+    instrucaoValorPadrao,
     mapearTipoColecaoChaves,
     mapearTipoColecaoValores,
     obterTipoElementoTupla,
@@ -42,6 +43,7 @@ import {
     tipoEhTexto,
     tipoEhTupla,
     tipoEhVetor,
+    tipoGuardaNuloEmPresenca,
 } from './tipos';
 
 /**
@@ -132,6 +134,33 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             return;
         }
 
+        // `n == nulo` com `n` primitivo testa a presença; sem presença, `n` nunca é nulo.
+        if (
+            igualdade &&
+            (tipoEsquerdo === 'nulo' || tipoDireito === 'nulo') &&
+            tipoGuardaNuloEmPresenca(tipoEsquerdo === 'nulo' ? tipoDireito : tipoEsquerdo)
+        ) {
+            for (const [lado, tipo] of [[expressao.esquerda, tipoEsquerdo], [expressao.direita, tipoDireito]] as [any, string][]) {
+                if (tipo === 'nulo') {
+                    await this.emitirNuloSemValor(lado);
+                } else if (!(await this.emitirLeituraOpcional(lado))) {
+                    await lado.aceitar(this as any);
+                    this.instrucoes.push('pop', 'ldc.i4.1');
+                }
+            }
+            if (tipoComparacao === 'IGUAL_IGUAL') {
+                this.instrucoes.push('ldc.i4.0', 'ceq');
+            }
+            return;
+        }
+
+        const tiposPrimitivosIguais =
+            (tipoEhNumerico(tipoEsquerdo) && tipoEhNumerico(tipoDireito)) || (tipoEsquerdo === 'logico' && tipoDireito === 'logico');
+        if (igualdade && tiposPrimitivosIguais && (this.ehLeituraOpcional(expressao.esquerda) || this.ehLeituraOpcional(expressao.direita))) {
+            await this.emitirIgualdadeComPresenca(expressao, tipoEsquerdo, tipoDireito, tipoComparacao === 'DIFERENTE');
+            return;
+        }
+
         if (tipoEhNumerico(tipoEsquerdo) && tipoEhNumerico(tipoDireito)) {
             const tipoPrevalente = tipoEsquerdo === 'numero' || tipoDireito === 'numero' ? 'numero' : 'inteiro';
 
@@ -216,6 +245,44 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         throw new ErroCompilador(`Comparação '${expressao.operador.lexema}' não implementada para '${tipoEsquerdo}' e '${tipoDireito}'.`);
     }
 
+    /**
+     * `a == b` com valores primitivos em que algum lado pode ser nulo (variável com presença
+     * ou leitura de dicionário): iguais quando os dois são nulos, ou os dois presentes com
+     * o mesmo valor. Como o valor de um nulo é sempre o padrão (zero), basta comparar os
+     * valores e as presenças. Cada lado vai para temporários na ordem de avaliação.
+     */
+    private async emitirIgualdadeComPresenca(expressao: Binario, tipoEsquerdo: string, tipoDireito: string, diferente: boolean): Promise<void> {
+        const tipoComum =
+            tipoEsquerdo === 'logico' ? 'logico' : tipoEsquerdo === 'numero' || tipoDireito === 'numero' ? 'numero' : 'inteiro';
+        const lados: Array<{ valor: VariavelLocal; presenca?: VariavelLocal }> = [];
+        for (const [lado, tipo] of [[expressao.esquerda, tipoEsquerdo], [expressao.direita, tipoDireito]] as [any, string][]) {
+            let presenca: VariavelLocal | undefined;
+            const opcional = await this.emitirLeituraOpcional(lado);
+            if (opcional) {
+                presenca = this.reservarLocalTemporario('logico');
+                this.emitirArmazenamentoVariavel(presenca);
+                this.emitirCarregamentoVariavel(opcional);
+            } else {
+                await lado.aceitar(this as any);
+            }
+            if (tipo !== tipoComum) this.instrucoes.push('conv.r8');
+            const valor = this.reservarLocalTemporario(tipoComum);
+            this.emitirArmazenamentoVariavel(valor);
+            lados.push({ valor, presenca });
+        }
+
+        for (const { valor } of lados) this.emitirCarregamentoVariavel(valor);
+        this.instrucoes.push('ceq');
+        for (const { presenca } of lados) {
+            if (presenca) this.emitirCarregamentoVariavel(presenca);
+            else this.instrucoes.push('ldc.i4.1');
+        }
+        this.instrucoes.push('ceq', 'and');
+        if (diferente) {
+            this.instrucoes.push('ldc.i4.0', 'ceq');
+        }
+    }
+
     async visitarExpressaoSeTernario(expressao: SeTernario): Promise<string> {
         const tipo = this.resolverTipoTernario(expressao);
         const rotuloSenao = this.gerarRotulo();
@@ -228,6 +295,13 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         await this.emitirConstrutoParaTipoEsperado(expressao.expressaoSenao, tipo);
         this.emitirRotulo(rotuloFim);
         return tipo;
+    }
+
+    // Avalia um valor do tipo `nulo` que não vai para a pilha: o literal não gera nada.
+    protected async emitirNuloSemValor(construto: any): Promise<void> {
+        if (construto instanceof Literal) return;
+        await construto.aceitar(this as any);
+        this.instrucoes.push('pop');
     }
 
     // Recusa atribuir a uma constante, como o interpretador faz em tempo de execução.
@@ -782,6 +856,21 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                 `Variável '${expressao.alvo.simbolo.lexema}' é do tipo '${local.tipoDelegua}' e não pode receber um valor do tipo 'nulo'.`
             );
         }
+        // `n = nulo` numa variável primitiva: valor padrão (zero nas contas, como no
+        // interpretador) e presença desligada.
+        if (tipoValor === 'nulo' && tipoGuardaNuloEmPresenca(local.tipoDelegua)) {
+            if (!local.presenca || deixarValor) {
+                throw erroNuloPrimitivo(local.tipoDelegua);
+            }
+
+            await this.emitirNuloSemValor(expressao.valor);
+            this.instrucoes.push('ldc.i4.0');
+            this.emitirArmazenamentoVariavel(local.presenca);
+            this.instrucoes.push(instrucaoValorPadrao(local.tipoCil));
+            this.emitirArmazenamentoVariavel(local);
+            return local.tipoDelegua;
+        }
+
         const atribuicaoValida =
             this.tipoAtribuivel(tipoValor, local.tipoDelegua);
 
