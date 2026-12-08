@@ -32,6 +32,7 @@ import { EXIGIR_PRESENCA_CIL } from './inferencia-tipos';
 import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
 import { AUXILIARES_DE_TEXTO_CIL } from './texto-cil';
 import {
+    BlocoProtegido,
     CampoClasseCompilado,
     ClasseCompilada,
     MetodoClasseCompilado,
@@ -122,6 +123,8 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.proximoIndiceLocal = 0;
         this.proximoRotulo = 0;
         this.pilhaRotulosLoop = [];
+        this.blocosProtegidos = [];
+        this.retornoProtegido = null;
         this.funcoes = new Map();
         this.classes = new Map();
         this.nomesDeClasses = new Set();
@@ -1060,6 +1063,8 @@ ${metodo.corpo}`).join('') +
         this.locaisTemporarios = [];
         this.proximoIndiceLocal = 0;
         this.pilhaRotulosLoop = [];
+        this.blocosProtegidos = [];
+        this.retornoProtegido = null;
         this.funcaoAtual = null;
         this.metodoClasseAtual = metodoClasse;
 
@@ -1223,6 +1228,8 @@ ${metodo.corpo}`).join('') +
         this.locaisTemporarios = [];
         this.proximoIndiceLocal = 0;
         this.pilhaRotulosLoop = [];
+        this.blocosProtegidos = [];
+        this.retornoProtegido = null;
         this.funcaoAtual = funcao;
 
         try {
@@ -1271,7 +1278,7 @@ ${metodo.corpo}`).join('') +
         this.emitirRotulo(rotuloInicio);
         await this.emitirSaltoCondicional(declaracao.condicao, rotuloFim, false);
 
-        this.pilhaRotulosLoop.push({ continua: rotuloInicio, sustar: rotuloFim });
+        this.empilharRotulosLoop(rotuloInicio, rotuloFim);
         try {
             await declaracao.corpo.aceitar(this as any);
         } finally {
@@ -1352,7 +1359,7 @@ ${metodo.corpo}`).join('') +
             this.emitirArmazenamentoVariavel(variavel.presenca);
         }
 
-        this.pilhaRotulosLoop.push({ continua: rotuloProximo, sustar: rotuloFim });
+        this.empilharRotulosLoop(rotuloProximo, rotuloFim);
         try {
             await declaracao.corpo.aceitar(this as any);
         } finally {
@@ -1375,7 +1382,7 @@ ${metodo.corpo}`).join('') +
         const rotuloFim = this.gerarRotulo();
 
         this.emitirRotulo(rotuloInicio);
-        this.pilhaRotulosLoop.push({ continua: rotuloCondicao, sustar: rotuloFim });
+        this.empilharRotulosLoop(rotuloCondicao, rotuloFim);
         try {
             await declaracao.caminhoFazer.aceitar(this as any);
         } finally {
@@ -1408,7 +1415,7 @@ ${metodo.corpo}`).join('') +
 
         this.instrucoes.push('.try');
         this.instrucoes.push('{');
-        await this.emitirDeclaracoesEmNovoEscopo(declaracao.caminhoTente || []);
+        await this.emitirBlocoProtegido('tente', declaracao.caminhoTente || []);
         this.instrucoes.push(`leave ${rotuloFim}`);
         this.instrucoes.push('}');
 
@@ -1420,7 +1427,7 @@ ${metodo.corpo}`).join('') +
             this.instrucoes.push('catch [mscorlib]System.Exception');
             this.instrucoes.push('{');
             this.instrucoes.push('pop');
-            await this.emitirDeclaracoesEmNovoEscopo(blocoPegue.corpo || []);
+            await this.emitirBlocoProtegido('tente', blocoPegue.corpo || []);
             this.instrucoes.push(`leave ${rotuloFim}`);
             this.instrucoes.push('}');
         }
@@ -1433,12 +1440,23 @@ ${metodo.corpo}`).join('') +
         if (declaracao.caminhoFinalmente) {
             this.instrucoes.push('finally');
             this.instrucoes.push('{');
-            await this.emitirDeclaracoesEmNovoEscopo(declaracao.caminhoFinalmente);
+            await this.emitirBlocoProtegido('finalmente', declaracao.caminhoFinalmente);
             this.instrucoes.push('endfinally');
             this.instrucoes.push('}');
         }
 
         this.emitirRotulo(rotuloFim);
+    }
+
+    // Emite um bloco de `tente`, `pegue` ou `finalmente`, para que `retorna`, `sustar` e
+    // `continua` dentro dele saibam que estão num bloco protegido (ver `emitirRetorno`).
+    private async emitirBlocoProtegido(tipo: BlocoProtegido, declaracoes: Declaracao[]): Promise<void> {
+        this.blocosProtegidos.push(tipo);
+        try {
+            await this.emitirDeclaracoesEmNovoEscopo(declaracoes);
+        } finally {
+            this.blocosProtegidos.pop();
+        }
     }
 
     async visitarDeclaracaoPara(declaracao: Para): Promise<any> {
@@ -1460,7 +1478,7 @@ ${metodo.corpo}`).join('') +
             await this.emitirSaltoCondicional(declaracao.condicao, rotuloFim, false);
         }
 
-        this.pilhaRotulosLoop.push({ continua: rotuloIncremento, sustar: rotuloFim });
+        this.empilharRotulosLoop(rotuloIncremento, rotuloFim);
         try {
             await declaracao.corpo.aceitar(this as any);
         } finally {
@@ -1478,11 +1496,11 @@ ${metodo.corpo}`).join('') +
     }
 
     async visitarExpressaoContinua(): Promise<any> {
-        this.instrucoes.push(`br ${this.rotuloLoopAtual().continua}`);
+        this.emitirSaltoDeLaco('continua');
     }
 
     async visitarExpressaoSustar(): Promise<any> {
-        this.instrucoes.push(`br ${this.rotuloLoopAtual().sustar}`);
+        this.emitirSaltoDeLaco('sustar');
     }
 
     async visitarExpressaoRetornar(declaracao: Retorna): Promise<any> {
@@ -1500,7 +1518,7 @@ ${metodo.corpo}`).join('') +
                 throw new ErroCompilador(`'${escopoRetorno.nome}' não deve retornar valor.`);
             }
 
-            this.instrucoes.push('ret');
+            this.emitirRetorno('vazio');
             return;
         }
 
@@ -1520,7 +1538,7 @@ ${metodo.corpo}`).join('') +
 
         await this.emitirConstrutoExigindoValor(declaracao.valor, escopoRetorno.tipoRetornoDelegua);
 
-        this.instrucoes.push('ret');
+        this.emitirRetorno(escopoRetorno.tipoRetornoDelegua);
     }
 
     async visitarExpressaoFalhar(expressao: Falhar | any): Promise<any> {

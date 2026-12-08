@@ -54,13 +54,34 @@ export interface ClasseCompilada {
     campos: Map<string, CampoClasseCompilado>;
 }
 
+// Rótulos de `continua` e `sustar` de um laço, com o número de blocos protegidos
+// (`tente`, `pegue`, `finalmente`) abertos quando o laço começou.
+export interface RotulosLaco {
+    continua: string;
+    sustar: string;
+    profundidadeProtegida: number;
+}
+
+// Tipo de bloco protegido aberto no método em compilação: o corpo de `tente` e os de
+// `pegue` saem dele por `leave`; do de `finalmente` não se pode sair por salto.
+export type BlocoProtegido = 'tente' | 'finalmente';
+
+// Destino comum dos `retorna` dentro de blocos protegidos: o rótulo no fim do método e o
+// local que guarda o valor (ausente nos métodos `vazio`).
+export interface RetornoProtegido {
+    rotulo: string;
+    valor?: VariavelLocal;
+}
+
 export interface EstadoCompilacao {
     instrucoes: string[];
     variaveis: Map<string, VariavelLocal>;
     locaisDeclarados: VariavelLocal[];
     locaisTemporarios: VariavelLocal[];
     proximoIndiceLocal: number;
-    pilhaRotulosLoop: Array<{ continua: string; sustar: string }>;
+    pilhaRotulosLoop: RotulosLaco[];
+    blocosProtegidos: BlocoProtegido[];
+    retornoProtegido: RetornoProtegido | null;
     funcaoAtual: FuncaoCompilada | null;
     classeAtual: ClasseCompilada | null;
     metodoClasseAtual: MetodoClasseCompilado | null;

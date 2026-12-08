@@ -1113,6 +1113,58 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(linhas.filter((linha) => linha === '.try')).toHaveLength(2);
     });
 
+    it('Sustar e continua dentro de tente e pegue saem do bloco por leave', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'enquanto (verdadeiro) {',
+            '    tente { continua } pegue { sustar }',
+            '    sustar',
+            '}',
+        ]);
+
+        expect(resultado).toMatch(/IL_0000:\s+ldc\.i4\.1\s+brfalse IL_0001\s+\.try\s+\{\s+leave IL_0000\s+leave IL_0002/);
+        expect(resultado).toMatch(/catch \[mscorlib\]System\.Exception\s+\{\s+pop\s+leave IL_0001\s+leave IL_0002/);
+        expect(resultado).toMatch(/IL_0002:\s+br IL_0001\s+br IL_0000\s+IL_0001:/);
+    });
+
+    it('Retorna dentro de tente guarda o valor e sai por leave até o fim do método', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(n: inteiro): inteiro {',
+            '    tente { retorna n } finalmente { escreva("f") }',
+            '    retorna 0',
+            '}',
+            'funcao g() {',
+            '    tente { retorna } pegue { }',
+            '}',
+        ]);
+
+        expect(resultado).toMatch(/\.try\s+\{\s+ldarg 0\s+stloc 0\s+leave (IL_\d+)\s+leave IL_\d+\s+\}\s+finally/);
+        expect(resultado).toMatch(/ldc\.i4 0\s+ret\s+ldstr "'f' terminou sem retornar um valor\."\s+newobj instance void \[mscorlib\]System\.Exception::\.ctor\(string\)\s+throw\s+IL_\d+:\s+ldloc 0\s+ret/);
+        expect(resultado).toContain('.locals init (int32 V_0)');
+        expect(resultado).toMatch(/\.try\s+\{\s+leave (IL_\d+)\s+leave IL_\d+\s+\}\s+catch \[mscorlib\]System\.Exception\s+\{\s+pop\s+leave IL_\d+\s+\}\s+IL_\d+:\s+ret\s+\1:\s+ret/);
+    });
+
+    it.each([
+        ['retorna', ['funcao f(): inteiro {', '    tente { } finalmente { retorna 1 }', '    retorna 0', '}'], 2],
+        ['sustar', ['enquanto (verdadeiro) {', '    tente { } finalmente { sustar }', '}'], 2],
+        ['continua', ['para cada x em [1] {', '    tente { } finalmente {', '        continua', '    }', '}'], 3],
+    ])('%s dentro de finalmente falha na compilação com a linha', async (palavra, codigo, linha) => {
+        await expect(new CompiladorDotnet().compilar(codigo as string[])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha,
+            message: `\`${palavra}\` dentro de \`finalmente\` ainda não é suportado neste compilador.`,
+        });
+    });
+
+    it('Laço dentro de finalmente usa br para os próprios sustar e continua', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'tente { } finalmente {',
+            '    enquanto (verdadeiro) { sustar }',
+            '}',
+        ]);
+
+        expect(resultado).toMatch(/finally\s+\{\s+IL_0001:\s+ldc\.i4\.1\s+brfalse IL_0002\s+br IL_0002\s+br IL_0001\s+IL_0002:\s+endfinally/);
+    });
+
     it('Função com retorno termina lançando exceção se a execução passar do fim', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
