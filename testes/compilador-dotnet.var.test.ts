@@ -120,6 +120,20 @@ describe('CompiladorDotnet - Var', () => {
         });
     });
 
+    it('Tipos real, decimal e real[] compilam como numero', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var x: real = 1',
+            'var y: decimal = 2.5',
+            'var v: real[] = [1.5]',
+            'escreva(real(3))',
+        ]);
+
+        expect(resultado).toContain('.locals init (float64 V_0, float64 V_1, class [mscorlib]System.Collections.Generic.List`1<float64> V_2)');
+        // O parser marca como `real` os literais que vão para um destino `real`.
+        expect(resultado).toMatch(/ldc\.r8 1\.0\s+stloc 0/);
+        expect(resultado).toContain('ldc.r8 3.0');
+    });
+
     it('Var de bloco com o nome de uma variável usada em função continua local', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([

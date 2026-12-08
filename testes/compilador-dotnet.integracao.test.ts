@@ -855,6 +855,21 @@ const casosComparadosComInterpretador: [string, string[]][] = [
         ],
     ],
     [
+        'Tipos real e decimal compilam como numero',
+        [
+            'var x: real = 1',
+            'escreva(x / 2)',
+            'var y: decimal = 2',
+            'escreva(y)',
+            'var v: real[] = [1.5, 2]',
+            'escreva(v[1])',
+            'funcao f(a: real): real { retorna a * 2 }',
+            'escreva(f(3))',
+            'escreva(real(3) / 2)',
+            'escreva(real("2.5") + 1)',
+        ],
+    ],
+    [
         'Literal com ponto decimal e parte fracionária zero é numero',
         [
             'var r = 7.0',

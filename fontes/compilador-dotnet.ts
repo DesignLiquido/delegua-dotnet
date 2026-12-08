@@ -6,6 +6,7 @@ import {
     AtribuicaoPorIndice,
     Agrupamento,
     Atribuir,
+    AvaliadorSintatico,
     Binario,
     Bloco,
     Chamada,
@@ -42,7 +43,6 @@ import {
     Vetor,
 } from '@designliquido/delegua';
 
-import { AvaliadorSintaticoDotnet } from './avaliador-sintatico-dotnet';
 import { ErroCompilador } from './erros/erro-compilador';
 import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
 import { VisitanteBaseNaoImplementado } from './visitante-base-nao-implementado';
@@ -157,6 +157,8 @@ const CONVERSOES: Record<string, string> = {
     inteiro: 'inteiro',
     numero: 'numero',
     'número': 'numero',
+    // O parser também insere `real(...)` sozinho no retorno de funções `real`.
+    real: 'numero',
 };
 
 // Estilos de `Double.Parse` aceitos nas conversões de texto: sinal à esquerda e ponto
@@ -196,7 +198,7 @@ const PROLOGO_SAIDA_UTF8 = [
  */
 export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     lexador: Lexador;
-    avaliadorSintatico: AvaliadorSintaticoDotnet;
+    avaliadorSintatico: AvaliadorSintatico;
 
     private instrucoes: string[];
     // Nomes visíveis no escopo atual. Cada bloco trabalha numa cópia (`emitirEmNovoEscopo`).
@@ -225,7 +227,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     constructor() {
         super();
         this.lexador = new Lexador();
-        this.avaliadorSintatico = new AvaliadorSintaticoDotnet();
+        this.avaliadorSintatico = new AvaliadorSintatico();
         this.anotarLinhaNosVisitantes();
     }
 
@@ -319,7 +321,6 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         try {
-            this.avaliadorSintatico.codigo = codigo;
             const { declaracoes, erros } = await this.avaliadorSintatico.analisar(retornoLexador, -1);
             if (erros.length > 0) {
                 throw erros[0];
@@ -399,7 +400,9 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     private normalizarTipo(tipo: string): string {
-        if (tipo === 'número') return 'numero';
+        // O parser escreve `real` para `real`, `decimal` e literais com ponto decimal.
+        if (tipo?.endsWith('[]')) return `${this.normalizarTipo(tipo.slice(0, -2))}[]`;
+        if (tipo === 'número' || tipo === 'real') return 'numero';
         if (tipo === 'lógico') return 'logico';
         return tipo;
     }
@@ -437,7 +440,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     }
 
     private normalizarTipoVetor(tipo: string): string {
-        if (tipo === 'número[]') return 'numero[]';
+        if (tipo === 'número[]' || tipo === 'real[]') return 'numero[]';
         if (tipo === 'lógico[]') return 'logico[]';
         return tipo;
     }
@@ -1294,9 +1297,9 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             if (typeof construto.valor === 'boolean') return 'logico';
             if (typeof construto.valor === 'string') return 'texto';
             if (typeof construto.valor === 'number') {
-                // `7.0` é `numero`: o lexador entrega `7`, e o parser marca o literal.
-                const decimal = this.avaliadorSintatico.literaisDecimais.has(construto);
-                return Number.isInteger(construto.valor) && !decimal ? 'inteiro' : 'numero';
+                // `7.0` é `numero`: o valor é `7`, mas o parser marca como `real` todo
+                // literal escrito com ponto decimal.
+                return Number.isInteger(construto.valor) && construto.tipo !== 'real' ? 'inteiro' : 'numero';
             }
             throw new ErroCompilador('Não foi possível deduzir o tipo do literal.');
         }
