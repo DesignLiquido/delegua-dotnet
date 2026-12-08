@@ -73,6 +73,48 @@ function contemSaidaDeBloco(no: any, dentroDeLaco: boolean, visitados = new Set<
     return Object.values(no).some((filho) => contemSaidaDeBloco(filho, dentroDeLaco || ehLaco, visitados));
 }
 
+/**
+ * O parser de Delégua guarda em `erros`, além dos `ErroAvaliadorSintatico`, exceções
+ * comuns lançadas durante a análise, sem linha: um `Error` do construtor de `Atribuir`
+ * (`d["a"][0] += 1`) ou um `TypeError` em entrada truncada. Esta subclasse anota cada
+ * erro sem linha com a do último símbolo lido quando ele foi lançado. Na recuperação de
+ * uma declaração, `sincronizar` avança antes de o erro entrar na lista; por isso a linha
+ * é lida antes, ali.
+ */
+class AvaliadorSintaticoComLinha extends AvaliadorSintatico {
+    readonly linhasDosErros = new WeakMap<object, number>();
+    private linhaAntesDeSincronizar: number | undefined;
+
+    constructor() {
+        super();
+        let erros: any[] = [];
+        Object.defineProperty(this, 'erros', {
+            configurable: true,
+            enumerable: true,
+            get: () => erros,
+            set: (lista: any[]) => {
+                erros = lista;
+                const acrescentar = lista.push;
+                lista.push = (...itens: any[]) => {
+                    for (const item of itens) {
+                        if (item && typeof item === 'object' && typeof item.linha !== 'number') {
+                            const linha = this.linhaAntesDeSincronizar ?? this.simbolos[this.atual - 1]?.linha;
+                            if (typeof linha === 'number') this.linhasDosErros.set(item, linha);
+                        }
+                    }
+                    this.linhaAntesDeSincronizar = undefined;
+                    return acrescentar.apply(lista, itens);
+                };
+            },
+        });
+    }
+
+    protected sincronizar(indiceInicioDeclaracao?: number): void {
+        this.linhaAntesDeSincronizar = this.simbolos[this.atual - 1]?.linha;
+        super.sincronizar(indiceInicioDeclaracao);
+    }
+}
+
 // Com a saída redirecionada, o .NET no Windows a codifica na página de código do console
 // ou do sistema, e acentos variam conforme a máquina. Nesse caso o programa passa a
 // escrever UTF-8, como o interpretador de Delégua. No terminal, a saída não muda.
@@ -107,7 +149,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
     constructor() {
         super();
         this.lexador = new Lexador();
-        this.avaliadorSintatico = new AvaliadorSintatico();
+        this.avaliadorSintatico = new AvaliadorSintaticoComLinha();
         this.anotarLinhaNosVisitantes();
     }
 
@@ -252,6 +294,18 @@ export class CompiladorDotnet extends CompiladorExpressoes {
                     'Fim inesperado do arquivo.',
                     simbolos[simbolos.length - 1].linha
                 );
+            }
+
+            // Outras exceções do parser: um `Error` com mensagem para o usuário, ou uma
+            // falha interna dele (`TypeError` etc.), que não deve chegar como erro de JavaScript.
+            if (erro instanceof Error) {
+                // Fora da lista, a exceção escapou de `analisar`, e o parser parou onde ela nasceu.
+                const linha = (this.avaliadorSintatico as AvaliadorSintaticoComLinha).linhasDosErros.get(erro) ??
+                    simbolos[this.avaliadorSintatico.atual - 1]?.linha;
+                const mensagem = erro.constructor === Error
+                    ? erro.message
+                    : `Erro interno do avaliador sintático de Delégua: ${erro.message}`;
+                throw new ErroCompilador(mensagem, linha);
             }
 
             throw erro;
