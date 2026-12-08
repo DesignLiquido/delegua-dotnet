@@ -430,6 +430,31 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva(1 / 3)',
         ],
     ],
+    [
+        'Comentários de linha e de bloco são ignorados',
+        [
+            '// comentário em linha própria',
+            'var x = 1 // no fim da linha',
+            '/* bloco',
+            '   de várias linhas */',
+            'escreva(x) /* depois */',
+            'var v = [1, // dentro do vetor',
+            '  2]',
+            'escreva(v[1])',
+            'funcao f(): inteiro {',
+            '    // dentro de função',
+            '    retorna 2 // depois do retorno',
+            '}',
+            'classe A {',
+            '    // dentro de classe',
+            '    g(): inteiro { /* no método */ retorna 3 }',
+            '}',
+            'se (x == 1) { // no se',
+            '    escreva(f())',
+            '} senao { /* no senão */ }',
+            'escreva(A().g())',
+        ],
+    ],
 ];
 
 testarComIlasm.each(casosComparadosComInterpretador)('%s', async (_nome, codigo) => {

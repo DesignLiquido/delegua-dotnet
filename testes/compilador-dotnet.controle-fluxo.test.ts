@@ -1377,4 +1377,51 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('GetRange(int32, int32)');
         expect(resultado).toContain('callvirt instance !0 class [mscorlib]System.Collections.Generic.List`1<float64>::get_Item(int32)');
     });
+
+    it('Comentários não alteram o CIL gerado', async () => {
+        const semComentarios = await new CompiladorDotnet().compilar([
+            'var x = 1',
+            'var v = [1, 2]',
+            'var d = { "a": 1, "b": 2 }',
+            'funcao f(): inteiro {',
+            '    retorna 2',
+            '}',
+            'se (x == 1) { escreva(f()) }',
+            'escreva(v[1] + d["b"])',
+        ]);
+        const comComentarios = await new CompiladorDotnet().compilar([
+            '// em linha própria',
+            'var x = 1 // no fim da linha',
+            '/* bloco',
+            '   de várias linhas */',
+            'var v = [1, // dentro do vetor',
+            '  2]',
+            'var d = { "a": 1, "b": 2 } /* depois do dicionário */',
+            'funcao f(): inteiro {',
+            '    // dentro de função',
+            '    retorna 2 /* depois do retorno */',
+            '}',
+            'se (x == 1) { // no se',
+            '    escreva(f()) }',
+            'escreva(v[1] + d["b"]) // fim',
+        ]);
+
+        expect(comComentarios).toBe(semComentarios);
+    });
+
+    it('Comentários em classes e em casos de escolha são aceitos', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe A {',
+            '    // dentro de classe',
+            '    g(): inteiro { /* no método */ retorna 3 }',
+            '}',
+            'escolha (1) {',
+            '    caso 1: // no caso',
+            '        escreva(A().g())',
+            '    padrao: /* no padrão */',
+            '}',
+        ]);
+
+        expect(resultado).toContain('callvirt instance int32 class A::g()');
+    });
 });

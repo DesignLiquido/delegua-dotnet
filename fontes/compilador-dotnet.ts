@@ -3199,6 +3199,10 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         return funcao.tipoRetornoDelegua;
     }
 
+    // Comentários não geram código. Os que ficam dentro de literais de vetor e de
+    // dicionário o parser já descarta de `elementos`, `chaves` e `valores`.
+    async visitarDeclaracaoComentario(): Promise<any> {}
+
     async visitarDeclaracaoDeExpressao(declaracao: Expressao): Promise<any> {
         await declaracao.expressao.aceitar(this as any);
 
