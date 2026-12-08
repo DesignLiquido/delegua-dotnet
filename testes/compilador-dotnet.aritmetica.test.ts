@@ -88,4 +88,18 @@ describe('CompiladorDotnet - Aritmética', () => {
         expect(erro.message).toBe(`Operador '${operador}' requer operandos numéricos, mas recebeu 'texto' e 'inteiro'.`);
         expect(erro.linha).toBe(2);
     });
+
+    it('Literal com ponto decimal e parte fracionária zero é numero', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var r = 7.0', 'var i = 7', 'var c = {"a": (2.00)}']);
+        expect(resultado).toContain('.locals init (float64 V_0, int32 V_1');
+        expect(resultado).toContain('ldc.r8 7.0');
+        expect(resultado).toContain('ldc.r8 2.0');
+        expect(resultado).toContain('Dictionary`2<string, float64>');
+    });
+
+    it('Literal com ponto decimal não serve de índice de vetor', async () => {
+        const erro = await new CompiladorDotnet().compilar(['var v = [1, 2]', 'escreva(v[1.0])']).catch((e) => e);
+        expect(erro).toBeInstanceOf(ErroCompilador);
+        expect(erro.message).toBe('Índice de vetor deve ser inteiro nesta fase do compilador.');
+    });
 });

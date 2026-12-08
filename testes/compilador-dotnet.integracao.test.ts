@@ -813,6 +813,25 @@ const casosComparadosComInterpretador: [string, string[]][] = [
         ],
     ],
     [
+        'Literal com ponto decimal e parte fracionária zero é numero',
+        [
+            'var r = 7.0',
+            'r /= 2',
+            'escreva(r)',
+            'var k = 0.0',
+            'escreva(k)',
+            'escreva(7.0)',
+            'escreva(10.00 + 1)',
+            'var v = [1.0, 2]',
+            'v[0] = v[0] / 4',
+            'escreva(v[0])',
+            'var d = { "a": 3.0 }',
+            'd["a"] /= 2',
+            'escreva(d["a"])',
+            'escreva(-5.0 / 2)',
+        ],
+    ],
+    [
         'Atribuição usada como valor devolve o valor atribuído',
         [
             'var x = 0',

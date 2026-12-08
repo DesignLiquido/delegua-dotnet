@@ -6,7 +6,6 @@ import {
     AtribuicaoPorIndice,
     Agrupamento,
     Atribuir,
-    AvaliadorSintatico,
     Binario,
     Bloco,
     Chamada,
@@ -43,6 +42,7 @@ import {
     Vetor,
 } from '@designliquido/delegua';
 
+import { AvaliadorSintaticoDotnet } from './avaliador-sintatico-dotnet';
 import { ErroCompilador } from './erros/erro-compilador';
 import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
 import { VisitanteBaseNaoImplementado } from './visitante-base-nao-implementado';
@@ -183,7 +183,7 @@ const PROLOGO_SAIDA_UTF8 = [
  */
 export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     lexador: Lexador;
-    avaliadorSintatico: AvaliadorSintatico;
+    avaliadorSintatico: AvaliadorSintaticoDotnet;
 
     private instrucoes: string[];
     // Nomes visíveis no escopo atual. Cada bloco trabalha numa cópia (`emitirEmNovoEscopo`).
@@ -212,7 +212,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     constructor() {
         super();
         this.lexador = new Lexador();
-        this.avaliadorSintatico = new AvaliadorSintatico();
+        this.avaliadorSintatico = new AvaliadorSintaticoDotnet();
     }
 
     async compilar(codigo: string[]): Promise<string> {
@@ -271,6 +271,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         try {
+            this.avaliadorSintatico.codigo = codigo;
             const { declaracoes, erros } = await this.avaliadorSintatico.analisar(retornoLexador, -1);
             if (erros.length > 0) {
                 throw erros[0];
@@ -1224,7 +1225,11 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             // real decide inteiro-vs-numero aqui, e não `construto.tipo`.
             if (typeof construto.valor === 'boolean') return 'logico';
             if (typeof construto.valor === 'string') return 'texto';
-            if (typeof construto.valor === 'number') return Number.isInteger(construto.valor) ? 'inteiro' : 'numero';
+            if (typeof construto.valor === 'number') {
+                // `7.0` é `numero`: o lexador entrega `7`, e o parser marca o literal.
+                const decimal = this.avaliadorSintatico.literaisDecimais.has(construto);
+                return Number.isInteger(construto.valor) && !decimal ? 'inteiro' : 'numero';
+            }
             throw new ErroCompilador('Não foi possível deduzir o tipo do literal.');
         }
         if (construto instanceof Vetor) {
