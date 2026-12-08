@@ -26,6 +26,7 @@ import { MENSAGEM_INDICE_TUPLA, MENSAGEM_INDICE_VETOR } from './indice-cil';
 import { CONVERSOES, ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, METODOS_VETOR, erroNuloPrimitivo } from './inferencia-tipos';
 import { CompiladorMetodosNativos } from './metodos-nativos';
 import {
+    TIPO_EXCECAO,
     TIPO_LISTA_CIL,
     VariavelLocal,
     ehConcatenacaoDeTexto,
@@ -549,7 +550,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                 [expressao.direita, tipoDireito],
             ];
             for (const [operando, tipo] of operandos) {
-                if (!tipoEhPrimitivoSuportado(tipo) && tipo !== 'nulo') {
+                if (!tipoEhPrimitivoSuportado(tipo) && tipo !== 'nulo' && tipo !== TIPO_EXCECAO) {
                     throw new ErroCompilador(
                         `Concatenação de texto com '${tipo}' não é suportada nesta fase do compilador.`,
                         expressao.linha

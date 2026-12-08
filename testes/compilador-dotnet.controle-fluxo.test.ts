@@ -1165,6 +1165,69 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toMatch(/finally\s+\{\s+IL_0001:\s+ldc\.i4\.1\s+brfalse IL_0002\s+br IL_0002\s+br IL_0001\s+IL_0002:\s+endfinally/);
     });
 
+    it('Pegue com parâmetro guarda a exceção num local e lê a mensagem', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'tente {',
+            '    falhar "a"',
+            '} pegue (erro) {',
+            '    escreva(erro.mensagem)',
+            '    escreva(erro.paraTexto())',
+            '}',
+        ]);
+
+        expect(resultado).toContain('.locals init (class [mscorlib]System.Exception V_0)');
+        expect(resultado).toMatch(
+            /catch \[mscorlib\]System\.Exception\s+\{\s+stloc 0\s+ldloc 0\s+callvirt instance string \[mscorlib\]System\.Exception::get_Message\(\)/
+        );
+        expect(resultado.match(/get_Message\(\)/g)).toHaveLength(2);
+    });
+
+    it('Erro de pegue escreve o objeto em escreva e na concatenação e a mensagem na interpolação', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'tente { falhar "a" } pegue erro {',
+            '    escreva("c" + erro)',
+            '    escreva("${erro}")',
+            '}',
+        ]);
+        const objeto = instrucaoTexto('<[ Excecao métodos=[construtor, paraTexto] propriedades=[mensagem] ]>');
+
+        expect(resultado).toContain(`IL_0002:\n    pop\n    ${objeto}\n    IL_0001:\n    call string [mscorlib]System.String::Concat(string, string)`);
+        expect(resultado).toMatch(/ldloc 0\s+dup\s+brtrue IL_0004\s+pop\s+ldstr "nulo"\s+br IL_0003\s+IL_0004:\s+callvirt instance string \[mscorlib\]System\.Exception::get_Message\(\)\s+IL_0003:/);
+    });
+
+    it('Variável do erro de pegue só existe no bloco', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['tente {', '    falhar "a"', '} pegue erro {', '    escreva(1)', '}', 'escreva(erro.mensagem)'])
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 6, message: "Variável 'erro' não declarada." });
+    });
+
+    it('Erro de pegue só tem mensagem e paraTexto', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['tente {', '    falhar "a"', '} pegue erro {', '    escreva(erro.codigo)', '}'])
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 4, message: "Acesso 'codigo' não implementado para 'Excecao'." });
+    });
+
+    it('Pegue tipado falha na compilação', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['tente {', '    falhar "a"', '} pegue (erro: MeuErro) {', '    escreva(1)', '}'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 3,
+            message: "Blocos 'pegue' tipados ainda não são suportados neste compilador.",
+        });
+    });
+
+    it('Pegue com parâmetro num programa com classe Excecao falha na compilação', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['classe Excecao { }', 'tente {', '    falhar "a"', '} pegue erro {', '    escreva(1)', '}'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 4,
+            message:
+                "O erro de 'pegue' tem o tipo 'Excecao', que a classe 'Excecao' do programa esconde; isso ainda não é suportado neste compilador.",
+        });
+    });
+
     it('Função com retorno termina lançando exceção se a execução passar do fim', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([

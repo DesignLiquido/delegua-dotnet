@@ -25,6 +25,7 @@ import {
 import { CompiladorBase, anotarLinha } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
 import {
+    TIPO_EXCECAO,
     criarTipoDicionario,
     ehConcatenacaoDeTexto,
     instrucaoCarregarTexto,
@@ -336,6 +337,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             tipoEhVetor(tipo) ||
             tipoEhTupla(tipo) ||
             tipoEhDicionario(tipo) ||
+            tipo === TIPO_EXCECAO ||
             this.classes.has(tipo)
         );
     }
@@ -775,9 +777,14 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
     /**
      * Tipo devolvido por um método nativo de texto (`METODOS_TEXTO`) ou por `tamanho`,
-     * `chaves` e `valores`. `nome` é a grafia do usuário, usada nas mensagens.
+     * `chaves` e `valores`, ou por `paraTexto()` no erro de `pegue`. `nome` é a grafia do
+     * usuário, usada nas mensagens.
      */
     protected resolverTipoMetodoNativo(nome: string, tipoObjeto: string): string {
+        if (tipoObjeto === TIPO_EXCECAO && nome === 'paraTexto') {
+            return 'texto';
+        }
+
         const metodoTexto = METODOS_TEXTO.get(nome);
         if (metodoTexto) {
             if (!tipoEhTexto(tipoObjeto)) {
@@ -795,10 +802,14 @@ export abstract class CompiladorInferencia extends CompiladorBase {
     }
 
     /**
-     * Tipo de `tamanho`, `chaves` e `valores` sem parênteses (`v.tamanho`), na inferência e
-     * na emissão (`visitarExpressaoAcessoMetodoOuPropriedade`).
+     * Tipo de `tamanho`, `chaves` e `valores` sem parênteses (`v.tamanho`), e de `mensagem`
+     * no erro de `pegue`, na inferência e na emissão (`visitarExpressaoAcessoMetodoOuPropriedade`).
      */
     protected resolverTipoAcessoNativo(nome: string, tipoObjeto: string): string {
+        if (tipoObjeto === TIPO_EXCECAO && nome === 'mensagem') {
+            return 'texto';
+        }
+
         const tipo = this.tipoMembroNativoDeColecao(nome, tipoObjeto);
         if (!tipo) {
             throw new ErroCompilador(`Acesso '${nome}' não implementado para '${tipoObjeto}'.`);

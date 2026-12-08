@@ -4,6 +4,7 @@ import { ErroCompilador } from './erros/erro-compilador';
 import { CompiladorEscrita } from './escrita';
 import { CONVERSOES, METODOS_TEXTO } from './inferencia-tipos';
 import {
+    TIPO_EXCECAO,
     obterTipoElementoVetor,
     tipoEhDicionario,
     tipoEhNumerico,
@@ -240,11 +241,14 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
 
     /**
      * Emite `tamanho`, `chaves` ou `valores`, com ou sem parênteses, sobre um objeto cujo
-     * tipo já foi conferido (`resolverTipoMetodoNativo` ou `resolverTipoAcessoNativo`).
+     * tipo já foi conferido (`resolverTipoMetodoNativo` ou `resolverTipoAcessoNativo`); ou,
+     * no erro de `pegue`, `mensagem` e `paraTexto()`, que dão a mensagem da exceção.
      */
     protected async emitirMembroNativoDeColecao(nome: string, objeto: any, tipoObjeto: string): Promise<void> {
         await objeto.aceitar(this as any);
-        if (nome === 'tamanho') {
+        if (tipoObjeto === TIPO_EXCECAO) {
+            this.instrucoes.push('callvirt instance string [mscorlib]System.Exception::get_Message()');
+        } else if (nome === 'tamanho') {
             this.emitirCarregamentoTamanhoColecao(tipoObjeto);
         } else if (nome === 'chaves') {
             this.emitirConstrucaoListaDeChavesDicionario(tipoObjeto);

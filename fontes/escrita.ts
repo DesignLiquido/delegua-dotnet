@@ -3,6 +3,8 @@ import { Escreva, FormatacaoEscrita, MicroAvaliadorSintatico, MicroLexador } fro
 import { CompiladorColecoes } from './colecoes';
 import { ErroCompilador } from './erros/erro-compilador';
 import {
+    TEXTO_OBJETO_EXCECAO,
+    TIPO_EXCECAO,
     instrucaoCarregarTexto,
     obterTipoElementoTupla,
     obterTipoElementoVetor,
@@ -66,14 +68,14 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 if (!construto) continue;
 
                 const tipo = this.resolverTipoConstruto(construto);
-                if (!tipoEhPrimitivoSuportado(tipo) && tipo !== 'nulo') {
+                if (!tipoEhPrimitivoSuportado(tipo) && tipo !== 'nulo' && tipo !== TIPO_EXCECAO) {
                     throw new ErroCompilador(
                         `Interpolação de valor do tipo '${tipo}' não é suportada nesta fase do compilador.`,
                         linha
                     );
                 }
 
-                await this.emitirOperandoComoTexto(construto, tipo);
+                await this.emitirOperandoComoTexto(construto, tipo, true);
             }
 
             if (possuiValorNaPilha) {
@@ -90,9 +92,10 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
     /**
      * Empilha o texto de um valor primitivo (ou `nulo`) numa concatenação ou interpolação,
      * como o interpretador: `nulo` vira o texto `nulo`, também numa variável primitiva nula
-     * ou na leitura de uma chave ausente.
+     * ou na leitura de uma chave ausente. O erro de `pegue` vira a descrição do objeto na
+     * concatenação e a mensagem na `interpolacao`.
      */
-    protected async emitirOperandoComoTexto(construto: any, tipo: string): Promise<void> {
+    protected async emitirOperandoComoTexto(construto: any, tipo: string, interpolacao = false): Promise<void> {
         const opcional = await this.emitirLeituraOpcional(construto);
         if (opcional) {
             const presente = this.gerarRotulo();
@@ -112,10 +115,37 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
             return;
         }
 
+        if (tipo === TIPO_EXCECAO) {
+            this.emitirTextoDeExcecao(interpolacao, this.podeSerNulo(construto));
+            return;
+        }
+
         this.emitirConversaoParaTexto(tipo);
         if (tipo === 'texto' && this.podeSerNulo(construto)) {
             this.emitirTextoOuNulo();
         }
+    }
+
+    /**
+     * Troca o erro de `pegue` do topo da pilha pelo texto que o interpretador produz: a
+     * descrição do objeto `Excecao` (`TEXTO_OBJETO_EXCECAO`) em `escreva` e na concatenação,
+     * ou a `mensagem`, na interpolação, que chama `paraTexto()`. Nulo, vira `nulo`.
+     */
+    private emitirTextoDeExcecao(mensagem: boolean, podeSerNulo: boolean): void {
+        const fim = podeSerNulo ? this.gerarRotulo() : undefined;
+        if (fim) {
+            const presente = this.gerarRotulo();
+            this.instrucoes.push('dup', `brtrue ${presente}`, 'pop', 'ldstr "nulo"', `br ${fim}`);
+            this.emitirRotulo(presente);
+        }
+
+        if (mensagem) {
+            this.instrucoes.push('callvirt instance string [mscorlib]System.Exception::get_Message()');
+        } else {
+            this.instrucoes.push('pop', instrucaoCarregarTexto(TEXTO_OBJETO_EXCECAO));
+        }
+
+        if (fim) this.emitirRotulo(fim);
     }
 
     // Troca a referência de texto do topo da pilha por `nulo` quando ela é nula.
@@ -251,6 +281,11 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         if (tipoEhPrimitivoSuportado(tipo)) {
             this.emitirConversaoParaTexto(tipo);
             if (tipo === 'texto' && podeSerNulo) this.emitirTextoOuNulo();
+            return;
+        }
+
+        if (tipo === TIPO_EXCECAO) {
+            this.emitirTextoDeExcecao(false, podeSerNulo);
             return;
         }
 

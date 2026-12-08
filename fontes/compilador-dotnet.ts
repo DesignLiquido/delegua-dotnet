@@ -37,6 +37,7 @@ import {
     ClasseCompilada,
     MetodoClasseCompilado,
     ParametroCompilado,
+    TIPO_EXCECAO,
     VariavelLocal,
     instrucaoValorPadrao,
     normalizarTipo,
@@ -908,11 +909,13 @@ ${metodo.corpo}`).join('') +
      * Compila declarações num escopo próprio, como o interpretador faz com blocos, casos
      * de `escolha` e os blocos de `tente`. Uma `var` interna sombreia a externa até o fim
      * do escopo; atribuições a variáveis externas continuam usando o local de fora.
+     * `iniciarEscopo` roda já dentro do escopo novo, antes das declarações.
      */
-    private async emitirDeclaracoesEmNovoEscopo(declaracoes: Declaracao[]): Promise<void> {
+    private async emitirDeclaracoesEmNovoEscopo(declaracoes: Declaracao[], iniciarEscopo?: () => void): Promise<void> {
         const escopoAnterior = this.variaveis;
         this.variaveis = new Map(escopoAnterior);
         try {
+            iniciarEscopo?.();
             for (const item of declaracoes) {
                 await item.aceitar(this as any);
             }
@@ -1375,14 +1378,30 @@ ${metodo.corpo}`).join('') +
         this.instrucoes.push('}');
 
         for (const blocoPegue of blocosPegue) {
-            if (blocoPegue.parametro || blocoPegue.tipoExcecao) {
-                throw new ErroCompilador("Blocos 'pegue' tipados ou com parâmetro ainda não são suportados neste compilador.");
+            if (blocoPegue.tipoExcecao) {
+                throw new ErroCompilador(
+                    "Blocos 'pegue' tipados ainda não são suportados neste compilador.",
+                    blocoPegue.tipoExcecao.linha
+                );
+            }
+
+            // `pegue erro { }`: a exceção capturada fica numa variável do escopo do bloco, com
+            // o tipo `Excecao` do interpretador. Sem parâmetro, é descartada.
+            const nomeErro: string | undefined = blocoPegue.parametro?.lexema;
+            if (nomeErro && this.classes.has(TIPO_EXCECAO)) {
+                throw new ErroCompilador(
+                    `O erro de 'pegue' tem o tipo '${TIPO_EXCECAO}', que a classe '${TIPO_EXCECAO}' do programa esconde; ` +
+                        'isso ainda não é suportado neste compilador.',
+                    blocoPegue.parametro.linha
+                );
             }
 
             this.instrucoes.push('catch [mscorlib]System.Exception');
             this.instrucoes.push('{');
-            this.instrucoes.push('pop');
-            await this.emitirBlocoProtegido('tente', blocoPegue.corpo || []);
+            if (!nomeErro) {
+                this.instrucoes.push('pop');
+            }
+            await this.emitirBlocoProtegido('tente', blocoPegue.corpo || [], nomeErro);
             this.instrucoes.push(`leave ${rotuloFim}`);
             this.instrucoes.push('}');
         }
@@ -1403,12 +1422,26 @@ ${metodo.corpo}`).join('') +
         this.emitirRotulo(rotuloFim);
     }
 
-    // Emite um bloco de `tente`, `pegue` ou `finalmente`, para que `retorna`, `sustar` e
-    // `continua` dentro dele saibam que estão num bloco protegido (ver `emitirRetorno`).
-    private async emitirBlocoProtegido(tipo: BlocoProtegido, declaracoes: Declaracao[]): Promise<void> {
+    /**
+     * Emite um bloco de `tente`, `pegue` ou `finalmente`, para que `retorna`, `sustar` e
+     * `continua` dentro dele saibam que estão num bloco protegido (ver `emitirRetorno`).
+     * Com `nomeErro`, a exceção no topo da pilha (a entrada de um `catch`) vai para uma
+     * variável desse nome, declarada no escopo do bloco.
+     */
+    private async emitirBlocoProtegido(tipo: BlocoProtegido, declaracoes: Declaracao[], nomeErro?: string): Promise<void> {
         this.blocosProtegidos.push(tipo);
         try {
-            await this.emitirDeclaracoesEmNovoEscopo(declaracoes);
+            await this.emitirDeclaracoesEmNovoEscopo(declaracoes, () => {
+                if (!nomeErro) return;
+                const erro: VariavelLocal = {
+                    indice: this.proximoIndiceLocal++,
+                    tipoCil: this.mapearTipoCil(TIPO_EXCECAO),
+                    tipoDelegua: TIPO_EXCECAO,
+                    armazenamento: 'local',
+                };
+                this.declararLocal(nomeErro, erro);
+                this.emitirArmazenamentoVariavel(erro);
+            });
         } finally {
             this.blocosProtegidos.pop();
         }

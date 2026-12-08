@@ -86,12 +86,21 @@ export interface EstadoCompilacao {
     metodoClasseAtual: MetodoClasseCompilado | null;
 }
 
+// Tipo do parâmetro de `pegue erro { }`: como no interpretador, um objeto da classe
+// `Excecao`, com a propriedade `mensagem` e o método `paraTexto()`. No CIL é a própria
+// exceção capturada.
+export const TIPO_EXCECAO = 'Excecao';
+// O que o interpretador escreve para o objeto de erro em `escreva` e na concatenação. Na
+// interpolação, ele escreve a mensagem.
+export const TEXTO_OBJETO_EXCECAO = '<[ Excecao métodos=[construtor, paraTexto] propriedades=[mensagem] ]>';
+
 export const MAPA_TIPOS_CIL: Record<string, string> = {
     inteiro: 'int32',
     numero: 'float64',
     logico: 'bool',
     texto: 'string',
     vazio: 'void',
+    [TIPO_EXCECAO]: 'class [mscorlib]System.Exception',
 };
 export const TIPO_LISTA_CIL = 'class [mscorlib]System.Collections.Generic.List`1';
 export const TIPO_DICIONARIO_CIL = 'class [mscorlib]System.Collections.Generic.Dictionary`2';
