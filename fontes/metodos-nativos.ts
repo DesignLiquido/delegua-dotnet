@@ -80,16 +80,11 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 await objeto.aceitar(this as any);
                 await argumentos[0].aceitar(this as any);
                 if (argumentos[1]) {
-                    const localInicio = this.reservarLocalTemporario('inteiro');
-                    this.instrucoes.push('dup');
-                    this.emitirArmazenamentoVariavel(localInicio);
                     await argumentos[1].aceitar(this as any);
-                    this.emitirCarregamentoVariavel(localInicio);
-                    this.instrucoes.push('sub');
-                    this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
                 } else {
-                    this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32)');
+                    this.instrucoes.push('ldc.i4 2147483647');
                 }
+                this.emitirFatiaDeTexto();
                 break;
             case 'subtexto': {
                 if (argumentos.length !== 2) {
@@ -106,13 +101,8 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
 
                 await objeto.aceitar(this as any);
                 await argumentos[0].aceitar(this as any);
-                const localInicio = this.reservarLocalTemporario('inteiro');
-                this.instrucoes.push('dup');
-                this.emitirArmazenamentoVariavel(localInicio);
                 await argumentos[1].aceitar(this as any);
-                this.emitirCarregamentoVariavel(localInicio);
-                this.instrucoes.push('sub');
-                this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
+                this.emitirFatiaDeTexto();
                 break;
             }
             case 'inverter':
@@ -184,10 +174,12 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
                 if (argumentos[1]) {
                     await argumentos[1].aceitar(this as any);
-                    this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string, int32)');
                 } else {
-                    this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string)');
+                    this.instrucoes.push('ldc.i4.0');
                 }
+                // Início limitado ao texto e busca ordinal, como o `indexOf` do JavaScript.
+                this.auxiliaresDeTexto.add('encontrar_em_texto');
+                this.instrucoes.push("call int32 'encontrar_em_texto'(string, string, int32)");
                 break;
             case 'substituir':
                 if (argumentos.length !== 2) {
@@ -235,6 +227,12 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
         }
 
         return tipoRetorno;
+    }
+
+    // Com o texto, o início e o fim na pilha, deixa a fatia que o `slice` do JavaScript daria.
+    private emitirFatiaDeTexto(): void {
+        this.auxiliaresDeTexto.add('fatiar_texto');
+        this.instrucoes.push("call string 'fatiar_texto'(string, int32, int32)");
     }
 
     /**

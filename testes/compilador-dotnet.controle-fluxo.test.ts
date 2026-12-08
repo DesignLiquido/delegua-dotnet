@@ -790,7 +790,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('ldstr "verdadeiro"');
     });
 
-    it('Texto encontrar compila para String.IndexOf com e sem índice inicial', async () => {
+    it('Texto encontrar usa o auxiliar ordinal com e sem índice inicial', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
             'var t = "abcabc"',
@@ -798,8 +798,11 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(t.encontrar("bc", 3))',
         ]);
 
-        expect(resultado).toContain('callvirt instance int32 [mscorlib]System.String::IndexOf(string)');
-        expect(resultado).toContain('callvirt instance int32 [mscorlib]System.String::IndexOf(string, int32)');
+        expect(resultado).toMatch(/ldstr "bc"\s+ldc\.i4\.0\s+call int32 'encontrar_em_texto'\(string, string, int32\)/);
+        expect(resultado).toMatch(/ldstr "bc"\s+ldc\.i4 3\s+call int32 'encontrar_em_texto'\(string, string, int32\)/);
+        expect(resultado).toContain(
+            'IndexOf(string, int32, valuetype [mscorlib]System.StringComparison)'
+        );
         expect(resultado.match(/WriteLine\(int32\)/g)?.length).toBeGreaterThanOrEqual(2);
     });
 
@@ -919,15 +922,20 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         });
     });
 
-    it('Texto fatiar e subtexto compilam para Substring', async () => {
+    it('Texto fatiar e subtexto usam o auxiliar com as posições do slice do JavaScript', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
             'var t = "abcdef"',
             'escreva(t.fatiar(1, 4))',
             'escreva(t.subtexto(2, 5))',
+            'escreva(t.fatiar(-2))',
         ]);
 
-        expect(resultado.match(/System\.String::Substring\(int32, int32\)/g)?.length).toBeGreaterThanOrEqual(2);
+        expect(resultado).toMatch(/ldc\.i4 1\s+ldc\.i4 4\s+call string 'fatiar_texto'\(string, int32, int32\)/);
+        expect(resultado).toMatch(/ldc\.i4 2\s+ldc\.i4 5\s+call string 'fatiar_texto'\(string, int32, int32\)/);
+        expect(resultado).toMatch(/ldc\.i4 2\s+neg\s+ldc\.i4 2147483647\s+call string 'fatiar_texto'\(string, int32, int32\)/);
+        expect(resultado.match(/^\.method assembly static string 'fatiar_texto'/gm)).toHaveLength(1);
+        expect(resultado).toContain(".method assembly static int32 'posicao_de_fatia'(int32 posicao, int32 tamanho) cil managed");
     });
 
     it('Texto inverter compila para reverse de char array e novo string', async () => {
