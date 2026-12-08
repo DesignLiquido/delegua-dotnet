@@ -1477,7 +1477,11 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 return this.obterTiposDicionario(tipoEntidade).valor;
             }
 
-            throw new ErroCompilador('Acesso por índice suportado apenas para vetores, tuplas e dicionários nesta fase do compilador.');
+            if (this.tipoEhTexto(tipoEntidade)) {
+                return 'texto';
+            }
+
+            throw new ErroCompilador('Acesso por índice suportado apenas para vetores, tuplas, dicionários e textos nesta fase do compilador.');
         }
         if (construto instanceof AcessoIntervaloVariavel) {
             return this.resolverTipoConstruto(construto.entidadeChamada);
@@ -2025,7 +2029,42 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             return valor.tipoDelegua;
         }
 
-        throw new ErroCompilador('Acesso por índice suportado apenas para vetores, tuplas e dicionários nesta fase do compilador.');
+        if (this.tipoEhTexto(tipoEntidade)) {
+            await this.emitirCaractereDeTexto(expressao);
+            return 'texto';
+        }
+
+        throw new ErroCompilador('Acesso por índice suportado apenas para vetores, tuplas, dicionários e textos nesta fase do compilador.');
+    }
+
+    /**
+     * `t[i]` em texto: o caractere da posição como texto de tamanho 1. Índice negativo
+     * conta do fim (`t[-1]` é o último), como no interpretador. Fora do texto, o .NET
+     * lança `ArgumentOutOfRangeException`.
+     */
+    private async emitirCaractereDeTexto(expressao: AcessoIndiceVariavel): Promise<void> {
+        const tipoIndice = this.resolverTipoConstruto(expressao.indice);
+        if (tipoIndice !== 'inteiro') {
+            throw new ErroCompilador('Índice de texto deve ser inteiro.', expressao.linha);
+        }
+
+        const texto = this.reservarLocalTemporario('texto');
+        const indice = this.reservarLocalTemporario('inteiro');
+        const naoNegativo = this.gerarRotulo();
+        await expressao.entidadeChamada.aceitar(this as any);
+        this.emitirArmazenamentoVariavel(texto);
+        await expressao.indice.aceitar(this as any);
+        this.emitirArmazenamentoVariavel(indice);
+        this.emitirCarregamentoVariavel(indice);
+        this.instrucoes.push('ldc.i4.0', `bge ${naoNegativo}`);
+        this.emitirCarregamentoVariavel(indice);
+        this.emitirCarregamentoVariavel(texto);
+        this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::get_Length()', 'add');
+        this.emitirArmazenamentoVariavel(indice);
+        this.emitirRotulo(naoNegativo);
+        this.emitirCarregamentoVariavel(texto);
+        this.emitirCarregamentoVariavel(indice);
+        this.instrucoes.push('ldc.i4.1', 'callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
     }
 
     async visitarExpressaoAcessoIntervaloVariavel(expressao: AcessoIntervaloVariavel): Promise<string> {

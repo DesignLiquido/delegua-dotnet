@@ -1769,4 +1769,27 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             "Comparação '<' não implementada para 'texto' e 'inteiro'."
         );
     });
+
+    it('Índice em texto soma o tamanho quando negativo e usa Substring', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var s = "abc"', 'escreva(s[-1])']);
+
+        expect(resultado).toContain('.locals init (string V_0, string V_1, int32 V_2)');
+        expect(resultado).toMatch(
+            /ldloc 2\n {4}ldc\.i4\.0\n {4}bge (IL_\d{4})\n {4}ldloc 2\n {4}ldloc 1\n {4}callvirt instance int32 \[mscorlib\]System\.String::get_Length\(\)\n {4}add\n {4}stloc 2\n {4}\1:\n {4}ldloc 1\n {4}ldloc 2\n {4}ldc\.i4\.1\n {4}callvirt instance string \[mscorlib\]System\.String::Substring\(int32, int32\)\n/
+        );
+    });
+
+    it('Índice em texto com numero falha na compilação com a linha', async () => {
+        const erro = await new CompiladorDotnet().compilar(['var s = "abc"', 'var r = 1.5', 'escreva(s[r])']).catch((e) => e);
+
+        expect(erro).toBeInstanceOf(ErroCompilador);
+        expect(erro.message).toBe('Índice de texto deve ser inteiro.');
+        expect(erro.linha).toBe(3);
+    });
+
+    it('Atribuição por índice em texto falha na compilação', async () => {
+        await expect(new CompiladorDotnet().compilar(['var s = "abc"', 's[0] = "x"'])).rejects.toThrow(
+            'Atribuição por índice suportada apenas para vetores, tuplas e dicionários nesta fase do compilador.'
+        );
+    });
 });

@@ -700,6 +700,23 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva(menor)',
         ],
     ],
+    [
+        'Índice em texto, inclusive negativo',
+        [
+            'var s = "olá"',
+            'escreva(s[0])',
+            'escreva(s[2])',
+            'escreva(s[-1])',
+            'escreva(s[-3])',
+            'escreva("abc"[1])',
+            'var i = 1',
+            'escreva(s[i + 1] + s[0])',
+            'var invertido = ""',
+            'para (var j = s.tamanho() - 1; j >= 0; j--) { invertido += s[j] }',
+            'escreva(invertido)',
+            'escreva(s[0] == "o")',
+        ],
+    ],
 ];
 
 testarComIlasm.each(casosComparadosComInterpretador)('%s', async (_nome, codigo) => {
