@@ -1536,6 +1536,21 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         });
     });
 
+    it('Condição com número é falsa só quando ele vale zero', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var i = 1',
+            'var r = 0.5',
+            'se (i) { escreva("i") }',
+            'se (r) { escreva("r") }',
+            'escreva("a" ? 1 : 2)',
+        ]);
+        expect(resultado).toMatch(/ldloc 0\s+ldc\.i4\.0\s+cgt\.un\s+brfalse IL_\d{4}/);
+        expect(resultado).toMatch(
+            /ldloc 1\s+call float64 \[mscorlib\]System\.Math::Abs\(float64\)\s+ldc\.r8 0\.0\s+cgt\s+brfalse IL_\d{4}/
+        );
+        expect(resultado).toMatch(/ldstr "a"\s+pop\s+ldc\.i4\.1\s+brfalse IL_\d{4}/);
+    });
+
     it('Atribuição usada como valor duplica o valor antes de guardar', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var x = 0', 'var r: numero = 0.5', 'var y = x = 1', 'var s = r = 3']);
 

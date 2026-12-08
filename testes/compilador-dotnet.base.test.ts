@@ -25,10 +25,13 @@ describe('CompiladorDotnet - Base', () => {
         await expect(resultado).rejects.toMatchObject({ linha: 2, message: mensagem });
     });
 
-    it('Reporta fim inesperado após ponto de acesso a um membro', async () => {
+    it('Reporta o erro do parser após ponto de acesso a um membro no fim do arquivo', async () => {
         const compilador = new CompiladorDotnet();
-        await expect(compilador.compilar(['var v = [1]', 'escreva(v.']))
-            .rejects.toMatchObject({ name: 'ErroCompilador', linha: 2, message: 'Fim inesperado do arquivo.' });
+        await expect(compilador.compilar(['var v = [1]', 'escreva(v.'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Esperado nome do método ou propriedade após o '.'",
+        });
     });
 
     it('Escreva com inteiro', async () => {

@@ -91,6 +91,19 @@ describe('CompiladorDotnet - Aritmética', () => {
         expect(erro.linha).toBe(2);
     });
 
+    it('Resto entre inteiros soma o divisor quando os sinais diferem', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var a = -7', 'escreva(a % 3)']);
+        expect(resultado).toMatch(
+            /stloc 1\s+ldloc 1\s+rem\s+dup\s+brfalse (IL_\d{4})\s+dup\s+ldloc 1\s+xor\s+ldc\.i4\.0\s+bge \1\s+ldloc 1\s+add\s+\1:/
+        );
+    });
+
+    it('Resto com numero compara os sinais do resto e do divisor', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var a = -7.5', 'escreva(a % 2)']);
+        expect(resultado).toContain('.locals init (float64 V_0, float64 V_1)');
+        expect(resultado).toMatch(/rem\s+dup\s+ldc\.r8 0\.0\s+beq (IL_\d{4})\s+dup\s+ldc\.r8 0\.0\s+clt\s+ldloc 1\s+ldc\.r8 0\.0\s+clt\s+beq \1/);
+    });
+
     it('Literal com ponto decimal e parte fracionária zero é numero', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var r = 7.0', 'var i = 7', 'var c = {"a": (2.00)}']);
         expect(resultado).toContain('.locals init (float64 V_0, int32 V_1');

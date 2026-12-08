@@ -834,18 +834,30 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         saltarQuandoVerdadeiro: boolean
     ): Promise<void> {
         const tipo = await construto.aceitar(this as any);
+        this.emitirValorLogico(construto, tipo);
+        this.instrucoes.push(`${saltarQuandoVerdadeiro ? 'brtrue' : 'brfalse'} ${rotulo}`);
+    }
 
-        if (tipo === 'logico') {
-            this.instrucoes.push(`${saltarQuandoVerdadeiro ? 'brtrue' : 'brfalse'} ${rotulo}`);
-            return;
-        }
-
-        if (this.construtoDeixaValorNaPilha(construto)) {
-            this.instrucoes.push('pop');
-        }
-
-        if (saltarQuandoVerdadeiro) {
-            this.instrucoes.push(`br ${rotulo}`);
+    /**
+     * Troca o valor de `construto`, já na pilha, pelo lógico que o interpretador usa
+     * numa condição: números são falsos só quando valem zero (ou `NaN`), e textos,
+     * vetores, dicionários e objetos são sempre verdadeiros, mesmo vazios.
+     */
+    private emitirValorLogico(construto: any, tipo: string): void {
+        switch (tipo) {
+            case 'logico':
+                return;
+            case 'inteiro':
+                this.instrucoes.push('ldc.i4.0', 'cgt.un');
+                return;
+            case 'numero':
+                this.instrucoes.push('call float64 [mscorlib]System.Math::Abs(float64)', 'ldc.r8 0.0', 'cgt');
+                return;
+            default:
+                if (this.construtoDeixaValorNaPilha(construto)) {
+                    this.instrucoes.push('pop');
+                }
+                this.instrucoes.push('ldc.i4.1');
         }
     }
 
@@ -2354,8 +2366,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 this.instrucoes.push('div');
                 return;
             case 'MODULO':
-                // `rem` dá o resto com o sinal do dividendo, como o `%` do JavaScript.
-                this.instrucoes.push('rem');
+                this.emitirResto(tipo);
                 return;
             case 'EXPONENCIACAO':
                 this.instrucoes.push('call float64 [mscorlib]System.Math::Pow(float64, float64)');
@@ -2366,6 +2377,32 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             default:
                 throw new ErroCompilador(`Operador '${operador.lexema}' não implementado.`, linha);
         }
+    }
+
+    /**
+     * Resto da divisão arredondada para baixo, com o sinal do divisor, como o
+     * interpretador desde a versão 1.28.8 (`-7 % 3` dá `2`). `rem` dá o resto com o
+     * sinal do dividendo; quando ele não é zero e os sinais diferem, soma-se o divisor.
+     */
+    private emitirResto(tipo: string): void {
+        const divisor = this.reservarLocalTemporario(tipo);
+        const fim = this.gerarRotulo();
+        this.emitirArmazenamentoVariavel(divisor);
+        this.emitirCarregamentoVariavel(divisor);
+        this.instrucoes.push('rem');
+        if (tipo === 'numero') {
+            // Com divisor zero, `rem` dá `NaN`, que passa pelos dois testes sem mudar.
+            this.instrucoes.push('dup', 'ldc.r8 0.0', `beq ${fim}`, 'dup', 'ldc.r8 0.0', 'clt');
+            this.emitirCarregamentoVariavel(divisor);
+            this.instrucoes.push('ldc.r8 0.0', 'clt', `beq ${fim}`);
+        } else {
+            this.instrucoes.push('dup', `brfalse ${fim}`, 'dup');
+            this.emitirCarregamentoVariavel(divisor);
+            this.instrucoes.push('xor', 'ldc.i4.0', `bge ${fim}`);
+        }
+        this.emitirCarregamentoVariavel(divisor);
+        this.instrucoes.push('add');
+        this.emitirRotulo(fim);
     }
 
     /**
@@ -2446,15 +2483,8 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             case 'NEGACAO':
             case 'NAO':
                 await expressao.operando.aceitar(this as any);
-                if (tipoOperando === 'logico') {
-                    this.instrucoes.push('ldc.i4.0');
-                    this.instrucoes.push('ceq');
-                } else {
-                    if (this.construtoDeixaValorNaPilha(expressao.operando)) {
-                        this.instrucoes.push('pop');
-                    }
-                    this.instrucoes.push('ldc.i4.0');
-                }
+                this.emitirValorLogico(expressao.operando, tipoOperando);
+                this.instrucoes.push('ldc.i4.0', 'ceq');
 
                 return 'logico';
             case 'INCREMENTAR':
