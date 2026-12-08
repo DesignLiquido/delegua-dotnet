@@ -31,6 +31,22 @@ describe('CompiladorDotnet - Var', () => {
         expect(resultado).toContain('ldc.i4.0');
     });
 
+    it('Var tipada sem valor inicial reserva o local sem atribuição', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar(['var x: inteiro', 'x = 7']);
+        expect(resultado).toContain('.locals init (int32 V_0)');
+        expect(resultado.match(/stloc 0/g)).toHaveLength(1);
+    });
+
+    it('Var sem valor inicial e sem tipo falha com a linha da declaração', async () => {
+        const compilador = new CompiladorDotnet();
+        await expect(compilador.compilar(['escreva(1)', 'var x'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Variável 'x' declarada sem valor inicial requer tipo explícito nesta fase do compilador.",
+        });
+    });
+
     it('Leitura de variável em escreva', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar(['var x = 10', 'escreva(x)']);

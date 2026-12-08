@@ -107,6 +107,24 @@ const MAPA_TIPOS_CIL: Record<string, string> = {
 const TIPO_LISTA_CIL = 'class [mscorlib]System.Collections.Generic.List`1';
 const TIPO_DICIONARIO_CIL = 'class [mscorlib]System.Collections.Generic.Dictionary`2';
 
+// Com a saída redirecionada, o .NET no Windows a codifica na página de código do console
+// ou do sistema, e acentos variam conforme a máquina. Nesse caso o programa passa a
+// escrever UTF-8, como o interpretador de Delégua. No terminal, a saída não muda.
+// Ocupa no máximo 3 posições da pilha, abaixo do mínimo de `.maxstack`.
+const PROLOGO_SAIDA_UTF8 = [
+    'call bool [mscorlib]System.Console::get_IsOutputRedirected()',
+    'brfalse saida_configurada',
+    'call class [mscorlib]System.IO.Stream [mscorlib]System.Console::OpenStandardOutput()',
+    'ldc.i4.0',
+    'newobj instance void [mscorlib]System.Text.UTF8Encoding::.ctor(bool)',
+    'newobj instance void [mscorlib]System.IO.StreamWriter::.ctor(class [mscorlib]System.IO.Stream, class [mscorlib]System.Text.Encoding)',
+    'dup',
+    'ldc.i4.1',
+    'callvirt instance void [mscorlib]System.IO.StreamWriter::set_AutoFlush(bool)',
+    'call void [mscorlib]System.Console::SetOut(class [mscorlib]System.IO.TextWriter)',
+    'saida_configurada:',
+];
+
 /**
  * Compilador Delégua → CIL (.NET).
  * Suporta o núcleo da fatia inicial (`var`, leitura de variáveis, aritmética,
@@ -219,6 +237,12 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         const locais = locaisOrdenados.map((v) => `${v.tipoCil} V_${v.indice}`).join(', ');
         const linhaLocais = locais ? `    .locals init (${locais})\n` : '';
         const corpo = this.instrucoes.map((instrucao) => `    ${instrucao}`).join('\n');
+        const escreveNoConsole = [...this.instrucoes, ...this.metodosCompilados, ...this.classesCompiladas].some(
+            (trecho) => trecho.includes('[mscorlib]System.Console::Write')
+        );
+        const configuracaoSaida = escreveNoConsole
+            ? PROLOGO_SAIDA_UTF8.map((instrucao) => `    ${instrucao}\n`).join('')
+            : '';
 
         return (
             `.assembly extern mscorlib {}\n` +
@@ -229,6 +253,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             `    .entrypoint\n` +
             `    .maxstack ${this.calcularLimitePilha()}\n` +
             linhaLocais +
+            configuracaoSaida +
             (corpo ? corpo + '\n' : '') +
             `    ret\n` +
             `}\n` +
@@ -561,6 +586,23 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
         this.locaisTemporarios.push(local);
         return local;
+    }
+
+    /**
+     * Encerra o corpo de uma função ou método. Os vazios terminam em `ret`. Os demais
+     * terminam lançando uma exceção: o CIL não admite que a execução passe do fim do
+     * método, o que acontece, por exemplo, quando o corpo termina num `se`/`senão`
+     * que retorna nos dois ramos e deixa um rótulo como última instrução.
+     */
+    private emitirFimDeCorpo(nome: string, tipoRetornoDelegua: string): void {
+        if (tipoRetornoDelegua === 'vazio') {
+            this.instrucoes.push('ret');
+            return;
+        }
+
+        this.instrucoes.push(this.instrucaoCarregarTexto(`'${nome}' terminou sem retornar um valor.`));
+        this.instrucoes.push('newobj instance void [mscorlib]System.Exception::.ctor(string)');
+        this.instrucoes.push('throw');
     }
 
     private rotuloLoopAtual(): { continua: string; sustar: string } {
@@ -1382,11 +1424,28 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         return Number.isInteger(valor) ? `${valor}.0` : `${valor}`;
     }
 
-    private escaparTexto(valor: string): string {
-        return valor.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    /**
+     * Gera o `ldstr` de um texto. Fora do ASCII imprimível o texto vai como `bytearray`
+     * em UTF-16LE: assim acentos e quebras de linha não dependem da codificação com
+     * que o `ilasm` lê o arquivo `.il`.
+     */
+    private instrucaoCarregarTexto(valor: string): string {
+        if (/^[\x20-\x7e]*$/.test(valor)) {
+            return `ldstr "${valor.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+        }
+
+        const bytes = Array.from(Buffer.from(valor, 'utf16le'), (byte) =>
+            byte.toString(16).toUpperCase().padStart(2, '0')
+        );
+        return `ldstr bytearray (${bytes.join(' ')})`;
     }
 
     async visitarDeclaracaoVar(declaracao: Var): Promise<any> {
+        if (!declaracao.inicializador) {
+            this.declararVariavelSemValor(declaracao);
+            return;
+        }
+
         // `declaracao.tipo` é preenchido pelo parser a partir do tipo do inicializador
         // quando não há anotação explícita — e sofre da mesma generalização de
         // 'número' descrita em `resolverTipoConstruto`. Só confia nele quando o
@@ -1415,6 +1474,26 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         this.emitirArmazenamentoVariavel(local);
     }
 
+    // O `.locals init` zera o local; ele começa com o valor padrão do tipo no .NET.
+    private declararVariavelSemValor(declaracao: Var): void {
+        const nome = declaracao.simbolo.lexema;
+        const tipoDelegua = declaracao.tipoExplicito ? this.normalizarTipo(declaracao.tipo) : 'qualquer';
+        if (tipoDelegua === 'qualquer') {
+            throw new ErroCompilador(
+                `Variável '${nome}' declarada sem valor inicial requer tipo explícito nesta fase do compilador.`,
+                declaracao.linha
+            );
+        }
+
+        const local = {
+            indice: this.proximoIndiceLocal++,
+            tipoCil: this.mapearTipoCil(tipoDelegua),
+            tipoDelegua,
+            armazenamento: 'local' as const,
+        };
+        this.variaveis.set(nome, local);
+    }
+
     async visitarExpressaoLiteral(expressao: Literal): Promise<string> {
         const tipo = this.resolverTipoConstruto(expressao);
         switch (tipo) {
@@ -1428,7 +1507,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 this.instrucoes.push(expressao.valor ? 'ldc.i4.1' : 'ldc.i4.0');
                 break;
             case 'texto':
-                this.instrucoes.push(`ldstr "${this.escaparTexto(expressao.valor as string)}"`);
+                this.instrucoes.push(this.instrucaoCarregarTexto(expressao.valor as string));
                 break;
             default:
                 throw new ErroCompilador(`Literal de tipo '${tipo}' não implementado.`);
@@ -3124,9 +3203,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 await item.aceitar(this as any);
             }
 
-            if (metodoClasse.tipoRetornoDelegua === 'vazio') {
-                this.instrucoes.push('ret');
-            }
+            this.emitirFimDeCorpo(`${this.classeAtual.nome}.${metodoClasse.nome}`, metodoClasse.tipoRetornoDelegua);
 
             const locaisOrdenados = [
                 ...Array.from(this.variaveis.values()).filter((variavel) => variavel.armazenamento === 'local'),
@@ -3220,7 +3297,9 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
             this.classesCompiladas.push(
                 `.class public auto ansi beforefieldinit ${classe.nome}\n` +
-                    `       extends ${classe.superClasseNome ? `class ${classe.superClasseNome}` : '[mscorlib]System.Object'}\n` +
+                    // Em `extends` o tipo base é nomeado sem o prefixo `class`; com ele, o ilasm
+                    // gera um TypeSpec, e o runtime recusa carregar a classe derivada.
+                    `       extends ${classe.superClasseNome || '[mscorlib]System.Object'}\n` +
                     `{\n` +
                     (campos ? `${campos}\n\n` : '') +
                     `${metodosCompilados.join('\n\n')}\n` +
@@ -3265,9 +3344,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 await item.aceitar(this as any);
             }
 
-            if (funcao.tipoRetornoDelegua === 'vazio') {
-                this.instrucoes.push('ret');
-            }
+            this.emitirFimDeCorpo(funcao.nome, funcao.tipoRetornoDelegua);
 
             const locaisOrdenados = [
                 ...Array.from(this.variaveis.values()).filter((variavel) => variavel.armazenamento === 'local'),
@@ -3321,6 +3398,15 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         const rotuloFim = this.gerarRotulo();
+        const blocosPegue = declaracao.caminhoPegue || [];
+        // No CIL, um bloco protegido tem catch ou finally, não os dois. Com ambos,
+        // o try/catch fica dentro de um try/finally externo.
+        const envolverEmFinally = blocosPegue.length > 0 && Boolean(declaracao.caminhoFinalmente);
+        if (envolverEmFinally) {
+            this.instrucoes.push('.try');
+            this.instrucoes.push('{');
+        }
+
         this.instrucoes.push('.try');
         this.instrucoes.push('{');
         for (const item of declaracao.caminhoTente || []) {
@@ -3329,7 +3415,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         this.instrucoes.push(`leave ${rotuloFim}`);
         this.instrucoes.push('}');
 
-        for (const blocoPegue of declaracao.caminhoPegue || []) {
+        for (const blocoPegue of blocosPegue) {
             if (blocoPegue.parametro || blocoPegue.tipoExcecao) {
                 throw new ErroCompilador("Blocos 'pegue' tipados ou com parâmetro ainda não são suportados neste compilador.");
             }
@@ -3340,6 +3426,11 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             for (const item of blocoPegue.corpo || []) {
                 await item.aceitar(this as any);
             }
+            this.instrucoes.push(`leave ${rotuloFim}`);
+            this.instrucoes.push('}');
+        }
+
+        if (envolverEmFinally) {
             this.instrucoes.push(`leave ${rotuloFim}`);
             this.instrucoes.push('}');
         }

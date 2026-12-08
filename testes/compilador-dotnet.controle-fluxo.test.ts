@@ -864,6 +864,45 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('ldstr "fim"');
     });
 
+    it('Tente com pegue e finalmente aninha o try/catch dentro do try/finally', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar([
+            'tente { escreva("a") } pegue { escreva("b") } finalmente { escreva("c") }',
+        ]);
+
+        const linhas = resultado.split('\n').map((linha) => linha.trim());
+        const tryExterno = linhas.indexOf('.try');
+        const tryInterno = linhas.indexOf('.try', tryExterno + 1);
+        const catchInterno = linhas.indexOf('catch [mscorlib]System.Exception');
+        const finallyExterno = linhas.indexOf('finally');
+
+        expect(tryInterno).toBe(tryExterno + 2);
+        expect(catchInterno).toBeGreaterThan(tryInterno);
+        expect(finallyExterno).toBeGreaterThan(catchInterno);
+        expect(linhas.filter((linha) => linha === '.try')).toHaveLength(2);
+    });
+
+    it('Função com retorno termina lançando exceção se a execução passar do fim', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar([
+            'funcao sinal(n: inteiro): inteiro { se (n > 0) { retorna 1 } senao { retorna -1 } }',
+        ]);
+
+        const corpo = resultado.slice(resultado.indexOf("'funcao_sinal'(int32 'n')"));
+        expect(corpo).toMatch(
+            /ldstr "'sinal' terminou sem retornar um valor\."\s+newobj instance void \[mscorlib\]System\.Exception::\.ctor\(string\)\s+throw\s+\}/
+        );
+    });
+
+    it('Função vazia continua terminando em ret', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar(['funcao ola(): vazio { escreva("ola") }']);
+
+        const corpo = resultado.slice(resultado.indexOf("'funcao_ola'()"));
+        expect(corpo).toMatch(/ret\s+\}/);
+        expect(corpo).not.toContain('terminou sem retornar');
+    });
+
     it('Falhar com explicação não-texto falha na compilação', async () => {
         const compilador = new CompiladorDotnet();
 
@@ -1031,7 +1070,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado).toContain('.class public auto ansi beforefieldinit Derivada');
-        expect(resultado).toContain('extends class Base');
+        expect(resultado).toContain('extends Base\n');
         expect(resultado).toContain('newobj instance void class Derivada::.ctor()');
         expect(resultado).toContain('callvirt instance string class Base::falar()');
     });

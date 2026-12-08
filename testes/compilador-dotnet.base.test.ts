@@ -52,6 +52,32 @@ describe('CompiladorDotnet - Base', () => {
         expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(string)');
     });
 
+    it('Texto fora do ASCII é carregado como bytearray em UTF-16LE', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar(['escreva("olá")']);
+        expect(resultado).toContain('ldstr bytearray (6F 00 6C 00 E1 00)');
+    });
+
+    it('Texto ASCII com aspas e barra invertida é escapado', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar(['escreva("a\\\\b \\"c\\"")']);
+        expect(resultado).toContain('ldstr "a\\\\b \\"c\\""');
+    });
+
+    it('Programa que escreve configura a saída redirecionada para UTF-8', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar(['escreva(1)']);
+        expect(resultado).toContain('call bool [mscorlib]System.Console::get_IsOutputRedirected()');
+        expect(resultado).toContain('newobj instance void [mscorlib]System.Text.UTF8Encoding::.ctor(bool)');
+        expect(resultado.indexOf('saida_configurada:')).toBeLessThan(resultado.indexOf('ldc.i4 1'));
+    });
+
+    it('Programa que não escreve não configura a saída', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar(['var x = 1']);
+        expect(resultado).not.toContain('IsOutputRedirected');
+    });
+
     it('Escreva com logico', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar(['escreva(verdadeiro)']);

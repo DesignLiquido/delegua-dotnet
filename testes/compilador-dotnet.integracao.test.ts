@@ -3,10 +3,35 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { AvaliadorSintatico, Interpretador, Lexador } from '@designliquido/delegua';
+
 import { CompiladorDotnet } from '../fontes/compilador-dotnet';
 
 const ilasm = process.env.ILASM;
 const testarComIlasm = ilasm ? it : it.skip;
+
+async function interpretar(codigo: string[]): Promise<string[]> {
+    const saida: string[] = [];
+    const interpretador = new Interpretador(process.cwd(), false, (texto: string) => saida.push(texto));
+    const retornoLexador = new Lexador().mapear(codigo, -1);
+    const retornoAvaliador = await new AvaliadorSintatico().analisar(retornoLexador, -1);
+    if (retornoAvaliador.erros.length > 0) {
+        throw retornoAvaliador.erros[0];
+    }
+
+    const resultado = await interpretador.interpretar(retornoAvaliador.declaracoes, true);
+    if (resultado.erros.length > 0) {
+        throw new Error(`O interpretador falhou: ${JSON.stringify(resultado.erros[0])}`);
+    }
+
+    return saida.flatMap((linha) => linha.split(/\r?\n/));
+}
+
+// Compara a saída do programa compilado com a do interpretador de Delégua.
+async function compararComInterpretador(codigo: string[]): Promise<void> {
+    const esperado = await interpretar(codigo);
+    expect(await executar(codigo)).toEqual(esperado);
+}
 
 async function executar(codigo: string[]): Promise<string[]> {
     const cil = await new CompiladorDotnet().compilar(codigo);
@@ -173,4 +198,54 @@ testarComIlasm('Executa chamadas que exigem mais de oito posições na pilha', a
         'escreva(calculadora.valor())',
     ];
     expect(await executar(codigo)).toEqual(['10', '11', '12']);
+});
+
+const casosComparadosComInterpretador: [string, string[]][] = [
+    [
+        'Herança chama métodos da classe base e da derivada',
+        [
+            'classe A { f(): inteiro { retorna 1 } }',
+            'classe B herda A { g(): inteiro { retorna 2 } }',
+            'var b = B()',
+            'escreva(b.f())',
+            'escreva(b.g())',
+        ],
+    ],
+    [
+        'Herança resolve super.metodo() para a classe base',
+        [
+            'classe A { f(): inteiro { retorna 1 } }',
+            'classe B herda A { f(): inteiro { retorna super.f() + 1 } }',
+            'escreva(B().f())',
+        ],
+    ],
+    [
+        'Tente com pegue e finalmente executa os dois blocos',
+        ['tente { falhar "x" } pegue { escreva("pegue") } finalmente { escreva("finalmente") }'],
+    ],
+    [
+        'Tente com pegue e finalmente sem erro executa só o finalmente',
+        ['tente { escreva("tente") } pegue { escreva("pegue") } finalmente { escreva("finalmente") }'],
+    ],
+    [
+        'Função termina em se e senão que retornam nos dois ramos',
+        [
+            'funcao sinal(n: inteiro): inteiro { se (n > 0) { retorna 1 } senao { retorna -1 } }',
+            'escreva(sinal(5))',
+            'escreva(sinal(-5))',
+        ],
+    ],
+    [
+        'Método termina em se e senão que retornam nos dois ramos',
+        [
+            'classe C { sinal(n: inteiro): texto { se (n > 0) { retorna "positivo" } senao { retorna "negativo" } } }',
+            'escreva(C().sinal(1))',
+        ],
+    ],
+    ['Variável tipada declarada sem valor inicial', ['var x: inteiro', 'x = 7', 'escreva(x)']],
+    ['Texto com acentos e cedilha', ['escreva("olá, ação, você")', 'var t = "pão"', 'escreva(t.maiusculo())']],
+];
+
+testarComIlasm.each(casosComparadosComInterpretador)('%s', async (_nome, codigo) => {
+    await compararComInterpretador(codigo);
 });
