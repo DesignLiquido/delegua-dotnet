@@ -91,8 +91,8 @@ export const METODOS_TEXTO = new Map<string, MetodoTexto>(
             ['tudoMinusculo', 'tudoMinusculo', 'logico'],
             ['tudoMinúsculo', 'tudoMinusculo', 'logico'],
             ['encontrar', 'encontrar', 'inteiro'],
-            ['divida', 'divida', 'texto()'],
-            ['dividir', 'divida', 'texto()'],
+            ['divida', 'divida', 'texto[]'],
+            ['dividir', 'divida', 'texto[]'],
             ['particao', 'particao', 'texto()'],
             ['partição', 'particao', 'texto()'],
         ] as [string, string, string][]

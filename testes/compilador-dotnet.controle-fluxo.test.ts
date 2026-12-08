@@ -702,16 +702,20 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).not.toContain('String::Replace(string, string)');
     });
 
-    it('Texto divida compila para String.Split e retorna array de texto', async () => {
+    it('Texto divida usa o auxiliar dividir_texto e retorna vetor de texto', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
             'var t = "a,b,c"',
             'escreva(t.divida(",")[1])',
+            'var v = t.dividir("--")',
         ]);
+        const lista = 'class [mscorlib]System.Collections.Generic.List`1<string>';
 
-        expect(resultado).toContain('callvirt instance string[] [mscorlib]System.String::Split(char[])');
-        expect(resultado).toContain('ldelem.ref');
-        expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(string)');
+        expect(resultado).toContain(`ldstr ","\n    ldc.i4.0\n    call ${lista} 'dividir_texto'(string, string, int32)`);
+        expect(resultado).toContain(`callvirt instance !0 ${lista}::get_Item(int32)`);
+        expect(resultado).toContain(`.locals init (string V_0, ${lista} V_1)`);
+        expect(resultado).toContain('String::Split(string[], valuetype [mscorlib]System.StringSplitOptions)');
+        expect(resultado).not.toContain('Split(char[]');
     });
 
     it('Texto substituir com argumentos não-texto falha na compilação', async () => {
@@ -814,9 +818,9 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(t.dividir(",", 2)[1])',
         ]);
 
-        expect(resultado).toContain('callvirt instance string[] [mscorlib]System.String::Split(char[])');
-        expect(resultado).toContain('callvirt instance string[] [mscorlib]System.String::Split(char[], int32)');
-        expect(resultado.match(/ldelem\.ref/g)?.length).toBeGreaterThanOrEqual(2);
+        expect(resultado).toMatch(/ldstr ","\s+ldc\.i4\.0\s+call class \S+List`1<string> 'dividir_texto'\(string, string, int32\)/);
+        expect(resultado).toMatch(/ldstr ","\s+ldc\.i4 2\s+call class \S+List`1<string> 'dividir_texto'\(string, string, int32\)/);
+        expect(resultado.match(/^\.method assembly static .* 'dividir_texto'/gm)).toHaveLength(1);
     });
 
     it('Texto apararInicio e apararFim compilam para TrimStart/TrimEnd', async () => {

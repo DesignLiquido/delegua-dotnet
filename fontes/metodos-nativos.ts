@@ -212,13 +212,16 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
 
                 await objeto.aceitar(this as any);
                 await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
-                this.instrucoes.push('callvirt instance char[] [mscorlib]System.String::ToCharArray()');
                 if (argumentos[1]) {
                     await argumentos[1].aceitar(this as any);
-                    this.instrucoes.push('callvirt instance string[] [mscorlib]System.String::Split(char[], int32)');
                 } else {
-                    this.instrucoes.push('callvirt instance string[] [mscorlib]System.String::Split(char[])');
+                    this.instrucoes.push('ldc.i4.0');
                 }
+                // Um vetor de textos dividido pelo separador inteiro, como o `split` do JavaScript.
+                this.auxiliaresDeTexto.add('dividir_texto');
+                this.instrucoes.push(
+                    `call ${this.mapearTipoCil('texto[]')} 'dividir_texto'(string, string, int32)`
+                );
                 break;
             case 'particao':
                 exigirUmArgumentoDeTexto();
