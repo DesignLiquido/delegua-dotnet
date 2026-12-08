@@ -1770,51 +1770,69 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('ldc.i4 7');
     });
 
-    it('Intervalo simples [1:3] em vetor retorna novo vetor', async () => {
-        const compilador = new CompiladorDotnet();
-        const resultado = await compilador.compilar([
+    it('Intervalo [1:3] em vetor chama o auxiliar genérico com os limites e o passo 1', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
             'var v = [1, 2, 3, 4, 5]',
             'var intervalo = v[1:3]',
             'escreva(intervalo.tamanho())',
         ]);
 
-        expect(resultado).toContain('ldloc 0\n    ldc.i4 1\n    dup\n    stloc 1\n    ldc.i4 3\n    ldloc 1\n    sub');
-        expect(resultado).toContain('callvirt instance class [mscorlib]System.Collections.Generic.List`1<!0> class [mscorlib]System.Collections.Generic.List`1<int32>::GetRange(int32, int32)');
+        expect(resultado).toContain(
+            'ldloc 0\n    ldc.i4 1\n    ldc.i4 3\n    ldc.i4.1\n    ldc.i4.0\n' +
+                "    call class [mscorlib]System.Collections.Generic.List`1<!!0> 'fatiar_vetor'<int32>(class [mscorlib]System.Collections.Generic.List`1<!!0>, int32, int32, int32, int32)"
+        );
+        expect(resultado).toContain(
+            ".method assembly static class [mscorlib]System.Collections.Generic.List`1<!!T> 'fatiar_vetor'<T>(class [mscorlib]System.Collections.Generic.List`1<!!T> colecao, int32 inicio, int32 fim, int32 passo, int32 omitidos) cil managed"
+        );
+        expect(resultado).toContain("'indices_intervalo'(int32 tamanho, int32 inicio, int32 fim, int32 passo, int32 omitidos) cil managed");
+        expect(resultado).not.toContain("'fatiar_tupla'");
+        expect(resultado).not.toContain("'fatiar_texto_intervalo'");
     });
 
-    it('Intervalo com início omitido [:3] começa no índice 0', async () => {
-        const compilador = new CompiladorDotnet();
-        const resultado = await compilador.compilar([
-            'var v = [1, 2, 3, 4, 5]',
-            'var intervalo = v[:3]',
-            'escreva(intervalo.tamanho())',
-        ]);
+    it.each([
+        ['[:3]', 'ldc.i4.0\n    ldc.i4 3\n    ldc.i4.1\n    ldc.i4.1'],
+        ['[1:]', 'ldc.i4 1\n    ldc.i4.0\n    ldc.i4.1\n    ldc.i4.2'],
+        ['[:]', 'ldc.i4.0\n    ldc.i4.0\n    ldc.i4.1\n    ldc.i4.3'],
+        ['[::-1]', 'ldc.i4.0\n    ldc.i4.0\n    ldc.i4 1\n    neg\n    ldc.i4.3'],
+        ['[0:4:2]', 'ldc.i4 0\n    ldc.i4 4\n    ldc.i4 2\n    ldc.i4.0'],
+    ])('Intervalo %s passa os limites omitidos como bits', async (intervalo, argumentos) => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1, 2, 3, 4, 5]', `var recorte = v${intervalo}`]);
 
-        expect(resultado).toContain('ldloc 0\n    ldc.i4.0\n    ldc.i4 3\n    callvirt');
+        expect(resultado).toContain(`ldloc 0\n    ${argumentos}\n    call class [mscorlib]System.Collections.Generic.List\`1<!!0> 'fatiar_vetor'<int32>`);
     });
 
-    it('Intervalo com fim omitido [1:] vai até o final do vetor', async () => {
-        const compilador = new CompiladorDotnet();
-        const resultado = await compilador.compilar([
-            'var v = [1, 2, 3, 4, 5]',
-            'var intervalo = v[1:]',
-            'escreva(intervalo.tamanho())',
+    it('Intervalo em texto e em tupla devolve texto e tupla', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var t = (1.5, 2.5, 3.5)',
+            'var r = t[1:]',
+            'var s = "abc"[::2]',
+            'escreva(s)',
+            'escreva(r[0])',
         ]);
 
-        expect(resultado).toContain('ldloc 0\n    dup\n    stloc 1\n    ldc.i4 1\n    dup\n    stloc 2\n    ldloc 1');
-        expect(resultado).toContain('::get_Count()\n    ldloc 2\n    sub\n    callvirt');
+        expect(resultado).toContain("call !!0[] 'fatiar_tupla'<float64>(!!0[], int32, int32, int32, int32)\n    stloc 1");
+        expect(resultado).toContain("call string 'fatiar_texto_intervalo'(string, int32, int32, int32, int32)\n    stloc 2");
+        expect(resultado).toContain('.locals init (float64[] V_0, float64[] V_1, string V_2)');
+        expect(resultado).not.toContain("'fatiar_vetor'");
     });
 
-    it('Intervalo completo [:] retorna cópia do vetor inteiro', async () => {
-        const compilador = new CompiladorDotnet();
-        const resultado = await compilador.compilar([
-            'var v = [1, 2, 3, 4, 5]',
-            'var intervalo = v[:]',
-            'escreva(intervalo.tamanho())',
+    it('Intervalo em vetor de objetos e de vetores passa o tipo do elemento ao auxiliar', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe P { }',
+            'var ps = [P()]',
+            'var vv = [[1], [2]]',
+            'var a = ps[1:]',
+            'var b = vv[1:]',
         ]);
 
-        expect(resultado).toContain('ldloc 0\n    dup\n    stloc 1\n    ldc.i4.0\n    ldloc 1');
-        expect(resultado).toContain('::get_Count()\n    callvirt');
+        expect(resultado).toContain("'fatiar_vetor'<class P>(");
+        expect(resultado).toContain("'fatiar_vetor'<class [mscorlib]System.Collections.Generic.List`1<int32>>(");
+    });
+
+    it('Intervalo com limite de variável nula exige o valor', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1, 2]', 'var n: inteiro = nulo', 'escreva(v[n:])']);
+
+        expect(resultado).toMatch(/ldloc 0\s+ldloc 1\s+ldstr "inteiro"\s+call void 'exigir_presenca'\(bool, string\)\s+ldloc 2\s+ldc\.i4\.0\s+ldc\.i4\.1\s+ldc\.i4\.2/);
     });
 
     it.each(['[1.5:3]', '[1:3.5]', '["1":3]', '[1:verdadeiro]'])(
@@ -1830,14 +1848,12 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         }
     );
 
-    it('Intervalo com passo explícito falha na compilação', async () => {
-        const compilador = new CompiladorDotnet();
-        await expect(compilador.compilar(['var v = [1, 2, 3]', 'var recorte = v[0:3:2]']))
-            .rejects.toMatchObject({
-                name: 'ErroCompilador',
-                linha: 2,
-                message: 'Intervalo com passo ainda não é suportado.',
-            });
+    it('Intervalo com passo que não é inteiro falha na compilação', async () => {
+        await expect(new CompiladorDotnet().compilar(['var v = [1, 2, 3]', 'var recorte = v[0:3:0.5]'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: 'Passo de intervalo deve ser inteiro.',
+        });
     });
 
     it('Intervalo em vetor de texto compila com tipo correto', async () => {
@@ -1848,20 +1864,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(subLista[0])',
         ]);
 
-        expect(resultado).toContain('System.Collections.Generic.List`1<string>');
-        expect(resultado).toContain('GetRange(int32, int32)');
+        expect(resultado).toContain("'fatiar_vetor'<string>(");
         expect(resultado).toContain('callvirt instance !0 class [mscorlib]System.Collections.Generic.List`1<string>::get_Item(int32)');
-    });
-
-    it('Intervalo não suportado para tuplas falha na compilação', async () => {
-        const compilador = new CompiladorDotnet();
-
-        await expect(
-            compilador.compilar([
-                'var t = (1, 2, 3, 4, 5)',
-                'var intervalo = t[1:3]',
-            ])
-        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
     it('Intervalo não suportado para dicionários falha na compilação', async () => {
@@ -1872,7 +1876,11 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 'var mapa = { 1: "a", 2: "b" }',
                 'var intervalo = mapa[1:2]',
             ])
-        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Acesso por intervalo suportado apenas em vetores, tuplas e textos, mas recebeu 'dicionario<inteiro,texto>'.",
+        });
     });
 
     it('Intervalo em vetor numérico misto funciona com promoção', async () => {
@@ -1883,8 +1891,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(intervalo[0])',
         ]);
 
-        expect(resultado).toContain('System.Collections.Generic.List`1<float64>');
-        expect(resultado).toContain('GetRange(int32, int32)');
+        expect(resultado).toContain("'fatiar_vetor'<float64>(");
         expect(resultado).toContain('callvirt instance !0 class [mscorlib]System.Collections.Generic.List`1<float64>::get_Item(int32)');
     });
 

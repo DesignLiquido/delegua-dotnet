@@ -618,7 +618,13 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             throw new ErroCompilador('Acesso por índice suportado apenas para vetores, tuplas, dicionários e textos nesta fase do compilador.');
         }
         if (construto instanceof AcessoIntervaloVariavel) {
-            return this.resolverTipoConstruto(construto.entidadeChamada);
+            const tipoColecao = this.resolverTipoConstruto(construto.entidadeChamada);
+            if (!tipoEhVetor(tipoColecao) && !tipoEhTupla(tipoColecao) && !tipoEhTexto(tipoColecao)) {
+                throw new ErroCompilador(
+                    `Acesso por intervalo suportado apenas em vetores, tuplas e textos, mas recebeu '${tipoColecao}'.`
+                );
+            }
+            return tipoColecao;
         }
         if (construto instanceof AcessoMetodo) {
             const tipoObjeto = this.resolverTipoConstruto(construto.objeto);

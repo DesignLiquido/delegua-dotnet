@@ -24,6 +24,7 @@ import { ErroCompilador } from './erros/erro-compilador';
 import { REGEX_INTERPOLACAO } from './escrita';
 import { MENSAGEM_INDICE_TUPLA, MENSAGEM_INDICE_VETOR } from './indice-cil';
 import { CONVERSOES, ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, METODOS_VETOR, erroNuloPrimitivo } from './inferencia-tipos';
+import { FIM_OMITIDO, INICIO_OMITIDO } from './intervalo-cil';
 import { CompiladorMetodosNativos } from './metodos-nativos';
 import {
     TIPO_EXCECAO,
@@ -481,54 +482,63 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         throw new ErroCompilador('Acesso por índice suportado apenas para vetores, tuplas, dicionários e textos nesta fase do compilador.');
     }
 
+    /**
+     * `colecao[inicio:fim:passo]` em vetores, tuplas e textos, com qualquer parte omitida,
+     * como no interpretador: devolve uma coleção nova do mesmo tipo (texto de texto, tupla de
+     * tupla). Limites negativos contam do fim, os que passam da coleção são ignorados, e o
+     * passo pode ser negativo; passo zero lança o erro do interpretador. A conta dos índices
+     * fica nos auxiliares de `intervalo-cil.ts`, que recebem os limites omitidos num campo
+     * de bits.
+     */
     async visitarExpressaoAcessoIntervaloVariavel(expressao: AcessoIntervaloVariavel): Promise<string> {
         const { entidadeChamada, indiceInicio, indiceFim, indicePasso } = expressao;
-        const tipoVetor = this.resolverTipoConstruto(entidadeChamada);
-        if (!tipoEhVetor(tipoVetor)) {
-            throw new ErroCompilador('Acesso por intervalo suportado apenas para vetores nesta fase do compilador.');
+        const tipoColecao = this.resolverTipoConstruto(entidadeChamada);
+        const tipoAuxiliar = tipoEhVetor(tipoColecao)
+            ? 'vetor'
+            : tipoEhTupla(tipoColecao)
+              ? 'tupla'
+              : tipoEhTexto(tipoColecao)
+                ? 'texto'
+                : undefined;
+        if (!tipoAuxiliar) {
+            throw new ErroCompilador(
+                `Acesso por intervalo suportado apenas em vetores, tuplas e textos, mas recebeu '${tipoColecao}'.`
+            );
         }
 
-        if (indicePasso) {
-            throw new ErroCompilador('Intervalo com passo ainda não é suportado.');
-        }
-
-        for (const indice of [indiceInicio, indiceFim]) {
+        for (const indice of [indiceInicio, indiceFim, indicePasso]) {
             if (indice && this.resolverTipoConstruto(indice) !== 'inteiro') {
-                throw new ErroCompilador('Índice de intervalo deve ser inteiro.');
+                throw new ErroCompilador(
+                    indice === indicePasso ? 'Passo de intervalo deve ser inteiro.' : 'Índice de intervalo deve ser inteiro.'
+                );
             }
         }
 
         await entidadeChamada.aceitar(this);
-        const vetor = indiceFim ? null : this.reservarLocalTemporario(tipoVetor);
-        if (vetor) {
-            this.instrucoes.push('dup');
-            this.emitirArmazenamentoVariavel(vetor);
+        for (const [indice, padrao] of [[indiceInicio, 0], [indiceFim, 0], [indicePasso, 1]] as const) {
+            if (indice) {
+                await this.emitirConstrutoExigindoValor(indice, 'inteiro');
+            } else {
+                this.instrucoes.push(`ldc.i4.${padrao}`);
+            }
         }
+        const omitidos = (indiceInicio ? 0 : INICIO_OMITIDO) | (indiceFim ? 0 : FIM_OMITIDO);
+        this.instrucoes.push(`ldc.i4.${omitidos}`);
 
-        const inicio = indiceInicio ? this.reservarLocalTemporario('inteiro') : null;
-        if (indiceInicio) {
-            await indiceInicio.aceitar(this);
-            this.instrucoes.push('dup');
-            this.emitirArmazenamentoVariavel(inicio);
+        this.auxiliaresDeIntervalo.add(tipoAuxiliar);
+        const argumentos = 'int32, int32, int32, int32';
+        if (tipoAuxiliar === 'texto') {
+            this.instrucoes.push(`call string 'fatiar_texto_intervalo'(string, ${argumentos})`);
+        } else if (tipoAuxiliar === 'tupla') {
+            const tipoElemento = this.mapearTipoElementoCil(obterTipoElementoTupla(tipoColecao));
+            this.instrucoes.push(`call !!0[] 'fatiar_tupla'<${tipoElemento}>(!!0[], ${argumentos})`);
         } else {
-            this.instrucoes.push('ldc.i4.0');
+            const tipoElemento = this.mapearTipoElementoCil(obterTipoElementoVetor(tipoColecao));
+            this.instrucoes.push(
+                `call ${TIPO_LISTA_CIL}<!!0> 'fatiar_vetor'<${tipoElemento}>(${TIPO_LISTA_CIL}<!!0>, ${argumentos})`
+            );
         }
-
-        if (indiceFim) {
-            await indiceFim.aceitar(this);
-        } else {
-            this.emitirCarregamentoVariavel(vetor);
-            this.emitirCarregamentoTamanhoColecao(tipoVetor);
-        }
-
-        if (inicio) {
-            this.emitirCarregamentoVariavel(inicio);
-            this.instrucoes.push('sub');
-        }
-
-        const tipoVetorCil = this.mapearTipoCil(tipoVetor);
-        this.instrucoes.push(`callvirt instance ${TIPO_LISTA_CIL}<!0> ${tipoVetorCil}::GetRange(int32, int32)`);
-        return tipoVetor;
+        return tipoColecao;
     }
 
     async visitarExpressaoAgrupamento(expressao: Agrupamento): Promise<string> {

@@ -1,6 +1,7 @@
 import { AvaliadorSintatico, Const, Lexador, Var } from '@designliquido/delegua';
 
 import { ErroCompilador } from './erros/erro-compilador';
+import { TipoColecaoIntervalo } from './intervalo-cil';
 import {
     BlocoProtegido,
     CampoClasseCompilado,
@@ -77,6 +78,8 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected usaNormalizacaoIndice: boolean;
     // Nomes dos auxiliares de `AUXILIARES_DE_TEXTO_CIL` em uso, na ordem do primeiro uso.
     protected auxiliaresDeTexto: Set<string>;
+    // Coleções fatiadas por intervalo (`v[1:3]`), cada uma com o seu auxiliar.
+    protected auxiliaresDeIntervalo: Set<TipoColecaoIntervalo>;
     protected funcaoAtual: FuncaoCompilada | null;
     protected classeAtual: ClasseCompilada | null;
     protected metodoClasseAtual: MetodoClasseCompilado | null;
