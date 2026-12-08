@@ -44,6 +44,7 @@ import {
 } from '@designliquido/delegua';
 
 import { ErroCompilador } from './erros/erro-compilador';
+import { MENSAGEM_INDICE_TEXTO, MENSAGEM_INDICE_TUPLA, MENSAGEM_INDICE_VETOR, NORMALIZAR_INDICE_CIL } from './indice-cil';
 import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
 import { VisitanteBaseNaoImplementado } from './visitante-base-nao-implementado';
 
@@ -217,6 +218,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     // Métodos auxiliares que escrevem coleções como texto, um por tipo Delégua.
     private metodosTextoDeColecao: Map<string, { nome: string; corpo: string }>;
     private usaTextoJson: boolean;
+    private usaNormalizacaoIndice: boolean;
     private funcaoAtual: FuncaoCompilada | null;
     private classeAtual: ClasseCompilada | null;
     private metodoClasseAtual: MetodoClasseCompilado | null;
@@ -279,6 +281,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         this.usaOrdenacaoChaves = false;
         this.metodosTextoDeColecao = new Map();
         this.usaTextoJson = false;
+        this.usaNormalizacaoIndice = false;
         this.funcaoAtual = null;
         this.classeAtual = null;
         this.metodoClasseAtual = null;
@@ -395,7 +398,8 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             (this.usaOrdenacaoChaves ? ORDENAR_CHAVES_CIL : '') +
             [...this.metodosTextoDeColecao.values()].map((metodo) => `
 ${metodo.corpo}`).join('') +
-            (this.usaTextoJson ? this.montarMetodoTextoJson() : '')
+            (this.usaTextoJson ? this.montarMetodoTextoJson() : '') +
+            (this.usaNormalizacaoIndice ? NORMALIZAR_INDICE_CIL : '')
         );
     }
 
@@ -2162,11 +2166,13 @@ ${metodo.corpo}`).join('') +
             }
 
             await expressao.entidadeChamada.aceitar(this as any);
+            this.instrucoes.push('dup');
             await expressao.indice.aceitar(this as any);
             if (tipoIndice === 'numero') {
                 throw new ErroCompilador('Índice de vetor deve ser inteiro nesta fase do compilador.');
             }
 
+            this.emitirNormalizacaoIndice(MENSAGEM_INDICE_VETOR);
             this.instrucoes.push(`callvirt instance !0 ${tipoVetorCil}::get_Item(int32)`);
             return tipoElemento;
         }
@@ -2180,11 +2186,13 @@ ${metodo.corpo}`).join('') +
             }
 
             await expressao.entidadeChamada.aceitar(this as any);
+            this.instrucoes.push('dup');
             await expressao.indice.aceitar(this as any);
             if (tipoIndice === 'numero') {
                 throw new ErroCompilador('Índice de tupla deve ser inteiro nesta fase do compilador.');
             }
 
+            this.emitirNormalizacaoIndice(MENSAGEM_INDICE_TUPLA);
             this.instrucoes.push(this.instrucaoCarregarElementoTupla(tipoElemento));
             return tipoElemento;
         }
@@ -2216,9 +2224,23 @@ ${metodo.corpo}`).join('') +
     }
 
     /**
+     * Troca a coleção (vetor ou tupla) e o índice do topo da pilha pelo índice que o
+     * interpretador usaria: negativo conta do fim, e fora do intervalo lança uma exceção
+     * com a mensagem dele, que `pegue` captura. Com `acrescimo` 1, aceita o índice igual
+     * ao tamanho (escrita em vetor, que acrescenta um elemento).
+     */
+    private emitirNormalizacaoIndice(mensagem: string, acrescimo = 0): void {
+        this.usaNormalizacaoIndice = true;
+        this.instrucoes.push(`ldc.i4.${acrescimo}`, this.instrucaoCarregarTexto(mensagem));
+        this.instrucoes.push(
+            "call int32 'normalizar_indice_colecao'(class [mscorlib]System.Collections.ICollection, int32, int32, string)"
+        );
+    }
+
+    /**
      * `t[i]` em texto: o caractere da posição como texto de tamanho 1. Índice negativo
-     * conta do fim (`t[-1]` é o último), como no interpretador. Fora do texto, o .NET
-     * lança `ArgumentOutOfRangeException`.
+     * conta do fim (`t[-1]` é o último); fora do texto, lança a exceção do interpretador
+     * (`Índice fora do tamanho.`).
      */
     private async emitirCaractereDeTexto(expressao: AcessoIndiceVariavel): Promise<void> {
         const tipoIndice = this.resolverTipoConstruto(expressao.indice);
@@ -2226,22 +2248,12 @@ ${metodo.corpo}`).join('') +
             throw new ErroCompilador('Índice de texto deve ser inteiro.', expressao.linha);
         }
 
-        const texto = this.reservarLocalTemporario('texto');
-        const indice = this.reservarLocalTemporario('inteiro');
-        const naoNegativo = this.gerarRotulo();
+        this.usaNormalizacaoIndice = true;
         await expressao.entidadeChamada.aceitar(this as any);
-        this.emitirArmazenamentoVariavel(texto);
+        this.instrucoes.push('dup', 'callvirt instance int32 [mscorlib]System.String::get_Length()');
         await expressao.indice.aceitar(this as any);
-        this.emitirArmazenamentoVariavel(indice);
-        this.emitirCarregamentoVariavel(indice);
-        this.instrucoes.push('ldc.i4.0', `bge ${naoNegativo}`);
-        this.emitirCarregamentoVariavel(indice);
-        this.emitirCarregamentoVariavel(texto);
-        this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::get_Length()', 'add');
-        this.emitirArmazenamentoVariavel(indice);
-        this.emitirRotulo(naoNegativo);
-        this.emitirCarregamentoVariavel(texto);
-        this.emitirCarregamentoVariavel(indice);
+        this.instrucoes.push('ldc.i4.0', this.instrucaoCarregarTexto(MENSAGEM_INDICE_TEXTO));
+        this.instrucoes.push("call int32 'normalizar_indice'(int32, int32, int32, string)");
         this.instrucoes.push('ldc.i4.1', 'callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
     }
 
@@ -2574,7 +2586,9 @@ ${metodo.corpo}`).join('') +
                 throw new ErroCompilador('Índice de vetor deve ser inteiro nesta fase do compilador.');
             }
             indice = this.reservarLocalTemporario('inteiro');
+            this.emitirCarregamentoVariavel(colecao);
             await alvo.indice.aceitar(this as any);
+            this.emitirNormalizacaoIndice(MENSAGEM_INDICE_VETOR);
         } else {
             const tipoChave = this.resolverTipoIndiceDicionario(alvo.indice, this.obterTiposDicionario(tipoColecao).chave);
             indice = this.reservarLocalTemporario('texto');
@@ -2725,13 +2739,38 @@ ${metodo.corpo}`).join('') +
                 );
             }
 
+            // Como no interpretador, o vetor, o índice e o valor são avaliados antes de conferir
+            // o índice; o índice igual ao tamanho acrescenta o valor ao fim do vetor.
             const tipoVetorCil = this.mapearTipoVetorCil(tipoElemento);
+            const vetor = this.reservarLocalTemporario(tipoObjeto);
+            const indice = this.reservarLocalTemporario('inteiro');
+            const valor = this.reservarLocalTemporario(tipoElemento);
+            const acrescentar = this.gerarRotulo();
+            const fim = this.gerarRotulo();
 
             await expressao.objeto.aceitar(this as any);
+            this.emitirArmazenamentoVariavel(vetor);
             await expressao.indice.aceitar(this as any);
+            this.emitirArmazenamentoVariavel(indice);
             await this.emitirConstrutoParaTipoEsperado(expressao.valor, tipoElemento);
+            this.emitirArmazenamentoVariavel(valor);
+            this.emitirCarregamentoVariavel(vetor);
+            this.emitirCarregamentoVariavel(indice);
+            this.emitirNormalizacaoIndice(MENSAGEM_INDICE_VETOR, 1);
+            this.emitirArmazenamentoVariavel(indice);
 
-            this.instrucoes.push(`callvirt instance void ${tipoVetorCil}::set_Item(int32, !0)`);
+            this.emitirCarregamentoVariavel(indice);
+            this.emitirCarregamentoVariavel(vetor);
+            this.instrucoes.push(`callvirt instance int32 ${tipoVetorCil}::get_Count()`, `beq ${acrescentar}`);
+            this.emitirCarregamentoVariavel(vetor);
+            this.emitirCarregamentoVariavel(indice);
+            this.emitirCarregamentoVariavel(valor);
+            this.instrucoes.push(`callvirt instance void ${tipoVetorCil}::set_Item(int32, !0)`, `br ${fim}`);
+            this.emitirRotulo(acrescentar);
+            this.emitirCarregamentoVariavel(vetor);
+            this.emitirCarregamentoVariavel(valor);
+            this.instrucoes.push(`callvirt instance void ${tipoVetorCil}::Add(!0)`);
+            this.emitirRotulo(fim);
             return;
         }
 
@@ -2754,7 +2793,9 @@ ${metodo.corpo}`).join('') +
             const tipoElementoCil = this.mapearTipoElementoCil(tipoElemento);
 
             await expressao.objeto.aceitar(this as any);
+            this.instrucoes.push('dup');
             await expressao.indice.aceitar(this as any);
+            this.emitirNormalizacaoIndice(MENSAGEM_INDICE_TUPLA);
             await this.emitirConstrutoParaTipoEsperado(expressao.valor, tipoElemento);
 
             this.instrucoes.push(
@@ -4954,7 +4995,7 @@ ${metodo.corpo}`).join('') +
 
             const locais = ['class [mscorlib]System.Text.StringBuilder V_0', 'int32 V_1', ...(ehDicionario ? ['string[] V_2'] : [])];
             metodo.corpo =
-                `.method private static string ${metodo.nome}(${tipoCil} colecao) cil managed\n` +
+                `.method assembly static string ${metodo.nome}(${tipoCil} colecao) cil managed\n` +
                 `{\n` +
                 `    .maxstack 8\n` +
                 `    .locals init (${locais.join(', ')})\n` +
@@ -4991,7 +5032,7 @@ ${metodo.corpo}`).join('') +
             'ret',
         ];
         return (
-            `\n.method private static string 'texto_json'(string valor) cil managed\n` +
+            `\n.method assembly static string 'texto_json'(string valor) cil managed\n` +
             `{\n` +
             `    .maxstack 4\n` +
             instrucoes.map((instrucao) => `    ${instrucao}\n`).join('') +

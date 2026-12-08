@@ -43,7 +43,7 @@ async function executar(codigo: string[]): Promise<string[]> {
     }
 
     const diretorio = mkdtempSync(join(tmpdir(), 'delegua-dotnet-'));
-    const opcoes = { cwd: diretorio, encoding: 'utf8' as const, timeout: 10000 };
+    const opcoes = { cwd: diretorio, encoding: 'utf8' as const, timeout: 10000, stdio: 'pipe' as const };
     try {
         writeFileSync(join(diretorio, 'programa.il'), cil);
         writeFileSync(join(diretorio, 'programa.runtimeconfig.json'), JSON.stringify({
@@ -1009,7 +1009,79 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva("fim")',
         ],
     ],
+    [
+        'Índice negativo conta do fim e índice fora do limite lança erro capturável',
+        [
+            'var v = [1, 2, 3]',
+            'escreva(v[-1])',
+            'escreva(v[-3])',
+            'v[-1] = 9',
+            'escreva(v)',
+            'v[3] = 4',
+            'escreva(v)',
+            'escreva(v[-1]++)',
+            'escreva(--v[-2])',
+            'escreva(v)',
+            'var t = (5, 6)',
+            'escreva(t[-1])',
+            'tente { escreva(v[4]) } pegue { escreva("vetor acima") }',
+            'tente { escreva(v[-5]) } pegue { escreva("vetor abaixo") }',
+            'tente { escreva(t[2]) } pegue { escreva("tupla") }',
+            'tente { escreva("ab"[-3]) } pegue { escreva("texto") }',
+            'escreva(v)',
+        ],
+    ],
+    [
+        'Índices e escrita de coleções dentro de métodos de classe e funções',
+        [
+            'classe A {',
+            '    f(v: inteiro[]): inteiro {',
+            '        v[-1] = 7',
+            '        escreva(v, ("a", "b"), {"c": falso})',
+            '        tente { escreva(v[9]) } pegue { escreva("fora") }',
+            '        retorna v[-2] + "xy"[-1].tamanho()',
+            '    }',
+            '}',
+            'funcao g(t: texto): texto { retorna t[-1] }',
+            'escreva(A().f([1, 2, 3]))',
+            'escreva(g("ab"))',
+        ],
+    ],
 ];
+
+// A exceção não tratada é escrita pelo runtime na página de código do console, por isso
+// a comparação ignora o `Í` inicial das mensagens.
+testarComIlasm('Índice fora do limite encerra o programa com a mensagem do interpretador', async () => {
+    const casos: [string[], string][] = [
+        [['var v = [1, 2]', 'escreva(v[2])'], 'Índice do vetor fora do intervalo.'],
+        [['var t = (1, 2)', 'escreva(t[-3])'], 'Índice da tupla fora de intervalo.'],
+        [['var s = "ab"', 'escreva(s[2])'], 'Índice fora do tamanho.'],
+    ];
+
+    for (const [codigo, mensagem] of casos) {
+        const erroInterpretador = await interpretar(codigo).catch((erro) => erro);
+        expect(erroInterpretador.message).toContain(JSON.stringify(mensagem).slice(1, -1));
+
+        const erro = await executar(codigo).catch((e) => e);
+        expect(String(erro.stderr)).toContain(mensagem.slice(1));
+    }
+});
+
+// Divergência registrada: o interpretador grava em outra posição (negativo além do início)
+// ou estende o vetor com `nulo`; o compilado lança o erro de índice.
+testarComIlasm('Escrita em vetor fora do limite lança o erro de índice', async () => {
+    const codigos = [
+        ['var v = [1, 2]', 'v[-3] = 1'],
+        ['var v = [1, 2]', 'v[3] = 1'],
+        ['var v = [1, 2]', 'v[2]++'],
+        ['var v = [1, 2]', '--v[-3]'],
+    ];
+
+    for (const codigo of codigos) {
+        const erro = await executar(codigo).catch((e) => e);
+        expect(String(erro.stderr)).toContain('ndice do vetor fora do intervalo.');
+    }
+});
 
 testarComIlasm.each(casosComparadosComInterpretador)('%s', async (_nome, codigo) => {
     await compararComInterpretador(codigo);

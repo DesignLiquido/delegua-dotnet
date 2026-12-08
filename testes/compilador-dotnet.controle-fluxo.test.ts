@@ -3,6 +3,15 @@ import { FormatacaoEscrita, Literal } from '@designliquido/delegua';
 import { CompiladorDotnet } from '../fontes/compilador-dotnet';
 import { ErroCompilador } from '../fontes/erros/erro-compilador';
 
+const CHAMADA_NORMALIZAR_INDICE_COLECAO =
+    "    call int32 'normalizar_indice_colecao'(class [mscorlib]System.Collections.ICollection, int32, int32, string)";
+
+// `ldstr` de um texto com acento, como `instrucaoCarregarTexto` emite (UTF-16LE).
+function instrucaoTexto(texto: string): string {
+    const bytes = Array.from(Buffer.from(texto, 'utf16le'), (byte) => byte.toString(16).toUpperCase().padStart(2, '0'));
+    return `ldstr bytearray (${bytes.join(' ')})`;
+}
+
 describe('CompiladorDotnet - Controle de fluxo', () => {
     it('Se com comparação numérica', async () => {
         const compilador = new CompiladorDotnet();
@@ -458,9 +467,9 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         const vetorDeInteiros = 'class [mscorlib]System.Collections.Generic.List`1<int32>';
         const vetorDeVetores = `class [mscorlib]System.Collections.Generic.List\`1<${vetorDeInteiros}>`;
 
-        expect(resultado.match(/^\.method private static string 'texto_de_colecao_\d+'/gm)).toHaveLength(2);
-        expect(resultado).toContain(`.method private static string 'texto_de_colecao_0'(${vetorDeVetores} colecao) cil managed`);
-        expect(resultado).toContain(`.method private static string 'texto_de_colecao_1'(${vetorDeInteiros} colecao) cil managed`);
+        expect(resultado.match(/^\.method assembly static string 'texto_de_colecao_\d+'/gm)).toHaveLength(2);
+        expect(resultado).toContain(`.method assembly static string 'texto_de_colecao_0'(${vetorDeVetores} colecao) cil managed`);
+        expect(resultado).toContain(`.method assembly static string 'texto_de_colecao_1'(${vetorDeInteiros} colecao) cil managed`);
         expect(resultado).toContain(`call string 'texto_de_colecao_1'(${vetorDeInteiros})`);
         expect(resultado).not.toContain("'texto_json'");
     });
@@ -477,7 +486,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         const resultado = await new CompiladorDotnet().compilar(['escreva({"a": "x"})']);
 
         expect(resultado).toContain("call void 'ordenar_chaves_dicionario'(string[])");
-        expect(resultado).toContain(".method private static string 'texto_json'(string valor) cil managed");
+        expect(resultado).toContain(".method assembly static string 'texto_json'(string valor) cil managed");
         expect(resultado).toContain('callvirt instance string [mscorlib]System.String::Replace(string, string)');
     });
 
@@ -1531,8 +1540,10 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     it('Incremento pós-fixo em elemento de vetor guarda o valor antigo e grava o novo', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var v = [1]', 'v[0]++']);
 
+        expect(resultado).toContain('    ldloc 0\n    stloc 1\n    ldloc 1\n    ldc.i4 0\n    ldc.i4.0\n');
+        expect(resultado).toContain(`${CHAMADA_NORMALIZAR_INDICE_COLECAO}\n    stloc 2\n`);
         expect(resultado).toContain(
-            '    ldloc 0\n    stloc 1\n    ldc.i4 0\n    stloc 2\n    ldloc 1\n    ldloc 2\n    ldloc 1\n    ldloc 2\n' +
+            '    stloc 2\n    ldloc 1\n    ldloc 2\n    ldloc 1\n    ldloc 2\n' +
                 '    callvirt instance !0 class [mscorlib]System.Collections.Generic.List`1<int32>::get_Item(int32)\n' +
                 '    dup\n    stloc 3\n    ldc.i4.1\n    add\n' +
                 '    callvirt instance void class [mscorlib]System.Collections.Generic.List`1<int32>::set_Item(int32, !0)\n' +
@@ -1974,13 +1985,48 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         });
     });
 
-    it('Índice em texto soma o tamanho quando negativo e usa Substring', async () => {
+    it('Índice em texto passa pela normalização do interpretador e usa Substring', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var s = "abc"', 'escreva(s[-1])']);
 
-        expect(resultado).toContain('.locals init (string V_0, string V_1, int32 V_2)');
-        expect(resultado).toMatch(
-            /ldloc 2\n {4}ldc\.i4\.0\n {4}bge (IL_\d{4})\n {4}ldloc 2\n {4}ldloc 1\n {4}callvirt instance int32 \[mscorlib\]System\.String::get_Length\(\)\n {4}add\n {4}stloc 2\n {4}\1:\n {4}ldloc 1\n {4}ldloc 2\n {4}ldc\.i4\.1\n {4}callvirt instance string \[mscorlib\]System\.String::Substring\(int32, int32\)\n/
+        expect(resultado).toContain('.locals init (string V_0)');
+        expect(resultado).toContain(
+            '    ldloc 0\n    dup\n    callvirt instance int32 [mscorlib]System.String::get_Length()\n    ldc.i4 1\n    neg\n    ldc.i4.0\n'
         );
+        expect(resultado).toContain(
+            "    call int32 'normalizar_indice'(int32, int32, int32, string)\n    ldc.i4.1\n" +
+                '    callvirt instance string [mscorlib]System.String::Substring(int32, int32)'
+        );
+        expect(resultado).toContain(
+            ".method assembly static int32 'normalizar_indice'(int32 tamanho, int32 indice, int32 acrescimo, string mensagem)"
+        );
+    });
+
+    it('Leitura de vetor e de tupla normaliza o índice antes de acessar o elemento', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1]', 'var t = (1, 2)', 'escreva(v[-1] + t[-1])']);
+
+        expect(resultado).toContain(
+            `    ldloc 0\n    dup\n    ldc.i4 1\n    neg\n    ldc.i4.0\n    ${instrucaoTexto('Índice do vetor fora do intervalo.')}\n` +
+                `${CHAMADA_NORMALIZAR_INDICE_COLECAO}\n` +
+                '    callvirt instance !0 class [mscorlib]System.Collections.Generic.List`1<int32>::get_Item(int32)'
+        );
+        expect(resultado).toContain(
+            `    ${instrucaoTexto('Índice da tupla fora de intervalo.')}\n${CHAMADA_NORMALIZAR_INDICE_COLECAO}\n    ldelem.i4`
+        );
+    });
+
+    it('Escrita em vetor aceita o índice igual ao tamanho e acrescenta o elemento', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1]', 'v[1] = 2']);
+
+        expect(resultado).toContain(`    ldloc 1\n    ldloc 2\n    ldc.i4.1\n    ${instrucaoTexto('Índice do vetor fora do intervalo.')}\n`);
+        expect(resultado).toMatch(
+            /stloc 2\n {4}ldloc 2\n {4}ldloc 1\n {4}callvirt instance int32 class \[mscorlib\]System\.Collections\.Generic\.List`1<int32>::get_Count\(\)\n {4}beq (IL_\d{4})\n[\s\S]*set_Item\(int32, !0\)\n {4}br (IL_\d{4})\n {4}\1:\n {4}ldloc 1\n {4}ldloc 3\n {4}callvirt instance void class \[mscorlib\]System\.Collections\.Generic\.List`1<int32>::Add\(!0\)\n {4}\2:/
+        );
+    });
+
+    it('Programa sem acesso por índice não recebe os métodos de normalização', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1]', 'escreva(v.tamanho())']);
+
+        expect(resultado).not.toContain('normalizar_indice');
     });
 
     it('Índice em texto com numero falha na compilação com a linha', async () => {
