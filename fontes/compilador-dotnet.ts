@@ -1207,11 +1207,10 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             if (['MAIOR', 'MAIOR_IGUAL', 'MENOR', 'MENOR_IGUAL', 'IGUAL_IGUAL', 'DIFERENTE'].includes(construto.operador.tipo)) {
                 return 'logico';
             }
-            if (construto.operador.tipo === 'DIVISAO') return 'numero';
             const tipoEsquerdo = this.resolverTipoConstruto(construto.esquerda);
             const tipoDireito = this.resolverTipoConstruto(construto.direita);
             if (this.ehConcatenacaoDeTexto(construto.operador.tipo, tipoEsquerdo, tipoDireito)) return 'texto';
-            return tipoEsquerdo === 'numero' || tipoDireito === 'numero' ? 'numero' : 'inteiro';
+            return this.resolverTipoAritmetico(construto.operador.tipo, tipoEsquerdo, tipoDireito);
         }
         if (construto instanceof Logico) {
             return 'logico';
@@ -1955,7 +1954,6 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             return 'logico';
         }
 
-        const divisao = expressao.operador.tipo === 'DIVISAO';
         const tipoEsquerdo = this.resolverTipoConstruto(expressao.esquerda);
         const tipoDireito = this.resolverTipoConstruto(expressao.direita);
 
@@ -1987,7 +1985,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             );
         }
 
-        const tipoPrevalente = divisao || tipoEsquerdo === 'numero' || tipoDireito === 'numero' ? 'numero' : 'inteiro';
+        const tipoPrevalente = this.resolverTipoAritmetico(expressao.operador.tipo, tipoEsquerdo, tipoDireito);
 
         await expressao.esquerda.aceitar(this as any);
         if (tipoEsquerdo !== tipoPrevalente) this.instrucoes.push('conv.r8');
@@ -1995,24 +1993,82 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         await expressao.direita.aceitar(this as any);
         if (tipoDireito !== tipoPrevalente) this.instrucoes.push('conv.r8');
 
-        switch (expressao.operador.tipo) {
-            case 'ADICAO':
-                this.instrucoes.push('add');
-                break;
-            case 'SUBTRACAO':
-                this.instrucoes.push('sub');
-                break;
-            case 'MULTIPLICACAO':
-                this.instrucoes.push('mul');
-                break;
-            case 'DIVISAO':
-                this.instrucoes.push('div');
-                break;
-            default:
-                throw new ErroCompilador(`Operador '${expressao.operador.lexema}' não implementado.`);
+        this.emitirInstrucaoAritmetica(expressao.operador, tipoPrevalente, expressao.linha);
+        return tipoPrevalente;
+    }
+
+    /**
+     * Tipo do resultado de um operador aritmético com operandos numéricos. Divisão e
+     * potência sempre dão `numero`, como no interpretador (`5 / 2` é 2.5 e `2 ** -1`
+     * é 0.5); os demais só dão `numero` se algum operando for `numero`.
+     */
+    private resolverTipoAritmetico(operador: string, tipoEsquerdo: string, tipoDireito: string): string {
+        if (operador === 'DIVISAO' || operador === 'EXPONENCIACAO') {
+            return 'numero';
         }
 
-        return tipoPrevalente;
+        return tipoEsquerdo === 'numero' || tipoDireito === 'numero' ? 'numero' : 'inteiro';
+    }
+
+    /**
+     * Emite a operação sobre os dois operandos do topo da pilha, já convertidos para
+     * `tipo` (o de `resolverTipoAritmetico`), e deixa o resultado no lugar deles.
+     */
+    private emitirInstrucaoAritmetica(operador: { tipo: string; lexema: string }, tipo: string, linha?: number): void {
+        switch (operador.tipo) {
+            case 'ADICAO':
+                this.instrucoes.push('add');
+                return;
+            case 'SUBTRACAO':
+                this.instrucoes.push('sub');
+                return;
+            case 'MULTIPLICACAO':
+                this.instrucoes.push('mul');
+                return;
+            case 'DIVISAO':
+                this.instrucoes.push('div');
+                return;
+            case 'MODULO':
+                // `rem` dá o resto com o sinal do dividendo, como o `%` do JavaScript.
+                this.instrucoes.push('rem');
+                return;
+            case 'EXPONENCIACAO':
+                this.instrucoes.push('call float64 [mscorlib]System.Math::Pow(float64, float64)');
+                return;
+            case 'DIVISAO_INTEIRA':
+                this.emitirDivisaoInteira(tipo);
+                return;
+            default:
+                throw new ErroCompilador(`Operador '${operador.lexema}' não implementado.`, linha);
+        }
+    }
+
+    /**
+     * Divisão arredondada para baixo, como `Math.floor(a / b)` no interpretador. Com
+     * inteiros, `div` trunca em direção a zero; quando há resto e os sinais diferem,
+     * o quociente é decrementado.
+     */
+    private emitirDivisaoInteira(tipo: string): void {
+        if (tipo === 'numero') {
+            this.instrucoes.push('div', 'call float64 [mscorlib]System.Math::Floor(float64)');
+            return;
+        }
+
+        const divisor = this.reservarLocalTemporario('inteiro');
+        const dividendo = this.reservarLocalTemporario('inteiro');
+        const fim = this.gerarRotulo();
+        this.emitirArmazenamentoVariavel(divisor);
+        this.emitirArmazenamentoVariavel(dividendo);
+        this.emitirCarregamentoVariavel(dividendo);
+        this.emitirCarregamentoVariavel(divisor);
+        this.instrucoes.push('div');
+        this.emitirCarregamentoVariavel(dividendo);
+        this.emitirCarregamentoVariavel(divisor);
+        this.instrucoes.push('rem', `brfalse ${fim}`);
+        this.emitirCarregamentoVariavel(dividendo);
+        this.emitirCarregamentoVariavel(divisor);
+        this.instrucoes.push('xor', 'ldc.i4.0', `bge ${fim}`, 'ldc.i4.1', 'sub');
+        this.emitirRotulo(fim);
     }
 
     async visitarExpressaoLogica(expressao: Logico): Promise<string> {
