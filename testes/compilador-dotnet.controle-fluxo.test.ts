@@ -445,7 +445,67 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('.locals init (int32[] V_0)');
         expect(resultado).toContain('newarr int32');
         expect(resultado).toContain('stelem.i4');
-        expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(object)');
+        expect(resultado).toContain("call string 'texto_de_colecao_0'(int32[])\n    call void [mscorlib]System.Console::WriteLine(string)");
+    });
+
+    it('Escrever vetores gera um método auxiliar por tipo, inclusive para o vetor aninhado', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var v = [[1, 2], [3]]',
+            'escreva(v)',
+            'escreva(v)',
+            'escreva(v[0])',
+        ]);
+        const vetorDeInteiros = 'class [mscorlib]System.Collections.Generic.List`1<int32>';
+        const vetorDeVetores = `class [mscorlib]System.Collections.Generic.List\`1<${vetorDeInteiros}>`;
+
+        expect(resultado.match(/^\.method private static string 'texto_de_colecao_\d+'/gm)).toHaveLength(2);
+        expect(resultado).toContain(`.method private static string 'texto_de_colecao_0'(${vetorDeVetores} colecao) cil managed`);
+        expect(resultado).toContain(`.method private static string 'texto_de_colecao_1'(${vetorDeInteiros} colecao) cil managed`);
+        expect(resultado).toContain(`call string 'texto_de_colecao_1'(${vetorDeInteiros})`);
+        expect(resultado).not.toContain("'texto_json'");
+    });
+
+    it('Escrever vetor de textos põe cada texto entre aspas simples', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['escreva(["a"])']);
+
+        expect(resultado).toContain(
+            "    ldloc 0\n    ldstr \"'\"\n    callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)"
+        );
+    });
+
+    it('Escrever dicionário ordena as chaves e escapa textos como JSON', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['escreva({"a": "x"})']);
+
+        expect(resultado).toContain("call void 'ordenar_chaves_dicionario'(string[])");
+        expect(resultado).toContain(".method private static string 'texto_json'(string valor) cil managed");
+        expect(resultado).toContain('callvirt instance string [mscorlib]System.String::Replace(string, string)');
+    });
+
+    it('Escreva com vários argumentos concatena os textos separados por espaço numa linha', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['escreva(1, verdadeiro)']);
+
+        expect(resultado).toContain('ldstr " "');
+        expect(resultado).toContain(
+            'call string [mscorlib]System.String::Concat(string, string, string)\n    call void [mscorlib]System.Console::WriteLine(string)'
+        );
+        expect(resultado.match(/System\.Console::WriteLine/g)).toHaveLength(1);
+    });
+
+    it('Escreva sem argumentos escreve uma linha vazia', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['escreva()']);
+
+        expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine()');
+    });
+
+    it.each([
+        ['instância de classe', ['classe P { n: inteiro }', 'escreva(P())'], 'P'],
+        ['vetor de objetos', ['classe P { n: inteiro }', 'var v = [P()]', 'escreva(1, v)'], 'P[]'],
+    ])('Escrever %s falha na compilação com a linha', async (_nome, codigo, tipo) => {
+        await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: codigo.length,
+            message: `Não sabe como escrever valor de tipo '${tipo}'.`,
+        });
     });
 
     it('Tupla numérica mista promove para float64[]', async () => {

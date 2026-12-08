@@ -214,6 +214,9 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
     private metodosCompilados: string[];
     private classesCompiladas: string[];
     private usaOrdenacaoChaves: boolean;
+    // Métodos auxiliares que escrevem coleções como texto, um por tipo Delégua.
+    private metodosTextoDeColecao: Map<string, { nome: string; corpo: string }>;
+    private usaTextoJson: boolean;
     private funcaoAtual: FuncaoCompilada | null;
     private classeAtual: ClasseCompilada | null;
     private metodoClasseAtual: MetodoClasseCompilado | null;
@@ -274,6 +277,8 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         this.metodosCompilados = [];
         this.classesCompiladas = [];
         this.usaOrdenacaoChaves = false;
+        this.metodosTextoDeColecao = new Map();
+        this.usaTextoJson = false;
         this.funcaoAtual = null;
         this.classeAtual = null;
         this.metodoClasseAtual = null;
@@ -387,7 +392,10 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             `}\n` +
             (this.metodosCompilados.length ? `\n${this.metodosCompilados.join('\n\n')}\n` : '') +
             (this.classesCompiladas.length ? `\n${this.classesCompiladas.join('\n\n')}\n` : '') +
-            (this.usaOrdenacaoChaves ? ORDENAR_CHAVES_CIL : '')
+            (this.usaOrdenacaoChaves ? ORDENAR_CHAVES_CIL : '') +
+            [...this.metodosTextoDeColecao.values()].map((metodo) => `
+${metodo.corpo}`).join('') +
+            (this.usaTextoJson ? this.montarMetodoTextoJson() : '')
         );
     }
 
@@ -2177,15 +2185,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 throw new ErroCompilador('Índice de tupla deve ser inteiro nesta fase do compilador.');
             }
 
-            this.instrucoes.push(
-                tipoElementoCil === 'int32' || tipoElementoCil === 'bool'
-                    ? 'ldelem.i4'
-                    : tipoElementoCil === 'float64'
-                      ? 'ldelem.r8'
-                      : tipoElementoCil === 'string'
-                        ? 'ldelem.ref'
-                        : `ldelem ${tipoElementoCil}`
-            );
+            this.instrucoes.push(this.instrucaoCarregarElementoTupla(tipoElemento));
             return tipoElemento;
         }
 
@@ -2202,6 +2202,17 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
 
         throw new ErroCompilador('Acesso por índice suportado apenas para vetores, tuplas, dicionários e textos nesta fase do compilador.');
+    }
+
+    private instrucaoCarregarElementoTupla(tipoElemento: string): string {
+        const tipoElementoCil = this.mapearTipoElementoCil(tipoElemento);
+        return tipoElementoCil === 'int32' || tipoElementoCil === 'bool'
+            ? 'ldelem.i4'
+            : tipoElementoCil === 'float64'
+              ? 'ldelem.r8'
+              : tipoElementoCil === 'string'
+                ? 'ldelem.ref'
+                : `ldelem ${tipoElementoCil}`;
     }
 
     /**
@@ -4761,7 +4772,28 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         return 'texto';
     }
 
+    /**
+     * Com um argumento, escreve o valor numa linha. Com vários, como o interpretador,
+     * escreve todos numa linha só, separados por espaço; sem argumentos, uma linha vazia.
+     */
     async visitarDeclaracaoEscreva(declaracao: Escreva): Promise<any> {
+        if (declaracao.argumentos.length !== 1) {
+            if (declaracao.argumentos.length === 0) {
+                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine()');
+                return;
+            }
+
+            for (const [posicao, argumento] of declaracao.argumentos.entries()) {
+                if (posicao > 0) this.instrucoes.push('ldstr " "');
+                await this.emitirArgumentoDeEscritaComoTexto(argumento);
+                if (posicao > 0) {
+                    this.instrucoes.push('call string [mscorlib]System.String::Concat(string, string, string)');
+                }
+            }
+            this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)');
+            return;
+        }
+
         for (const argumento of declaracao.argumentos) {
             const opcional = await this.emitirLeituraOpcional(argumento);
             if (opcional) {
@@ -4781,38 +4813,189 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         }
     }
 
+    // Empilha o texto de um argumento de `escreva`, com `nulo` para chave ausente.
+    private async emitirArgumentoDeEscritaComoTexto(argumento: any): Promise<void> {
+        const opcional = await this.emitirLeituraOpcional(argumento);
+        if (!opcional) {
+            const tipo: string = await argumento.aceitar(this as any);
+            this.emitirConversaoParaTextoDeEscrita(tipo);
+            return;
+        }
+
+        const presente = this.gerarRotulo();
+        const fim = this.gerarRotulo();
+        this.instrucoes.push(`brtrue ${presente}`, 'ldstr "nulo"', `br ${fim}`);
+        this.emitirRotulo(presente);
+        this.emitirCarregamentoVariavel(opcional);
+        this.emitirConversaoParaTextoDeEscrita(opcional.tipoDelegua);
+        this.emitirRotulo(fim);
+    }
+
     private emitirEscritaDeValor(tipo: string): void {
         switch (tipo) {
             case 'inteiro':
                 this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(int32)');
                 break;
-            case 'numero':
-            case 'logico':
-                this.emitirConversaoParaTexto(tipo);
-                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)');
-                break;
             case 'texto':
                 this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)');
                 break;
-            case 'inteiro()':
-                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
-                break;
-            case 'numero()':
-                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
-                break;
-            case 'logico()':
-                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
-                break;
-            case 'texto()':
-                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
-                break;
             default:
-                // Tipos de array (vetor) - sempre usam WriteLine(object) para imprimir a coleção
-                if (tipo.endsWith('[]')) {
-                    this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
-                } else {
-                    throw new ErroCompilador(`Não sabe como escrever valor de tipo '${tipo}'.`);
-                }
+                this.emitirConversaoParaTextoDeEscrita(tipo);
+                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)');
         }
+    }
+
+    /**
+     * Troca o valor do topo da pilha pelo texto que `escreva` mostra no interpretador.
+     * Primitivos passam por `emitirConversaoParaTexto`; vetores, tuplas e dicionários
+     * chamam um método auxiliar gerado uma vez por tipo (`obterMetodoTextoDeColecao`).
+     */
+    private emitirConversaoParaTextoDeEscrita(tipo: string): void {
+        if (this.tipoEhPrimitivoSuportado(tipo)) {
+            this.emitirConversaoParaTexto(tipo);
+            return;
+        }
+
+        const nome = this.obterMetodoTextoDeColecao(tipo);
+        this.instrucoes.push(`call string ${nome}(${this.mapearTipoCil(tipo)})`);
+    }
+
+    /**
+     * Gera (uma vez por tipo) o método estático que monta o texto de uma coleção como o
+     * interpretador: vetor `[1, 'a', verdadeiro]`, com textos entre aspas simples e
+     * vetores aninhados; tupla `(1, a, true)`, com textos sem aspas e lógicos como no
+     * JavaScript; dicionário em JSON (`{"a":1,"b":"verdadeiro"}`), com as chaves na ordem
+     * de `chaves()` e lógicos como texto. Os locais são fixos: 0 é o `StringBuilder`, 1 a
+     * posição e 2 as chaves do dicionário; o argumento 0 é a coleção.
+     */
+    private obterMetodoTextoDeColecao(tipo: string): string {
+        const existente = this.metodosTextoDeColecao.get(tipo);
+        if (existente) return existente.nome;
+
+        const ehVetor = this.tipoEhVetor(tipo);
+        const ehTupla = this.tipoEhTupla(tipo);
+        const ehDicionario = this.tipoEhDicionario(tipo);
+        const tipoElemento = ehVetor
+            ? this.obterTipoElementoVetor(tipo)
+            : ehTupla
+              ? this.obterTipoElementoTupla(tipo)
+              : ehDicionario
+                ? this.obterTiposDicionario(tipo).valor
+                : undefined;
+        const elementoAceito =
+            tipoElemento !== undefined &&
+            (this.tipoEhPrimitivoSuportado(tipoElemento) || (ehVetor && this.tipoEhVetor(tipoElemento)));
+        if (!elementoAceito) {
+            throw new ErroCompilador(`Não sabe como escrever valor de tipo '${tipo}'.`);
+        }
+
+        const metodo = { nome: `'texto_de_colecao_${this.metodosTextoDeColecao.size}'`, corpo: '' };
+        this.metodosTextoDeColecao.set(tipo, metodo);
+        const tipoCil = this.mapearTipoCil(tipo);
+        const instrucoesAnteriores = this.instrucoes;
+        this.instrucoes = [];
+        try {
+            const acrescentar = (...carregar: string[]) => {
+                this.instrucoes.push('ldloc 0', ...carregar);
+                this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
+            };
+            const [abre, fecha, separador] = ehVetor ? ['[', ']', ', '] : ehTupla ? ['(', ')', ', '] : ['{', '}', ','];
+            const corpoLaco = this.gerarRotulo();
+            const testarPosicao = this.gerarRotulo();
+            const semSeparador = this.gerarRotulo();
+
+            this.instrucoes.push('newobj instance void [mscorlib]System.Text.StringBuilder::.ctor()', 'stloc 0');
+            acrescentar(this.instrucaoCarregarTexto(abre));
+            if (ehDicionario) {
+                this.instrucoes.push('ldarg 0');
+                this.emitirChavesOrdenadas(tipoCil);
+                this.instrucoes.push('stloc 2');
+            }
+            this.instrucoes.push('ldc.i4.0', 'stloc 1', `br ${testarPosicao}`);
+
+            this.emitirRotulo(corpoLaco);
+            this.instrucoes.push('ldloc 1', `brfalse ${semSeparador}`);
+            acrescentar(this.instrucaoCarregarTexto(separador));
+            this.emitirRotulo(semSeparador);
+            if (ehVetor) {
+                if (tipoElemento === 'texto') acrescentar(`ldstr "'"`);
+                this.instrucoes.push('ldloc 0', 'ldarg 0', 'ldloc 1', `callvirt instance !0 ${tipoCil}::get_Item(int32)`);
+                this.emitirConversaoParaTextoDeEscrita(tipoElemento);
+                this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
+                if (tipoElemento === 'texto') acrescentar(`ldstr "'"`);
+            } else if (ehTupla) {
+                this.instrucoes.push('ldloc 0', 'ldarg 0', 'ldloc 1', this.instrucaoCarregarElementoTupla(tipoElemento));
+                this.emitirConversaoParaTextoComoJavaScript(tipoElemento);
+                this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
+            } else {
+                this.usaTextoJson = true;
+                acrescentar('ldloc 2', 'ldloc 1', 'ldelem.ref', "call string 'texto_json'(string)");
+                acrescentar('ldstr ":"');
+                this.instrucoes.push('ldloc 0', 'ldarg 0', 'ldloc 2', 'ldloc 1', 'ldelem.ref', `callvirt instance !1 ${tipoCil}::get_Item(!0)`);
+                this.emitirConversaoParaTexto(tipoElemento);
+                if (tipoElemento === 'texto' || tipoElemento === 'logico') {
+                    this.instrucoes.push("call string 'texto_json'(string)");
+                }
+                this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
+            }
+            this.instrucoes.push('ldloc 1', 'ldc.i4.1', 'add', 'stloc 1');
+
+            this.emitirRotulo(testarPosicao);
+            this.instrucoes.push('ldloc 1');
+            if (ehDicionario) {
+                this.instrucoes.push('ldloc 2', 'ldlen', 'conv.i4');
+            } else {
+                this.instrucoes.push('ldarg 0');
+                this.emitirCarregamentoTamanhoColecao(tipo);
+            }
+            this.instrucoes.push(`blt ${corpoLaco}`);
+            acrescentar(this.instrucaoCarregarTexto(fecha));
+            this.instrucoes.push('ldloc 0', 'callvirt instance string [mscorlib]System.Object::ToString()', 'ret');
+
+            const locais = ['class [mscorlib]System.Text.StringBuilder V_0', 'int32 V_1', ...(ehDicionario ? ['string[] V_2'] : [])];
+            metodo.corpo =
+                `.method private static string ${metodo.nome}(${tipoCil} colecao) cil managed\n` +
+                `{\n` +
+                `    .maxstack 8\n` +
+                `    .locals init (${locais.join(', ')})\n` +
+                this.instrucoes.map((instrucao) => `    ${instrucao}\n`).join('') +
+                `}\n`;
+        } finally {
+            this.instrucoes = instrucoesAnteriores;
+        }
+
+        return metodo.nome;
+    }
+
+    // Texto entre aspas duplas com os escapes de `JSON.stringify` para os caracteres comuns.
+    private montarMetodoTextoJson(): string {
+        const trocas: [string, string][] = [
+            ['\\', '\\\\'],
+            ['"', '\\"'],
+            ['\n', '\\n'],
+            ['\r', '\\r'],
+            ['\t', '\\t'],
+            ['\b', '\\b'],
+            ['\f', '\\f'],
+        ];
+        const instrucoes = [
+            'ldstr "\\""',
+            'ldarg 0',
+            ...trocas.flatMap(([de, para]) => [
+                this.instrucaoCarregarTexto(de),
+                this.instrucaoCarregarTexto(para),
+                'callvirt instance string [mscorlib]System.String::Replace(string, string)',
+            ]),
+            'ldstr "\\""',
+            'call string [mscorlib]System.String::Concat(string, string, string)',
+            'ret',
+        ];
+        return (
+            `\n.method private static string 'texto_json'(string valor) cil managed\n` +
+            `{\n` +
+            `    .maxstack 4\n` +
+            instrucoes.map((instrucao) => `    ${instrucao}\n`).join('') +
+            `}\n`
+        );
     }
 }
