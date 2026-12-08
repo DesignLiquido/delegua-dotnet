@@ -109,15 +109,12 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     }
 
     protected emitirArmazenamentoVariavel(local: VariavelLocal): void {
-        this.instrucoes.push(this.instrucaoArmazenamentoVariavel(local));
-    }
-
-    protected instrucaoArmazenamentoVariavel(local: VariavelLocal): string {
         if (local.armazenamento === 'global') {
-            return `stsfld ${local.tipoCil} ${local.nomeCampo}`;
+            this.instrucoes.push(`stsfld ${local.tipoCil} ${local.nomeCampo}`);
+            return;
         }
 
-        return `${local.armazenamento === 'argumento' ? 'starg' : 'stloc'} ${local.indice}`;
+        this.instrucoes.push(`${local.armazenamento === 'argumento' ? 'starg' : 'stloc'} ${local.indice}`);
     }
 
     /**

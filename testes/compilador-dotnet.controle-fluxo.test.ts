@@ -2329,9 +2329,9 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             't = "a"',
         ]);
 
-        expect(resultado).toContain('.locals init (int32 V_0, bool V_1, string V_2)');
-        expect(resultado).toMatch(/saida_configurada:\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4\.0\s+stloc 1\s+ldloc 1\s+brtrue/);
-        expect(resultado).toMatch(/ldc\.i4 5\s+ldc\.i4\.1\s+stloc 1\s+stloc 0\s+ldnull\s+stloc 2\s+ldstr "a"\s+stloc 2/);
+        expect(resultado).toContain('.locals init (bool V_0, int32 V_1, string V_2)');
+        expect(resultado).toMatch(/saida_configurada:\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4\.0\s+stloc 1\s+ldloc 0\s+brtrue/);
+        expect(resultado).toMatch(/ldc\.i4 5\s+ldc\.i4\.1\s+stloc 0\s+stloc 1\s+ldnull\s+stloc 2\s+ldstr "a"\s+stloc 2/);
         expect(resultado).not.toContain('// nulo');
     });
 
@@ -2341,6 +2341,13 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain(".field public static string 'global_x'");
         expect(resultado).toMatch(/ldnull\s+stsfld string 'global_x'/);
         expect(resultado).toMatch(/ldstr "oi"\s+stsfld string 'global_x'/);
+    });
+
+    it('Variável declarada com nulo sem tipo deduz o tipo com variável declarada antes dela', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var a = 2', 'var x = nulo', 'se (verdadeiro) {', '    x = a * 1.5', '}']);
+
+        expect(resultado).toContain('.locals init (int32 V_0, bool V_1, float64 V_2)');
+        expect(resultado).toMatch(/ldc\.i4\.0\s+stloc 1\s+ldc\.r8 0\.0\s+stloc 2/);
     });
 
     it('Propriedade de texto declarada começa com o texto vazio no construtor', async () => {
@@ -2379,18 +2386,43 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         [['var x = nulo', 'x = 5', 'x = "a"'], 3, "Não pode atribuir valor do tipo 'texto' à variável 'x' do tipo 'inteiro'."],
         [
             ['var y = nulo', 'funcao f(s: texto) {', '    y = s', '}', 'escreva(y)'],
-            5,
+            1,
             "Não foi possível deduzir o tipo da variável 'y' pela atribuição da linha 3; declare o tipo, como em `var y: texto = nulo`.",
         ],
         [
+            ['var z = nulo', 'funcao f() {', '    var s = "a"', '    z = s', '}'],
+            1,
+            "Não foi possível deduzir o tipo da variável 'z' pela atribuição da linha 4; declare o tipo, como em `var z: texto = nulo`.",
+        ],
+        [
             ['var r = nulo', 'escreva(r)', 'para (var i = 0; i < 2; i++) {', '    r = i', '}'],
-            2,
+            1,
             "Não foi possível deduzir o tipo da variável 'r' pela atribuição da linha 4; declare o tipo, como em `var r: texto = nulo`.",
         ],
         [
-            ['var x = nulo', 'x = [x]'],
+            ['escreva(1)', 'var ultimo = nulo', 'para (var i = 0; i < 3; i++) {', '    ultimo = i * 1.5', '}'],
             2,
+            "Não foi possível deduzir o tipo da variável 'ultimo' pela atribuição da linha 4; declare o tipo, como em `var ultimo: texto = nulo`.",
+        ],
+        [
+            ['var maior = nulo', 'para cada n em [3, 9, 4] {', '    se (maior == nulo ou n > maior) {', '        maior = n', '    }', '}'],
+            1,
+            "Não foi possível deduzir o tipo da variável 'maior' pela atribuição da linha 4; declare o tipo, como em `var maior: texto = nulo`.",
+        ],
+        [
+            ['var x = nulo', 'var y = 2', 'x = y'],
+            1,
+            "Não foi possível deduzir o tipo da variável 'x' pela atribuição da linha 3; declare o tipo, como em `var x: texto = nulo`.",
+        ],
+        [
+            ['var x = nulo', 'x = [x]'],
+            1,
             "Não foi possível deduzir o tipo da variável 'x' pela atribuição da linha 2; declare o tipo, como em `var x: texto = nulo`.",
+        ],
+        [
+            ['var x = 1', 'se (verdadeiro) {', '    var x = nulo', '    x = x + 1', '}'],
+            3,
+            "Não foi possível deduzir o tipo da variável 'x' pela atribuição da linha 4; declare o tipo, como em `var x: texto = nulo`.",
         ],
         [['var a = verdadeiro ? nulo : nulo'], 1, "Variável 'a' declarada com nulo requer tipo explícito nesta fase do compilador, como em `var a: texto = nulo`."],
     ])('Nulo sem suporte em %j falha na compilação com a linha', async (codigo, linha, mensagem) => {
