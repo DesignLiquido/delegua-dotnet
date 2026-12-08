@@ -1346,14 +1346,52 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 4, message: "Acesso 'codigo' não implementado para 'Excecao'." });
     });
 
-    it('Pegue tipado falha na compilação', async () => {
+    it('Pegue tipado com tipo que não é Excecao nem Objeto é descartado', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'tente {',
+            '    falhar "a"',
+            '} pegue (erro: MeuErro) {',
+            '    escreva(1)',
+            '}',
+        ]);
+        expect(resultado).not.toContain('.try');
+        expect(resultado).not.toContain('catch');
+        expect(resultado).not.toContain('WriteLine');
+        expect(resultado).toMatch(/newobj instance void \[mscorlib\]System\.Exception::\.ctor\(string\)\s+throw/);
+    });
+
+    it('Pegue tipado descartado não é compilado, nem com erro no corpo', async () => {
         await expect(
-            new CompiladorDotnet().compilar(['tente {', '    falhar "a"', '} pegue (erro: MeuErro) {', '    escreva(1)', '}'])
-        ).rejects.toMatchObject({
-            name: 'ErroCompilador',
-            linha: 3,
-            message: "Blocos 'pegue' tipados ainda não são suportados neste compilador.",
-        });
+            new CompiladorDotnet().compilar([
+                'tente {',
+                '    falhar "a"',
+                '} pegue (erro: MeuErro) {',
+                '    escreva(erro.codigo)',
+                '} finalmente {',
+                '    escreva(2)',
+                '}',
+            ])
+        ).resolves.toContain('finally');
+    });
+
+    it.each(['Excecao', 'Objeto'])('Pegue tipado com %s captura como o pegue sem tipo', async (tipo) => {
+        const tipado = await new CompiladorDotnet().compilar([
+            'tente {',
+            '    falhar "a"',
+            `} pegue (erro: MeuErro) {`,
+            '    escreva(0)',
+            `} pegue (erro: ${tipo}) {`,
+            '    escreva(erro.mensagem)',
+            '}',
+        ]);
+        const semTipo = await new CompiladorDotnet().compilar([
+            'tente {',
+            '    falhar "a"',
+            '} pegue erro {',
+            '    escreva(erro.mensagem)',
+            '}',
+        ]);
+        expect(tipado).toBe(semTipo);
     });
 
     it('Pegue com parâmetro num programa com classe Excecao falha na compilação', async () => {

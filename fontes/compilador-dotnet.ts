@@ -1494,12 +1494,14 @@ ${metodo.corpo}`).join('') +
      * try/finally; sem `pegue`, logo depois do corpo do `tente`.
      */
     async visitarDeclaracaoTente(declaracao: any): Promise<any> {
-        const blocosPegue = declaracao.caminhoPegue || [];
         const caminhoSenao: Declaracao[] | null = declaracao.caminhoSenao;
         const caminhoFinalmente: Declaracao[] | null = declaracao.caminhoFinalmente;
-        if (blocosPegue.length === 0 && !caminhoFinalmente && !caminhoSenao) {
+        if ((declaracao.caminhoPegue || []).length === 0 && !caminhoFinalmente && !caminhoSenao) {
             throw new ErroCompilador("'tente' requer ao menos um bloco 'pegue', 'senão' ou 'finalmente'.");
         }
+        // Sem nenhum `pegue` que case, o `tente` compila como se não os tivesse: a exceção
+        // passa pelo `finalmente` e segue adiante.
+        const blocosPegue = (declaracao.caminhoPegue || []).filter((bloco: any) => this.peguePodeCasar(bloco));
 
         if (caminhoFinalmente && contemSaidaDeBloco(caminhoFinalmente, false)) {
             await this.emitirTenteComFinalmenteEmulado(declaracao.caminhoTente || [], blocosPegue, caminhoSenao, caminhoFinalmente);
@@ -1613,6 +1615,20 @@ ${metodo.corpo}`).join('') +
     }
 
     /**
+     * Diz se um `pegue` pode capturar alguma exceção. Sem tipo, captura todas. Com tipo
+     * (`pegue (erro: Excecao)`), o interpretador o escolhe quando o erro é instância do tipo,
+     * comparando pelo nome as classes da linhagem do erro, sem conferir se o tipo existe.
+     * Todo erro deste compilador é uma `Excecao` do interpretador (de `falhar`, que não aceita
+     * objeto, ou do próprio .NET), cuja linhagem é `Excecao` e `Objeto`: com esses dois tipos
+     * o `pegue` captura tudo, como um sem tipo, e com qualquer outro nunca é escolhido, e é
+     * descartado sem ser compilado.
+     */
+    private peguePodeCasar(blocoPegue: any): boolean {
+        const tipo: string | undefined = blocoPegue.tipoExcecao?.lexema;
+        return !tipo || tipo === TIPO_EXCECAO || tipo === 'Objeto';
+    }
+
+    /**
      * O try/catch do corpo do `tente` e dos `pegue`. Os `pegue` saem para `rotuloFim`; o
      * corpo, com `senão`, para o rótulo logo depois do try/catch, onde ele começa.
      */
@@ -1625,13 +1641,6 @@ ${metodo.corpo}`).join('') +
         this.instrucoes.push('}');
 
         for (const blocoPegue of blocosPegue) {
-            if (blocoPegue.tipoExcecao) {
-                throw new ErroCompilador(
-                    "Blocos 'pegue' tipados ainda não são suportados neste compilador.",
-                    blocoPegue.tipoExcecao.linha
-                );
-            }
-
             // `pegue erro { }`: a exceção capturada fica numa variável do escopo do bloco, com
             // o tipo `Excecao` do interpretador. Sem parâmetro, é descartada.
             const nomeErro: string | undefined = blocoPegue.parametro?.lexema;
