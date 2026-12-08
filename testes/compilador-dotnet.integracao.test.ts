@@ -120,6 +120,8 @@ const exemplos: [string, string[]][] = [
     ['colecoes-tamanho.delegua', ['3', '3', '2', '2', 'b']],
     ['metodos-colecoes.delegua', ['3', '2', '2']],
     ['recursao-colecoes.delegua', ['2.5', '2']],
+    ['teste.delegua', ['12.5', 'ola mundo', '2.5']],
+    ['classe-pessoa.delegua', ['Ada']],
 ];
 
 testarComIlasm.each(exemplos)('Executa o exemplo %s no .NET', async (arquivo, esperado) => {

@@ -1,4 +1,5 @@
 classe Pessoa {
+  nome: texto
   construtor(nome: texto) { isto.nome = nome }
   falar(): texto { retorna isto.nome }
 }
