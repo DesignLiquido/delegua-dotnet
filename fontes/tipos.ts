@@ -1,0 +1,207 @@
+import { ErroCompilador } from './erros/erro-compilador';
+
+export interface VariavelLocal {
+    indice: number;
+    tipoCil: string;
+    tipoDelegua: string;
+    armazenamento: 'argumento' | 'local' | 'global';
+    // Nome do campo estático, para armazenamento global.
+    nomeCampo?: string;
+    presenca?: VariavelLocal;
+    // Declarada com `const`, `constante` ou `fixo`.
+    constante?: boolean;
+    // Declarada com tipo (`var t: texto`): como no interpretador, não aceita `nulo` numa
+    // atribuição posterior.
+    tipoExplicito?: boolean;
+}
+
+export interface ParametroCompilado {
+    nome: string;
+    tipoDelegua: string;
+    tipoCil: string;
+}
+
+export interface FuncaoCompilada {
+    nome: string;
+    nomeCil: string;
+    tipoRetornoDelegua: string;
+    tipoRetornoCil: string;
+    parametros: ParametroCompilado[];
+}
+
+export interface MetodoClasseCompilado {
+    nome: string;
+    nomeCil: string;
+    tipoRetornoDelegua: string;
+    tipoRetornoCil: string;
+    parametros: ParametroCompilado[];
+    eConstrutor: boolean;
+    sintetico?: boolean;
+}
+
+export interface CampoClasseCompilado {
+    nome: string;
+    tipoDelegua: string;
+    tipoCil: string;
+    // Declarada no corpo da classe (`nome: texto`), e não criada por uma atribuição.
+    declarado?: boolean;
+}
+
+export interface ClasseCompilada {
+    nome: string;
+    superClasseNome: string | null;
+    metodos: Map<string, MetodoClasseCompilado>;
+    campos: Map<string, CampoClasseCompilado>;
+}
+
+export interface EstadoCompilacao {
+    instrucoes: string[];
+    variaveis: Map<string, VariavelLocal>;
+    locaisDeclarados: VariavelLocal[];
+    locaisTemporarios: VariavelLocal[];
+    proximoIndiceLocal: number;
+    pilhaRotulosLoop: Array<{ continua: string; sustar: string }>;
+    funcaoAtual: FuncaoCompilada | null;
+    classeAtual: ClasseCompilada | null;
+    metodoClasseAtual: MetodoClasseCompilado | null;
+}
+
+export const MAPA_TIPOS_CIL: Record<string, string> = {
+    inteiro: 'int32',
+    numero: 'float64',
+    logico: 'bool',
+    texto: 'string',
+    vazio: 'void',
+};
+export const TIPO_LISTA_CIL = 'class [mscorlib]System.Collections.Generic.List`1';
+export const TIPO_DICIONARIO_CIL = 'class [mscorlib]System.Collections.Generic.Dictionary`2';
+
+export function normalizarTipo(tipo: string): string {
+    // O parser escreve `real` para `real`, `decimal` e literais com ponto decimal.
+    if (tipo?.endsWith('[]')) return `${normalizarTipo(tipo.slice(0, -2))}[]`;
+    if (tipo === 'número' || tipo === 'real') return 'numero';
+    if (tipo === 'lógico') return 'logico';
+    return tipo;
+}
+
+export function tipoEhNumerico(tipo: string): boolean {
+    return tipo === 'inteiro' || tipo === 'numero';
+}
+
+export function tipoEhVetor(tipo: string): boolean {
+    return tipo.endsWith('[]');
+}
+
+export function tipoEhDicionario(tipo: string): boolean {
+    return tipo.startsWith('dicionario<') && tipo.endsWith('>');
+}
+
+export function tipoEhPrimitivoSuportado(tipo: string): boolean {
+    return ['inteiro', 'numero', 'logico', 'texto'].includes(tipo);
+}
+
+// `inteiro`, `numero` e `logico` são tipos de valor no CIL: uma variável desses tipos guarda
+// `nulo` num local (ou campo) de presença, que vale 0 quando ela é nula.
+export function tipoGuardaNuloEmPresenca(tipo: string): boolean {
+    return tipo === 'inteiro' || tipo === 'numero' || tipo === 'logico';
+}
+
+// Instrução que carrega o valor padrão do .NET para o tipo CIL (zero, falso ou `null`).
+export function instrucaoValorPadrao(tipoCil: string): string {
+    return tipoCil === 'int32' || tipoCil === 'bool' ? 'ldc.i4.0' : tipoCil === 'float64' ? 'ldc.r8 0.0' : 'ldnull';
+}
+
+export function tipoEhTexto(tipo: string): boolean {
+    return tipo === 'texto';
+}
+
+export function tipoEhTupla(tipo: string): boolean {
+    return tipo.endsWith('()');
+}
+
+export function obterTipoElementoTupla(tipo: string): string {
+    if (!tipoEhTupla(tipo)) {
+        throw new ErroCompilador(`Tipo '${tipo}' não é uma tupla.`);
+    }
+
+    return normalizarTipo(tipo.slice(0, -2));
+}
+
+export function normalizarTipoVetor(tipo: string): string {
+    if (tipo === 'número[]' || tipo === 'real[]') return 'numero[]';
+    if (tipo === 'lógico[]') return 'logico[]';
+    return tipo;
+}
+
+export function obterTipoElementoVetor(tipo: string): string {
+    if (!tipoEhVetor(tipo)) {
+        throw new ErroCompilador(`Tipo '${tipo}' não é um vetor.`);
+    }
+
+    return normalizarTipo(tipo.slice(0, -2));
+}
+
+export function criarTipoDicionario(tipoChave: string, tipoValor: string): string {
+    return `dicionario<${tipoChave},${tipoValor}>`;
+}
+
+export function obterTiposDicionario(tipo: string): { chave: string; valor: string } {
+    if (!tipoEhDicionario(tipo)) {
+        throw new ErroCompilador(`Tipo '${tipo}' não é um dicionário.`);
+    }
+
+    const conteudo = tipo.slice('dicionario<'.length, -1);
+    const separador = conteudo.indexOf(',');
+    return {
+        chave: conteudo.slice(0, separador),
+        valor: conteudo.slice(separador + 1),
+    };
+}
+
+export function mapearTipoColecaoChaves(tipoColecao: string): string {
+    if (tipoEhVetor(tipoColecao)) {
+        return 'inteiro[]';
+    }
+
+    if (tipoEhDicionario(tipoColecao)) {
+        return 'texto[]';
+    }
+
+    throw new ErroCompilador(`Tipo '${tipoColecao}' não possui chaves.`);
+}
+
+export function mapearTipoColecaoValores(tipoColecao: string): string {
+    if (tipoEhVetor(tipoColecao)) {
+        return tipoColecao;
+    }
+
+    if (tipoEhDicionario(tipoColecao)) {
+        return `${obterTiposDicionario(tipoColecao).valor}[]`;
+    }
+
+    throw new ErroCompilador(`Tipo '${tipoColecao}' não possui valores.`);
+}
+
+export function ehConcatenacaoDeTexto(operador: string, tipoEsquerdo: string, tipoDireito: string): boolean {
+    return operador === 'ADICAO' && (tipoEsquerdo === 'texto' || tipoDireito === 'texto');
+}
+
+export function formatarDouble(valor: number): string {
+    return Number.isInteger(valor) ? `${valor}.0` : `${valor}`;
+}
+
+/**
+ * Gera o `ldstr` de um texto. Fora do ASCII imprimível o texto vai como `bytearray`
+ * em UTF-16LE: assim acentos e quebras de linha não dependem da codificação com
+ * que o `ilasm` lê o arquivo `.il`.
+ */
+export function instrucaoCarregarTexto(valor: string): string {
+    if (/^[\x20-\x7e]*$/.test(valor)) {
+        return `ldstr "${valor.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    }
+
+    const bytes = Array.from(Buffer.from(valor, 'utf16le'), (byte) =>
+        byte.toString(16).toUpperCase().padStart(2, '0')
+    );
+    return `ldstr bytearray (${bytes.join(' ')})`;
+}

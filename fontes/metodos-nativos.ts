@@ -1,0 +1,516 @@
+import { Chamada } from '@designliquido/delegua';
+
+import { ErroCompilador } from './erros/erro-compilador';
+import { CompiladorEscrita } from './escrita';
+import { CONVERSOES, METODOS_TEXTO } from './inferencia-tipos';
+import {
+    mapearTipoColecaoChaves,
+    mapearTipoColecaoValores,
+    obterTipoElementoVetor,
+    tipoEhDicionario,
+    tipoEhNumerico,
+    tipoEhPrimitivoSuportado,
+    tipoEhTexto,
+    tipoEhVetor,
+} from './tipos';
+
+// Estilos de `Double.Parse` aceitos nas conversões de texto: sinal à esquerda e ponto
+// decimal (`AllowLeadingSign | AllowDecimalPoint`). Espaços, expoente e separador de
+// milhar dão `FormatException`, como o interpretador recusa `" 7 "`, `"1e3"` e `"2,5"`.
+export const ESTILO_NUMERO_CONVERSAO = 36;
+
+/**
+ * Métodos nativos de texto, vetor e dicionário (`fatiar`, `adicionar`, `chaves` etc.)
+ * e as conversões `texto()`, `inteiro()`, `numero()` e `real()`.
+ */
+export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
+    /**
+     * Métodos nativos de texto (`METODOS_TEXTO`) e `tamanho`, `chaves` e `valores`, venha a
+     * chamada como `AcessoMetodo` ou como `AcessoMetodoOuPropriedade`. `nome` é a grafia do
+     * usuário, usada nas mensagens; a emissão escolhe pelo nome canônico. Devolve o mesmo
+     * tipo que `resolverTipoMetodoNativo`.
+     */
+    protected async emitirMetodoNativo(nome: string, objeto: any, expressao: Chamada, tipoObjeto: string): Promise<string> {
+        const argumentos = expressao.argumentos;
+        const metodoTexto = METODOS_TEXTO.get(nome);
+        if (!metodoTexto) {
+            return this.emitirMetodoNativoDeColecao(nome, objeto, argumentos, tipoObjeto);
+        }
+
+        if (!tipoEhTexto(tipoObjeto)) {
+            throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+        }
+
+        const exigirSemArgumentos = () => {
+            if (argumentos.length !== 0) {
+                throw new ErroCompilador(`Método '${nome}' não aceita argumentos nesta fase do compilador.`);
+            }
+        };
+        const exigirUmArgumentoDeTexto = () => {
+            if (argumentos.length !== 1) {
+                throw new ErroCompilador(`Método '${nome}' espera 1 argumento.`);
+            }
+            if (this.resolverTipoConstruto(argumentos[0]) !== 'texto') {
+                throw new ErroCompilador(`Método '${nome}' requer argumento de texto.`);
+            }
+        };
+
+        switch (metodoTexto.canonico) {
+            case 'concatenar':
+                if (argumentos.length < 1) {
+                    throw new ErroCompilador(`Método '${nome}' espera ao menos 1 argumento.`);
+                }
+                if (argumentos.some((argumento: any) => this.resolverTipoConstruto(argumento) !== 'texto')) {
+                    throw new ErroCompilador(`Método '${nome}' requer argumentos de texto.`);
+                }
+
+                await objeto.aceitar(this as any);
+                for (const argumento of argumentos) {
+                    await this.emitirConstrutoParaTipoEsperado(argumento, 'texto');
+                    this.instrucoes.push('call string [mscorlib]System.String::Concat(string, string)');
+                }
+                break;
+            case 'fatiar':
+                if (argumentos.length < 1 || argumentos.length > 2) {
+                    throw new ErroCompilador(`Método '${nome}' espera 1 ou 2 argumentos.`);
+                }
+                if (!tipoEhNumerico(this.resolverTipoConstruto(argumentos[0])) || this.resolverTipoConstruto(argumentos[0]) === 'numero') {
+                    throw new ErroCompilador(`Método '${nome}' requer índice inicial inteiro.`);
+                }
+                if (argumentos[1] && (!tipoEhNumerico(this.resolverTipoConstruto(argumentos[1])) || this.resolverTipoConstruto(argumentos[1]) === 'numero')) {
+                    throw new ErroCompilador(`Método '${nome}' requer índice final inteiro.`);
+                }
+
+                await objeto.aceitar(this as any);
+                await argumentos[0].aceitar(this as any);
+                if (argumentos[1]) {
+                    const localInicio = this.reservarLocalTemporario('inteiro');
+                    this.instrucoes.push('dup');
+                    this.emitirArmazenamentoVariavel(localInicio);
+                    await argumentos[1].aceitar(this as any);
+                    this.emitirCarregamentoVariavel(localInicio);
+                    this.instrucoes.push('sub');
+                    this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
+                } else {
+                    this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32)');
+                }
+                break;
+            case 'subtexto': {
+                if (argumentos.length !== 2) {
+                    throw new ErroCompilador(`Método '${nome}' espera 2 argumentos.`);
+                }
+                if (
+                    !tipoEhNumerico(this.resolverTipoConstruto(argumentos[0])) ||
+                    this.resolverTipoConstruto(argumentos[0]) === 'numero' ||
+                    !tipoEhNumerico(this.resolverTipoConstruto(argumentos[1])) ||
+                    this.resolverTipoConstruto(argumentos[1]) === 'numero'
+                ) {
+                    throw new ErroCompilador(`Método '${nome}' requer índices inteiros.`);
+                }
+
+                await objeto.aceitar(this as any);
+                await argumentos[0].aceitar(this as any);
+                const localInicio = this.reservarLocalTemporario('inteiro');
+                this.instrucoes.push('dup');
+                this.emitirArmazenamentoVariavel(localInicio);
+                await argumentos[1].aceitar(this as any);
+                this.emitirCarregamentoVariavel(localInicio);
+                this.instrucoes.push('sub');
+                this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
+                break;
+            }
+            case 'inverter':
+                exigirSemArgumentos();
+
+                await objeto.aceitar(this as any);
+                this.instrucoes.push('callvirt instance char[] [mscorlib]System.String::ToCharArray()');
+                this.instrucoes.push('dup');
+                this.instrucoes.push('call void [mscorlib]System.Array::Reverse(class [mscorlib]System.Array)');
+                this.instrucoes.push('newobj instance void [mscorlib]System.String::.ctor(char[])');
+                break;
+            case 'aparar':
+            case 'apararInicio':
+            case 'apararFim':
+            case 'maiusculo':
+            case 'minusculo': {
+                exigirSemArgumentos();
+
+                const metodoCil = {
+                    aparar: 'Trim',
+                    apararInicio: 'TrimStart',
+                    apararFim: 'TrimEnd',
+                    maiusculo: 'ToUpper',
+                    minusculo: 'ToLower',
+                }[metodoTexto.canonico];
+                await objeto.aceitar(this as any);
+                this.instrucoes.push(`callvirt instance string [mscorlib]System.String::${metodoCil}()`);
+                break;
+            }
+            case 'contem':
+            case 'iniciaCom':
+            case 'terminaCom': {
+                exigirUmArgumentoDeTexto();
+
+                const metodoCil = { contem: 'Contains', iniciaCom: 'StartsWith', terminaCom: 'EndsWith' }[metodoTexto.canonico];
+                await objeto.aceitar(this as any);
+                await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
+                this.instrucoes.push(`callvirt instance bool [mscorlib]System.String::${metodoCil}(string)`);
+                break;
+            }
+            case 'tudoMaiusculo':
+            case 'tudoMinusculo':
+                // Os argumentos são ignorados, sem checagem.
+                await objeto.aceitar(this as any);
+                this.instrucoes.push('dup');
+                this.instrucoes.push(
+                    metodoTexto.canonico === 'tudoMaiusculo'
+                        ? 'callvirt instance string [mscorlib]System.String::ToUpper()'
+                        : 'callvirt instance string [mscorlib]System.String::ToLower()'
+                );
+                this.instrucoes.push('call bool [mscorlib]System.String::op_Equality(string, string)');
+                break;
+            case 'encontrar':
+                if (argumentos.length < 1 || argumentos.length > 2) {
+                    throw new ErroCompilador(`Método '${nome}' espera 1 ou 2 argumentos.`);
+                }
+                if (this.resolverTipoConstruto(argumentos[0]) !== 'texto') {
+                    throw new ErroCompilador(`Método '${nome}' requer subtexto de tipo texto.`);
+                }
+                if (argumentos[1]) {
+                    const tipoIndiceInicio = this.resolverTipoConstruto(argumentos[1]);
+                    if (!tipoEhNumerico(tipoIndiceInicio) || tipoIndiceInicio === 'numero') {
+                        throw new ErroCompilador(`Método '${nome}' requer índice inicial inteiro.`);
+                    }
+                }
+
+                await objeto.aceitar(this as any);
+                await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
+                if (argumentos[1]) {
+                    await argumentos[1].aceitar(this as any);
+                    this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string, int32)');
+                } else {
+                    this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string)');
+                }
+                break;
+            case 'substituir':
+                if (argumentos.length !== 2) {
+                    throw new ErroCompilador(`Método '${nome}' espera 2 argumento(s).`);
+                }
+                if (this.resolverTipoConstruto(argumentos[0]) !== 'texto' || this.resolverTipoConstruto(argumentos[1]) !== 'texto') {
+                    throw new ErroCompilador(`Método '${nome}' requer argumentos de texto.`);
+                }
+
+                await objeto.aceitar(this as any);
+                await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
+                await this.emitirConstrutoParaTipoEsperado(argumentos[1], 'texto');
+                this.instrucoes.push('callvirt instance string [mscorlib]System.String::Replace(string, string)');
+                break;
+            case 'divida':
+                if (argumentos.length < 1 || argumentos.length > 2) {
+                    throw new ErroCompilador(`Método '${nome}' espera 1 ou 2 argumentos.`);
+                }
+                if (this.resolverTipoConstruto(argumentos[0]) !== 'texto') {
+                    throw new ErroCompilador(`Método '${nome}' requer argumento de texto.`);
+                }
+                if (argumentos[1]) {
+                    const tipoLimite = this.resolverTipoConstruto(argumentos[1]);
+                    if (!tipoEhNumerico(tipoLimite) || tipoLimite === 'numero') {
+                        throw new ErroCompilador(`Método '${nome}' requer limite inteiro quando informado.`);
+                    }
+                }
+
+                await objeto.aceitar(this as any);
+                await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
+                this.instrucoes.push('callvirt instance char[] [mscorlib]System.String::ToCharArray()');
+                if (argumentos[1]) {
+                    await argumentos[1].aceitar(this as any);
+                    this.instrucoes.push('callvirt instance string[] [mscorlib]System.String::Split(char[], int32)');
+                } else {
+                    this.instrucoes.push('callvirt instance string[] [mscorlib]System.String::Split(char[])');
+                }
+                break;
+            case 'particao':
+                exigirUmArgumentoDeTexto();
+                await this.emitirParticao(objeto, argumentos[0]);
+                break;
+        }
+
+        return metodoTexto.retorno;
+    }
+
+    // `tamanho`, `chaves` e `valores`; qualquer outro nome não é método nativo.
+    private async emitirMetodoNativoDeColecao(nome: string, objeto: any, argumentos: any[], tipoObjeto: string): Promise<string> {
+        if (nome !== 'tamanho' && nome !== 'chaves' && nome !== 'valores') {
+            throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+        }
+        if (argumentos.length !== 0) {
+            throw new ErroCompilador(`Método '${nome}' não aceita argumentos nesta fase do compilador.`);
+        }
+
+        if (nome === 'tamanho') {
+            await objeto.aceitar(this as any);
+            this.emitirCarregamentoTamanhoColecao(tipoObjeto);
+            return 'inteiro';
+        }
+
+        if (nome === 'chaves') {
+            if (!tipoEhDicionario(tipoObjeto)) {
+                throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+            }
+
+            await objeto.aceitar(this as any);
+            this.emitirConstrucaoListaDeChavesDicionario(tipoObjeto);
+            return mapearTipoColecaoChaves(tipoObjeto);
+        }
+
+        await objeto.aceitar(this as any);
+        if (tipoEhVetor(tipoObjeto)) {
+            return tipoObjeto;
+        }
+        if (tipoEhDicionario(tipoObjeto)) {
+            this.emitirConstrucaoListaDeValoresDicionario(tipoObjeto);
+            return mapearTipoColecaoValores(tipoObjeto);
+        }
+
+        throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+    }
+
+    // `texto.particao(separador)`: o vetor `[antes, separador, depois]`, ou `[texto, "", ""]`
+    // quando o separador não aparece.
+    private async emitirParticao(objeto: any, separador: any): Promise<void> {
+        const localTexto = this.reservarLocalTemporario('texto');
+        const localSeparador = this.reservarLocalTemporario('texto');
+        const localIndice = this.reservarLocalTemporario('inteiro');
+        const localResultado = this.reservarLocalTemporario('texto()');
+        const rotuloSeparadorEncontrado = this.gerarRotulo();
+        const rotuloFim = this.gerarRotulo();
+
+        await objeto.aceitar(this as any);
+        this.emitirArmazenamentoVariavel(localTexto);
+        await this.emitirConstrutoParaTipoEsperado(separador, 'texto');
+        this.emitirArmazenamentoVariavel(localSeparador);
+
+        this.emitirCarregamentoVariavel(localTexto);
+        this.emitirCarregamentoVariavel(localSeparador);
+        this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string)');
+        this.emitirArmazenamentoVariavel(localIndice);
+
+        this.instrucoes.push('ldc.i4.3');
+        this.instrucoes.push('newarr string');
+        this.emitirArmazenamentoVariavel(localResultado);
+
+        this.emitirCarregamentoVariavel(localIndice);
+        this.instrucoes.push('ldc.i4.m1');
+        this.instrucoes.push('ceq');
+        this.instrucoes.push(`brfalse ${rotuloSeparadorEncontrado}`);
+
+        this.emitirCarregamentoVariavel(localResultado);
+        this.instrucoes.push('ldc.i4.0');
+        this.emitirCarregamentoVariavel(localTexto);
+        this.instrucoes.push('stelem.ref');
+        this.emitirCarregamentoVariavel(localResultado);
+        this.instrucoes.push('ldc.i4.1');
+        this.instrucoes.push('ldstr ""');
+        this.instrucoes.push('stelem.ref');
+        this.emitirCarregamentoVariavel(localResultado);
+        this.instrucoes.push('ldc.i4.2');
+        this.instrucoes.push('ldstr ""');
+        this.instrucoes.push('stelem.ref');
+        this.instrucoes.push(`br ${rotuloFim}`);
+
+        this.emitirRotulo(rotuloSeparadorEncontrado);
+        this.emitirCarregamentoVariavel(localResultado);
+        this.instrucoes.push('ldc.i4.0');
+        this.emitirCarregamentoVariavel(localTexto);
+        this.instrucoes.push('ldc.i4.0');
+        this.emitirCarregamentoVariavel(localIndice);
+        this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
+        this.instrucoes.push('stelem.ref');
+        this.emitirCarregamentoVariavel(localResultado);
+        this.instrucoes.push('ldc.i4.1');
+        this.emitirCarregamentoVariavel(localSeparador);
+        this.instrucoes.push('stelem.ref');
+        this.emitirCarregamentoVariavel(localResultado);
+        this.instrucoes.push('ldc.i4.2');
+        this.emitirCarregamentoVariavel(localTexto);
+        this.emitirCarregamentoVariavel(localIndice);
+        this.emitirCarregamentoVariavel(localSeparador);
+        this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::get_Length()');
+        this.instrucoes.push('add');
+        this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32)');
+        this.instrucoes.push('stelem.ref');
+
+        this.emitirRotulo(rotuloFim);
+        this.emitirCarregamentoVariavel(localResultado);
+    }
+
+    /**
+     * Métodos de vetor, como no interpretador: `adicionar(x)` e `ordenar()` alteram o
+     * vetor e o devolvem; `inclui(x)` compara por igualdade; `juntar(separador = ",")`
+     * converte os elementos como o `Array.join` do JavaScript; `removerUltimo()` remove
+     * e devolve o último elemento. `ordenar()` compara textos por unidade UTF-16, como o
+     * `sort()` do JavaScript.
+     */
+    protected async emitirMetodoVetor(nome: string, objeto: any, expressao: Chamada, tipoVetor: string): Promise<string> {
+        const tipoElemento = obterTipoElementoVetor(tipoVetor);
+        const tipoLista = this.mapearTipoCil(tipoVetor);
+        const argumentos = expressao.argumentos;
+        const exigirArgumentos = (minimo: number, maximo: number) => {
+            if (argumentos.length < minimo || argumentos.length > maximo) {
+                const esperado = minimo === maximo ? `${minimo} argumento(s)` : `de ${minimo} a ${maximo} argumento(s)`;
+                throw new ErroCompilador(`Método '${nome}' espera ${esperado}, mas recebeu ${argumentos.length}.`, expressao.linha);
+            }
+        };
+        const exigirElementoPrimitivo = () => {
+            if (!tipoEhPrimitivoSuportado(tipoElemento)) {
+                throw new ErroCompilador(
+                    `Método '${nome}' suportado apenas em vetores de tipos primitivos nesta fase do compilador, mas recebeu '${tipoVetor}'.`,
+                    expressao.linha
+                );
+            }
+        };
+
+        switch (nome) {
+            case 'adicionar':
+            case 'inclui': {
+                exigirArgumentos(1, 1);
+                const tipoArgumento = this.resolverTipoParaDestino(argumentos[0], tipoElemento);
+                if (!this.tipoAtribuivel(tipoArgumento, tipoElemento)) {
+                    throw new ErroCompilador(`Método '${nome}' requer '${tipoElemento}', mas recebeu '${tipoArgumento}'.`, expressao.linha);
+                }
+
+                await objeto.aceitar(this as any);
+                if (nome === 'adicionar') this.instrucoes.push('dup');
+                await this.emitirConstrutoParaTipoEsperado(argumentos[0], tipoElemento);
+                this.instrucoes.push(
+                    nome === 'adicionar'
+                        ? `callvirt instance void ${tipoLista}::Add(!0)`
+                        : `callvirt instance bool ${tipoLista}::Contains(!0)`
+                );
+                return this.resolverTipoMetodoVetor(nome, tipoVetor);
+            }
+            case 'ordenar':
+                if (argumentos.length > 0) {
+                    throw new ErroCompilador("'ordenar' com função de comparação ainda não é suportado.", expressao.linha);
+                }
+                exigirElementoPrimitivo();
+
+                await objeto.aceitar(this as any);
+                this.instrucoes.push('dup');
+                if (tipoElemento === 'texto') {
+                    this.instrucoes.push('call class [mscorlib]System.StringComparer [mscorlib]System.StringComparer::get_Ordinal()');
+                    this.instrucoes.push(`callvirt instance void ${tipoLista}::Sort(class [mscorlib]System.Collections.Generic.IComparer\`1<!0>)`);
+                } else {
+                    this.instrucoes.push(`callvirt instance void ${tipoLista}::Sort()`);
+                }
+                return tipoVetor;
+            case 'juntar': {
+                exigirArgumentos(0, 1);
+                exigirElementoPrimitivo();
+                if (argumentos[0] && this.resolverTipoConstruto(argumentos[0]) !== 'texto') {
+                    throw new ErroCompilador("Método 'juntar' requer separador de texto.", expressao.linha);
+                }
+
+                const lista = this.reservarLocalTemporario(tipoVetor);
+                const textos = this.reservarLocalTemporario('texto()');
+                const indice = this.reservarLocalTemporario('inteiro');
+                const corpo = this.gerarRotulo();
+                const teste = this.gerarRotulo();
+
+                await objeto.aceitar(this as any);
+                this.emitirArmazenamentoVariavel(lista);
+                this.emitirCarregamentoVariavel(lista);
+                this.instrucoes.push(`callvirt instance int32 ${tipoLista}::get_Count()`, 'newarr string');
+                this.emitirArmazenamentoVariavel(textos);
+                this.instrucoes.push('ldc.i4.0');
+                this.emitirArmazenamentoVariavel(indice);
+                this.instrucoes.push(`br ${teste}`);
+
+                this.emitirRotulo(corpo);
+                this.emitirCarregamentoVariavel(textos);
+                this.emitirCarregamentoVariavel(indice);
+                this.emitirCarregamentoVariavel(lista);
+                this.emitirCarregamentoVariavel(indice);
+                this.instrucoes.push(`callvirt instance !0 ${tipoLista}::get_Item(int32)`);
+                this.emitirConversaoParaTextoComoJavaScript(tipoElemento);
+                this.instrucoes.push('stelem.ref');
+                this.emitirCarregamentoVariavel(indice);
+                this.instrucoes.push('ldc.i4.1', 'add');
+                this.emitirArmazenamentoVariavel(indice);
+
+                this.emitirRotulo(teste);
+                this.emitirCarregamentoVariavel(indice);
+                this.emitirCarregamentoVariavel(textos);
+                this.instrucoes.push('ldlen', 'conv.i4', `blt ${corpo}`);
+
+                if (argumentos[0]) {
+                    await argumentos[0].aceitar(this as any);
+                } else {
+                    this.instrucoes.push('ldstr ","');
+                }
+                this.emitirCarregamentoVariavel(textos);
+                this.instrucoes.push('call string [mscorlib]System.String::Join(string, string[])');
+                return 'texto';
+            }
+            case 'removerUltimo':
+            case 'removerÚltimo': {
+                exigirArgumentos(0, 0);
+                const lista = this.reservarLocalTemporario(tipoVetor);
+                await objeto.aceitar(this as any);
+                this.emitirArmazenamentoVariavel(lista);
+                for (const metodo of [`callvirt instance !0 ${tipoLista}::get_Item(int32)`, `callvirt instance void ${tipoLista}::RemoveAt(int32)`]) {
+                    this.emitirCarregamentoVariavel(lista);
+                    this.emitirCarregamentoVariavel(lista);
+                    this.instrucoes.push(`callvirt instance int32 ${tipoLista}::get_Count()`, 'ldc.i4.1', 'sub', metodo);
+                }
+                return tipoElemento;
+            }
+            default:
+                throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoVetor}'.`, expressao.linha);
+        }
+    }
+
+    /**
+     * `texto(x)`, `inteiro(x)` e `numero(x)` (ou `número(x)`) sobre valores primitivos.
+     * `texto` escreve como o interpretador, que usa `${x}` do JavaScript: lógicos viram
+     * `true`/`false`. `inteiro` trunca em direção a zero, como `parseInt`, e lança
+     * `OverflowException` fora da faixa de `int32`. De texto, os dois leem o número com
+     * ponto decimal na cultura invariante; texto malformado lança `FormatException`.
+     */
+    protected async emitirConversao(nome: string, expressao: Chamada): Promise<string> {
+        const tipoDestino = CONVERSOES[nome];
+        if (expressao.argumentos.length !== 1) {
+            throw new ErroCompilador(`Função '${nome}' espera 1 argumento.`, expressao.linha);
+        }
+
+        const argumento = expressao.argumentos[0];
+        const tipoOrigem = this.resolverTipoConstruto(argumento);
+        const conversivel = tipoDestino === 'texto'
+            ? tipoEhPrimitivoSuportado(tipoOrigem)
+            : tipoEhNumerico(tipoOrigem) || tipoOrigem === 'texto';
+        if (!conversivel) {
+            throw new ErroCompilador(`Não é possível converter '${tipoOrigem}' com '${nome}()'.`, expressao.linha);
+        }
+
+        await argumento.aceitar(this as any);
+        if (tipoDestino === 'texto') {
+            this.emitirConversaoParaTextoComoJavaScript(tipoOrigem);
+            return 'texto';
+        }
+
+        if (tipoOrigem === 'texto') {
+            this.instrucoes.push(`ldc.i4 ${ESTILO_NUMERO_CONVERSAO}`);
+            this.instrucoes.push('call class [mscorlib]System.Globalization.CultureInfo [mscorlib]System.Globalization.CultureInfo::get_InvariantCulture()');
+            this.instrucoes.push('call float64 [mscorlib]System.Double::Parse(string, valuetype [mscorlib]System.Globalization.NumberStyles, class [mscorlib]System.IFormatProvider)');
+        }
+
+        const tipoNumerico = tipoOrigem === 'texto' ? 'numero' : tipoOrigem;
+        if (tipoDestino === 'inteiro' && tipoNumerico === 'numero') {
+            this.instrucoes.push('conv.ovf.i4');
+        } else if (tipoDestino === 'numero' && tipoNumerico === 'inteiro') {
+            this.instrucoes.push('conv.r8');
+        }
+
+        return tipoDestino;
+    }
+}

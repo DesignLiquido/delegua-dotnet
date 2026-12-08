@@ -1,0 +1,315 @@
+import { AvaliadorSintatico, Const, Lexador, Var } from '@designliquido/delegua';
+
+import { ErroCompilador } from './erros/erro-compilador';
+import {
+    CampoClasseCompilado,
+    ClasseCompilada,
+    EstadoCompilacao,
+    FuncaoCompilada,
+    MAPA_TIPOS_CIL,
+    MetodoClasseCompilado,
+    TIPO_DICIONARIO_CIL,
+    TIPO_LISTA_CIL,
+    VariavelLocal,
+    instrucaoCarregarTexto,
+    obterTipoElementoTupla,
+    obterTipoElementoVetor,
+    obterTiposDicionario,
+    tipoEhDicionario,
+    tipoEhTupla,
+    tipoEhVetor,
+} from './tipos';
+import { VisitanteBaseNaoImplementado } from './visitante-base-nao-implementado';
+
+/**
+ * Dá a um `ErroCompilador` sem linha a linha do nó em que ele nasceu. Os construtos
+ * criados pelo próprio compilador (como em `desdobrarAtribuicao`) herdam a linha do
+ * original; nós sem linha válida não mudam o erro.
+ */
+export function anotarLinha(erro: unknown, no: any): unknown {
+    const linha = Number(no?.linha);
+    if (erro instanceof ErroCompilador && erro.linha === undefined && Number.isInteger(linha) && linha > 0) {
+        erro.linha = linha;
+    }
+    return erro;
+}
+
+/**
+ * Base da cadeia de camadas do compilador: guarda todo o estado da instância
+ * (instruções, locais, rótulos, funções e classes registradas) e as primitivas
+ * de emissão sobre ele, como rótulos, locais, mapeamento de tipos para CIL e
+ * conversão de valores primitivos para texto.
+ */
+export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
+    lexador: Lexador;
+    avaliadorSintatico: AvaliadorSintatico;
+
+    protected instrucoes: string[];
+    // Nomes visíveis no escopo atual. Cada bloco trabalha numa cópia (`emitirEmNovoEscopo`).
+    protected variaveis: Map<string, VariavelLocal>;
+    // Todos os locais declarados no método em compilação, inclusive os de escopos já fechados.
+    protected locaisDeclarados: VariavelLocal[];
+    protected locaisTemporarios: VariavelLocal[];
+    protected proximoIndiceLocal: number;
+    protected proximoRotulo: number;
+    protected pilhaRotulosLoop: Array<{ continua: string; sustar: string }>;
+    protected funcoes: Map<string, FuncaoCompilada>;
+    protected classes: Map<string, ClasseCompilada>;
+    protected metodosCompilados: string[];
+    protected classesCompiladas: string[];
+    protected usaOrdenacaoChaves: boolean;
+    // Métodos auxiliares que escrevem coleções como texto, um por tipo Delégua.
+    protected metodosTextoDeColecao: Map<string, { nome: string; corpo: string }>;
+    protected usaTextoJson: boolean;
+    protected usaTextoOuNulo: boolean;
+    protected usaNormalizacaoIndice: boolean;
+    protected funcaoAtual: FuncaoCompilada | null;
+    protected classeAtual: ClasseCompilada | null;
+    protected metodoClasseAtual: MetodoClasseCompilado | null;
+    // `var` de topo que viram campos estáticos (ver `marcarVariaveisGlobais`).
+    protected declaracoesGlobais: Set<Var | Const>;
+    // Variáveis globais visíveis por nome no início de funções e métodos.
+    protected globais: Map<string, VariavelLocal>;
+    // Todos os campos estáticos do módulo, na ordem de criação.
+    protected camposGlobais: VariavelLocal[];
+    // Nomes de variáveis que recebem `nulo` em algum lugar (ver `marcarVariaveisQueRecebemNulo`).
+    protected nomesQueRecebemNulo: Set<string>;
+
+    protected calcularLimitePilha(): number {
+        // Cada instrução que aumenta a pilha acrescenta no máximo um valor.
+        // A entrada de um bloco catch também pode colocar uma exceção na pilha.
+        const carregamentos = this.instrucoes.filter((instrucao) => /^(ld|dup$|call |newobj )/.test(instrucao)).length;
+        const limite = 1 + carregamentos;
+        return Math.min(0xffff, Math.max(8, limite));
+    }
+
+    protected mapearTipoElementoCil(tipoDelegua: string): string {
+        return this.mapearTipoCil(tipoDelegua);
+    }
+
+    protected mapearTipoVetorCil(tipoElementoDelegua: string): string {
+        return `${TIPO_LISTA_CIL}<${this.mapearTipoElementoCil(tipoElementoDelegua)}>`;
+    }
+
+    private mapearTipoTuplaCil(tipoElementoDelegua: string): string {
+        return `${this.mapearTipoElementoCil(tipoElementoDelegua)}[]`;
+    }
+
+    private mapearTipoDicionarioCil(tipoValorDelegua: string): string {
+        return `${TIPO_DICIONARIO_CIL}<string, ${this.mapearTipoElementoCil(tipoValorDelegua)}>`;
+    }
+
+    protected emitirCarregamentoVariavel(local: VariavelLocal): void {
+        if (local.armazenamento === 'global') {
+            this.instrucoes.push(`ldsfld ${local.tipoCil} ${local.nomeCampo}`);
+            return;
+        }
+
+        this.instrucoes.push(`${local.armazenamento === 'argumento' ? 'ldarg' : 'ldloc'} ${local.indice}`);
+    }
+
+    protected emitirArmazenamentoVariavel(local: VariavelLocal): void {
+        if (local.armazenamento === 'global') {
+            this.instrucoes.push(`stsfld ${local.tipoCil} ${local.nomeCampo}`);
+            return;
+        }
+
+        this.instrucoes.push(`${local.armazenamento === 'argumento' ? 'starg' : 'stloc'} ${local.indice}`);
+    }
+
+    /**
+     * Troca o valor no topo da pilha pelo texto que o interpretador de Delégua produz
+     * para ele: lógicos viram `verdadeiro`/`falso`, e números usam a cultura invariante,
+     * com `-0` escrito como `0`.
+     */
+    protected emitirConversaoParaTexto(tipoDelegua: string): void {
+        switch (tipoDelegua) {
+            case 'texto':
+                return;
+            case 'logico': {
+                const falso = this.gerarRotulo();
+                const fim = this.gerarRotulo();
+                this.instrucoes.push(`brfalse ${falso}`, 'ldstr "verdadeiro"', `br ${fim}`);
+                this.emitirRotulo(falso);
+                this.instrucoes.push('ldstr "falso"');
+                this.emitirRotulo(fim);
+                return;
+            }
+            case 'numero': {
+                const diferenteDeZero = this.gerarRotulo();
+                this.instrucoes.push('dup', 'ldc.r8 0.0', `bne.un ${diferenteDeZero}`, 'pop', 'ldc.r8 0.0');
+                this.emitirRotulo(diferenteDeZero);
+            }
+            // falls through
+            case 'inteiro':
+                this.instrucoes.push(`box ${this.mapearTipoCil(tipoDelegua)}`);
+                this.instrucoes.push('call class [mscorlib]System.Globalization.CultureInfo [mscorlib]System.Globalization.CultureInfo::get_InvariantCulture()');
+                this.instrucoes.push('call string [mscorlib]System.Convert::ToString(object, class [mscorlib]System.IFormatProvider)');
+                return;
+            default:
+                this.instrucoes.push('callvirt instance string [mscorlib]System.Object::ToString()');
+        }
+    }
+
+    protected gerarRotulo(): string {
+        const sufixo = this.proximoRotulo.toString().padStart(4, '0');
+        this.proximoRotulo += 1;
+        return `IL_${sufixo}`;
+    }
+
+    protected emitirRotulo(rotulo: string): void {
+        this.instrucoes.push(`${rotulo}:`);
+    }
+
+    protected reservarLocalTemporario(tipoDelegua: string): VariavelLocal {
+        const local = {
+            indice: this.proximoIndiceLocal++,
+            tipoCil: this.mapearTipoCil(tipoDelegua),
+            tipoDelegua,
+            armazenamento: 'local' as const,
+        };
+
+        this.locaisTemporarios.push(local);
+        return local;
+    }
+
+    /**
+     * Encerra o corpo de uma função ou método. Os vazios terminam em `ret`. Os demais
+     * terminam lançando uma exceção: o CIL não admite que a execução passe do fim do
+     * método, o que acontece, por exemplo, quando o corpo termina num `se`/`senão`
+     * que retorna nos dois ramos e deixa um rótulo como última instrução.
+     */
+    protected emitirFimDeCorpo(nome: string, tipoRetornoDelegua: string): void {
+        if (tipoRetornoDelegua === 'vazio') {
+            this.instrucoes.push('ret');
+            return;
+        }
+
+        this.instrucoes.push(instrucaoCarregarTexto(`'${nome}' terminou sem retornar um valor.`));
+        this.instrucoes.push('newobj instance void [mscorlib]System.Exception::.ctor(string)');
+        this.instrucoes.push('throw');
+    }
+
+    protected rotuloLoopAtual(): { continua: string; sustar: string } {
+        const rotulos = this.pilhaRotulosLoop[this.pilhaRotulosLoop.length - 1];
+        if (!rotulos) {
+            throw new ErroCompilador('`continua` e `sustar` só podem ser usados dentro de laços de repetição.');
+        }
+
+        return rotulos;
+    }
+
+    protected mapearTipoCil(tipoDelegua: string): string {
+        if (this.classes.has(tipoDelegua)) {
+            return `class ${tipoDelegua}`;
+        }
+
+        if (tipoEhTupla(tipoDelegua)) {
+            return this.mapearTipoTuplaCil(obterTipoElementoTupla(tipoDelegua));
+        }
+
+        if (tipoEhVetor(tipoDelegua)) {
+            return this.mapearTipoVetorCil(obterTipoElementoVetor(tipoDelegua));
+        }
+
+        if (tipoEhDicionario(tipoDelegua)) {
+            const tipos = obterTiposDicionario(tipoDelegua);
+            return this.mapearTipoDicionarioCil(tipos.valor);
+        }
+
+        const tipoCil = MAPA_TIPOS_CIL[tipoDelegua];
+        if (!tipoCil) {
+            throw new ErroCompilador(`Tipo '${tipoDelegua}' não implementado para .NET.`);
+        }
+        return tipoCil;
+    }
+
+    protected capturarEstadoCompilacao(): EstadoCompilacao {
+        return {
+            instrucoes: this.instrucoes,
+            variaveis: this.variaveis,
+            locaisDeclarados: this.locaisDeclarados,
+            locaisTemporarios: this.locaisTemporarios,
+            proximoIndiceLocal: this.proximoIndiceLocal,
+            pilhaRotulosLoop: this.pilhaRotulosLoop,
+            funcaoAtual: this.funcaoAtual,
+            classeAtual: this.classeAtual,
+            metodoClasseAtual: this.metodoClasseAtual,
+        };
+    }
+
+    protected localizarMetodoClasse(nomeClasse: string, nomeMetodo: string): { classeDona: ClasseCompilada; metodo: MetodoClasseCompilado } | null {
+        const visitados = new Set<string>();
+        let classeAtual = this.classes.get(nomeClasse);
+
+        while (classeAtual) {
+            if (visitados.has(classeAtual.nome)) {
+                throw new ErroCompilador(`Ciclo de herança detectado na classe '${nomeClasse}'.`);
+            }
+
+            visitados.add(classeAtual.nome);
+            const metodo = classeAtual.metodos.get(nomeMetodo);
+            if (metodo) {
+                return { classeDona: classeAtual, metodo };
+            }
+
+            classeAtual = classeAtual.superClasseNome ? this.classes.get(classeAtual.superClasseNome) : undefined;
+        }
+
+        return null;
+    }
+
+    protected localizarCampoClasse(nomeClasse: string, nomeCampo: string): { classeDona: ClasseCompilada; campo: CampoClasseCompilado } | null {
+        const visitados = new Set<string>();
+        let classeAtual = this.classes.get(nomeClasse);
+
+        while (classeAtual) {
+            if (visitados.has(classeAtual.nome)) {
+                throw new ErroCompilador(`Ciclo de herança detectado na classe '${nomeClasse}'.`);
+            }
+
+            visitados.add(classeAtual.nome);
+            const campo = classeAtual.campos.get(nomeCampo);
+            if (campo) {
+                return { classeDona: classeAtual, campo };
+            }
+
+            classeAtual = classeAtual.superClasseNome ? this.classes.get(classeAtual.superClasseNome) : undefined;
+        }
+
+        return null;
+    }
+
+    protected restaurarEstadoCompilacao(estado: EstadoCompilacao): void {
+        this.instrucoes = estado.instrucoes;
+        this.variaveis = estado.variaveis;
+        this.locaisDeclarados = estado.locaisDeclarados;
+        this.locaisTemporarios = estado.locaisTemporarios;
+        this.proximoIndiceLocal = estado.proximoIndiceLocal;
+        this.pilhaRotulosLoop = estado.pilhaRotulosLoop;
+        this.funcaoAtual = estado.funcaoAtual;
+        this.classeAtual = estado.classeAtual;
+        this.metodoClasseAtual = estado.metodoClasseAtual;
+    }
+
+    // Como `emitirConversaoParaTexto`, mas com lógicos em `true`/`false`, que é o que o
+    // JavaScript produz em `${x}` e em `Array.join` (usados por `texto()` e `juntar()`).
+    protected emitirConversaoParaTextoComoJavaScript(tipo: string): void {
+        if (tipo !== 'logico') {
+            this.emitirConversaoParaTexto(tipo);
+            return;
+        }
+
+        const falso = this.gerarRotulo();
+        const fim = this.gerarRotulo();
+        this.instrucoes.push(`brfalse ${falso}`, 'ldstr "true"', `br ${fim}`);
+        this.emitirRotulo(falso);
+        this.instrucoes.push('ldstr "false"');
+        this.emitirRotulo(fim);
+    }
+
+    protected declararLocal(nome: string, local: VariavelLocal): void {
+        this.locaisDeclarados.push(local);
+        this.variaveis.set(nome, local);
+    }
+}

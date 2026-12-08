@@ -825,6 +825,41 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('callvirt instance string [mscorlib]System.String::TrimEnd()');
     });
 
+    it('Texto apararInício com acento em variável compila para TrimStart', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar([
+            'var t: texto = "  Delegua  "',
+            'escreva(t.apararInício())',
+        ]);
+
+        expect(resultado).toContain('callvirt instance string [mscorlib]System.String::TrimStart()');
+    });
+
+    it('Texto minúsculo com acento no retorno de função compila para ToLower', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar([
+            'funcao f(): texto { retorna "DeLeGuA" }',
+            'escreva(f().minúsculo())',
+        ]);
+
+        expect(resultado).toContain('callvirt instance string [mscorlib]System.String::ToLower()');
+    });
+
+    it('Método desconhecido com argumentos no retorno de função falha como não implementado', async () => {
+        const compilador = new CompiladorDotnet();
+
+        await expect(
+            compilador.compilar([
+                'funcao f(): texto { retorna "a" }',
+                'f().foo(1)',
+            ])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Método 'foo' não implementado para 'texto'.",
+        });
+    });
+
     it('Texto concatenar compila para String.Concat em cadeia', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
@@ -1657,7 +1692,12 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             4,
             "Propriedade 'z' não definida na classe 'A'.",
         ],
-        ['em construto sem suporte', ['escreva(1)', 'var n = nulo'], 2, 'Não foi possível deduzir o tipo do literal.'],
+        [
+            'em construto sem suporte',
+            ['escreva(1)', 'var n = nulo'],
+            2,
+            "Variável 'n' recebe nulo sem tipo explícito e sem atribuição posterior que defina o tipo; declare o tipo, como em `var n: texto = nulo`.",
+        ],
     ])('Erro do gerador %s sai com a linha do construto', async (_onde, codigo, linha, mensagem) => {
         await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
             name: 'ErroCompilador',
@@ -2173,5 +2213,223 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(erro).toBeInstanceOf(ErroCompilador);
         expect(erro.message).toBe(mensagem);
         expect(erro.linha).toBe(3);
+    });
+
+    it('Nulo em texto usa ldnull, compara a referência e é falso numa condição', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var t: texto = nulo',
+            'escreva(t == nulo)',
+            'se (t) { escreva("a") }',
+        ]);
+
+        expect(resultado).toMatch(/ldnull\s+stloc 0/);
+        expect(resultado).toMatch(/ldloc 0\s+ldnull\s+ceq/);
+        expect(resultado).toMatch(/ldloc 0\s+ldnull\s+cgt\.un\s+brfalse/);
+    });
+
+    it('Condição com texto que não pode ser nulo dispensa o teste da referência', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['se ("a" + "b") { escreva(1) }']);
+
+        expect(resultado).toMatch(/Concat\(string, string\)\s+pop\s+ldc\.i4\.1\s+brfalse/);
+        expect(resultado).not.toContain('cgt.un');
+    });
+
+    it('Escreva de texto que pode ser nulo passa por texto_ou_nulo', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(): texto { retorna nulo }',
+            'escreva(f())',
+            'escreva("a" + "b")',
+            'escreva(nulo)',
+        ]);
+
+        expect(resultado).toMatch(/call string 'funcao_f'\(\)\s+call string 'texto_ou_nulo'\(string\)\s+call void \[mscorlib\]System\.Console::WriteLine\(string\)/);
+        expect(resultado).toMatch(/Concat\(string, string\)\s+call void \[mscorlib\]System\.Console::WriteLine\(string\)/);
+        expect(resultado).toMatch(/ldnull\s+pop\s+ldstr "nulo"\s+call void \[mscorlib\]System\.Console::WriteLine\(string\)/);
+        expect(resultado).toContain(".method assembly static string 'texto_ou_nulo'(string valor) cil managed");
+    });
+
+    it('Programa sem texto que possa ser nulo não anexa texto_ou_nulo', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['escreva("a")', 'escreva(1)']);
+
+        expect(resultado).not.toContain('texto_ou_nulo');
+    });
+
+    it('Escrita de coleção escreve nulo para a coleção e null para o elemento nulo', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = ["a", nulo]', 'escreva(v)']);
+
+        expect(resultado).toMatch(/ldnull\s+callvirt instance void class \[mscorlib\]System\.Collections\.Generic\.List`1<string>::Add\(!0\)/);
+        expect(resultado).toMatch(/ldarg 0\s+brtrue nao_nulo\s+ldstr "nulo"\s+ret\s+nao_nulo:/);
+        expect(resultado).toMatch(/brtrue elemento_presente\s+ldloc 0\s+ldstr "null"/);
+    });
+
+    it('Vetor só com nulo assume o tipo do destino', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v: texto[] = [nulo]']);
+
+        expect(resultado).toMatch(
+            /newobj instance void class \[mscorlib\]System\.Collections\.Generic\.List`1<string>::\.ctor\(\)\s+dup\s+ldnull\s+callvirt instance void class \[mscorlib\]System\.Collections\.Generic\.List`1<string>::Add\(!0\)\s+stloc 0/
+        );
+    });
+
+    it('Concatenação com nulo escreve o texto nulo', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var t: texto = nulo', 'escreva("a" + nulo + t)']);
+
+        expect(resultado).toMatch(/ldstr "a"\s+ldnull\s+pop\s+ldstr "nulo"\s+call string \[mscorlib\]System\.String::Concat\(string, string\)/);
+        expect(resultado).toMatch(/ldloc 0\s+call string 'texto_ou_nulo'\(string\)\s+call string \[mscorlib\]System\.String::Concat\(string, string\)/);
+    });
+
+    it('Variável primitiva declarada com nulo desliga a presença e guarda o valor padrão', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var n: inteiro = nulo', 'escreva(n == nulo)', 'n = 5']);
+
+        expect(resultado).toContain('.locals init (bool V_0, int32 V_1)');
+        expect(resultado).toMatch(/saida_configurada:\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4\.0\s+stloc 1\s+ldloc 0\s+ldc\.i4\.0\s+ceq/);
+        expect(resultado).toMatch(/ldc\.i4 5\s+ldc\.i4\.1\s+stloc 0\s+stloc 1/);
+    });
+
+    it('Variável primitiva que recebe nulo depois ganha presença ligada na declaração', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var m = 2', 'm = nulo', 'var k = 3']);
+
+        expect(resultado).toContain('.locals init (bool V_0, int32 V_1, int32 V_2)');
+        expect(resultado).toMatch(/ldc\.i4 2\s+ldc\.i4\.1\s+stloc 0\s+stloc 1\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4\.0\s+stloc 1\s+ldc\.i4 3\s+stloc 2/);
+    });
+
+    it('Igualdade entre primitivos com presença compara valores e presenças', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var n: inteiro = nulo', 'var m = 2', 'escreva(n == m)']);
+
+        expect(resultado).toMatch(/ldloc 0\s+stloc 3\s+ldloc 1\s+stloc 4\s+ldloc 2\s+stloc 5\s+ldloc 4\s+ldloc 5\s+ceq\s+ldloc 3\s+ldc\.i4\.1\s+ceq\s+and/);
+    });
+
+    it('Parâmetro primitivo que recebe nulo ganha presença ligada no início da função', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['funcao p(n: inteiro) {', '    n = nulo', '}']);
+
+        expect(resultado).toMatch(/\.locals init \(bool V_0\)\s+ldc\.i4\.1\s+stloc 0\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4\.0\s+starg 0\s+ret/);
+    });
+
+    it('Escolha com caso nulo sobre variável primitiva testa a presença', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var n: inteiro = nulo',
+            'escolha (n) {',
+            '    caso 0:',
+            '        escreva("zero")',
+            '    caso nulo:',
+            '        escreva("nulo")',
+            '}',
+        ]);
+
+        expect(resultado).toMatch(/ldloc 0\s+stloc 2\s+ldloc 1\s+stloc 3/);
+        expect(resultado).toMatch(/ldloc 3\s+ldc\.i4 0\s+ceq\s+ldloc 2\s+and\s+brtrue/);
+        expect(resultado).toMatch(/ldloc 2\s+ldc\.i4\.0\s+ceq\s+brtrue/);
+    });
+
+    it('Variável declarada com nulo sem tipo assume o tipo da primeira atribuição', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var x = nulo',
+            'escreva(x)',
+            'x = 5',
+            'var t = nulo',
+            't = "a"',
+        ]);
+
+        expect(resultado).toContain('.locals init (bool V_0, int32 V_1, string V_2)');
+        expect(resultado).toMatch(/saida_configurada:\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4\.0\s+stloc 1\s+ldloc 0\s+brtrue/);
+        expect(resultado).toMatch(/ldc\.i4 5\s+ldc\.i4\.1\s+stloc 0\s+stloc 1\s+ldnull\s+stloc 2\s+ldstr "a"\s+stloc 2/);
+        expect(resultado).not.toContain('// nulo');
+    });
+
+    it('Variável global declarada com nulo sem tipo assume o tipo da atribuição numa função', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var x = nulo', 'funcao f() {', '    x = "oi"', '}', 'escreva(x)']);
+
+        expect(resultado).toContain(".field public static string 'global_x'");
+        expect(resultado).toMatch(/ldnull\s+stsfld string 'global_x'/);
+        expect(resultado).toMatch(/ldstr "oi"\s+stsfld string 'global_x'/);
+    });
+
+    it('Variável declarada com nulo sem tipo deduz o tipo com variável declarada antes dela', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var a = 2', 'var x = nulo', 'se (verdadeiro) {', '    x = a * 1.5', '}']);
+
+        expect(resultado).toContain('.locals init (int32 V_0, bool V_1, float64 V_2)');
+        expect(resultado).toMatch(/ldc\.i4\.0\s+stloc 1\s+ldc\.r8 0\.0\s+stloc 2/);
+    });
+
+    it('Propriedade de texto declarada começa com o texto vazio no construtor', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe P { nome: texto',
+            ' n: inteiro }',
+            'classe Q { nome: texto',
+            ' construtor() { } }',
+        ]);
+
+        expect(resultado).toMatch(/call instance void \[mscorlib\]System\.Object::\.ctor\(\)\s+ldarg 0\s+ldstr ""\s+stfld string class P::nome\s+ret/);
+        expect(resultado).toMatch(/call instance void \[mscorlib\]System\.Object::\.ctor\(\)\s+ldarg 0\s+ldstr ""\s+stfld string class Q::nome/);
+        expect(resultado).not.toContain('::n\n');
+    });
+
+    it.each([
+        [['var t: texto = "a"', 't = nulo'], 2, "Variável 't' é do tipo 'texto' e não pode receber um valor do tipo 'nulo'."],
+        [['funcao f(n: inteiro) { escreva(n) }', 'f(nulo)'], 2, "Nulo como valor do tipo 'inteiro' só é suportado em variáveis nesta fase do compilador."],
+        [['funcao f(): numero {', '    retorna nulo', '}'], 2, "Nulo como valor do tipo 'numero' só é suportado em variáveis nesta fase do compilador."],
+        [['classe P { b: logico }', 'var p = P()', 'p.b = nulo'], 3, "Nulo como valor do tipo 'logico' só é suportado em variáveis nesta fase do compilador."],
+        [['var v = [1, nulo]'], 1, "Nulo como valor do tipo 'inteiro' só é suportado em variáveis nesta fase do compilador."],
+        [['var d = {"a": 1.5, "b": nulo}'], 1, "Nulo como valor do tipo 'numero' só é suportado em variáveis nesta fase do compilador."],
+        [['var x = verdadeiro ? 1 : nulo'], 1, "Nulo como valor do tipo 'inteiro' só é suportado em variáveis nesta fase do compilador."],
+        [['classe P { }', 'var p = P()', 'p.x = nulo'], 3, "Propriedade 'P.x' recebe nulo e requer tipo declarado na classe nesta fase do compilador."],
+        [['escreva(1)', 'var v = [nulo]'], 2, 'Vetor só com nulo requer um tipo conhecido nesta fase do compilador, como em `var v: texto[] = [nulo]`.'],
+        [['var t = (nulo, nulo)'], 1, 'Não foi possível deduzir o tipo de uma tupla só com nulo.'],
+        [['var d = {"a": nulo}'], 1, 'Não foi possível deduzir o tipo de dicionário só com nulo.'],
+        [['var n: inteiro = 3', 'n = nulo'], 2, "Variável 'n' é do tipo 'inteiro' e não pode receber um valor do tipo 'nulo'."],
+        [['var n = 1', 'var m = n = nulo'], 2, "Nulo como valor do tipo 'inteiro' só é suportado em variáveis nesta fase do compilador."],
+        [['escreva(nulo + 1)'], 1, "Operador '+' requer operandos numéricos, mas recebeu 'nulo' e 'inteiro'."],
+        [
+            ['escreva(1)', 'var x = nulo', 'escreva(x)'],
+            2,
+            "Variável 'x' recebe nulo sem tipo explícito e sem atribuição posterior que defina o tipo; declare o tipo, como em `var x: texto = nulo`.",
+        ],
+        [['var x = nulo', 'x = 5', 'x = "a"'], 3, "Não pode atribuir valor do tipo 'texto' à variável 'x' do tipo 'inteiro'."],
+        [
+            ['var y = nulo', 'funcao f(s: texto) {', '    y = s', '}', 'escreva(y)'],
+            1,
+            "Não foi possível deduzir o tipo da variável 'y' pela atribuição da linha 3; declare o tipo, como em `var y: texto = nulo`.",
+        ],
+        [
+            ['var z = nulo', 'funcao f() {', '    var s = "a"', '    z = s', '}'],
+            1,
+            "Não foi possível deduzir o tipo da variável 'z' pela atribuição da linha 4; declare o tipo, como em `var z: texto = nulo`.",
+        ],
+        [
+            ['var r = nulo', 'escreva(r)', 'para (var i = 0; i < 2; i++) {', '    r = i', '}'],
+            1,
+            "Não foi possível deduzir o tipo da variável 'r' pela atribuição da linha 4; declare o tipo, como em `var r: texto = nulo`.",
+        ],
+        [
+            ['escreva(1)', 'var ultimo = nulo', 'para (var i = 0; i < 3; i++) {', '    ultimo = i * 1.5', '}'],
+            2,
+            "Não foi possível deduzir o tipo da variável 'ultimo' pela atribuição da linha 4; declare o tipo, como em `var ultimo: texto = nulo`.",
+        ],
+        [
+            ['var maior = nulo', 'para cada n em [3, 9, 4] {', '    se (maior == nulo ou n > maior) {', '        maior = n', '    }', '}'],
+            1,
+            "Não foi possível deduzir o tipo da variável 'maior' pela atribuição da linha 4; declare o tipo, como em `var maior: texto = nulo`.",
+        ],
+        [
+            ['var x = nulo', 'var y = 2', 'x = y'],
+            1,
+            "Não foi possível deduzir o tipo da variável 'x' pela atribuição da linha 3; declare o tipo, como em `var x: texto = nulo`.",
+        ],
+        [
+            ['var x = nulo', 'x = [x]'],
+            1,
+            "Não foi possível deduzir o tipo da variável 'x' pela atribuição da linha 2; declare o tipo, como em `var x: texto = nulo`.",
+        ],
+        [
+            ['var x = 1', 'se (verdadeiro) {', '    var x = nulo', '    x = x + 1', '}'],
+            3,
+            "Não foi possível deduzir o tipo da variável 'x' pela atribuição da linha 4; declare o tipo, como em `var x: texto = nulo`.",
+        ],
+        [['var a = verdadeiro ? nulo : nulo'], 1, "Variável 'a' declarada com nulo requer tipo explícito nesta fase do compilador, como em `var a: texto = nulo`."],
+    ])('Nulo sem suporte em %j falha na compilação com a linha', async (codigo, linha, mensagem) => {
+        await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha,
+            message: mensagem,
+        });
     });
 });
