@@ -253,7 +253,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain(".method public static float64 'funcao_media'(float64 'a', float64 'b') cil managed");
         expect(resultado).toContain('conv.r8');
         expect(resultado).toContain("call float64 'funcao_media'(float64, float64)");
-        expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(float64)');
+        expect(resultado).toContain('box float64');
     });
 
     it('Funcao recursiva pode chamar a si mesma', async () => {
@@ -694,7 +694,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('callvirt instance bool [mscorlib]System.String::Contains(string)');
         expect(resultado).toContain('callvirt instance bool [mscorlib]System.String::StartsWith(string)');
         expect(resultado).toContain('callvirt instance bool [mscorlib]System.String::EndsWith(string)');
-        expect(resultado.match(/WriteLine\(bool\)/g)?.length).toBeGreaterThanOrEqual(3);
+        expect(resultado.match(/ldstr "verdadeiro"/g)?.length).toBeGreaterThanOrEqual(3);
     });
 
     it('Texto inclui compila como alias de Contains', async () => {
@@ -705,7 +705,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado).toContain('callvirt instance bool [mscorlib]System.String::Contains(string)');
-        expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(bool)');
+        expect(resultado).toContain('ldstr "verdadeiro"');
     });
 
     it('Texto encontrar compila para String.IndexOf com e sem índice inicial', async () => {
@@ -754,6 +754,30 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado.match(/System\.String::Concat\(string, string\)/g)?.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it('Soma com texto concatena convertendo o outro operando', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar(['var t = "n=" + 1']);
+
+        expect(resultado).toContain('.locals init (string V_0)');
+        expect(resultado).toMatch(
+            /ldstr "n="\s+ldc\.i4 1\s+box int32\s+call class .*CultureInfo::get_InvariantCulture\(\)\s+call string \[mscorlib\]System\.Convert::ToString\(object, class \[mscorlib\]System\.IFormatProvider\)\s+call string \[mscorlib\]System\.String::Concat\(string, string\)/
+        );
+        expect(resultado).not.toMatch(/^\s+add$/m);
+    });
+
+    it.each([
+        ['"a" - 1', "Operador '-' requer operandos numéricos, mas recebeu 'texto' e 'inteiro'."],
+        ['verdadeiro + 1', "Operador '+' requer operandos numéricos, mas recebeu 'logico' e 'inteiro'."],
+        ['"a" + [1]', "Concatenação de texto com 'inteiro[]' não é suportada nesta fase do compilador."],
+    ])('Expressão %s falha na compilação com a linha', async (expressao, mensagem) => {
+        const compilador = new CompiladorDotnet();
+        await expect(compilador.compilar(['escreva(1)', `escreva(${expressao})`])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: mensagem,
+        });
     });
 
     it('Texto fatiar e subtexto compilam para Substring', async () => {

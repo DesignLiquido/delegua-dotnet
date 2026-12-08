@@ -42,7 +42,9 @@ describe('CompiladorDotnet - Base', () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar(['escreva(1.5)']);
         expect(resultado).toContain('ldc.r8 1.5');
-        expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(float64)');
+        expect(resultado).toMatch(
+            /box float64\s+call class \[mscorlib\]System\.Globalization\.CultureInfo \[mscorlib\]System\.Globalization\.CultureInfo::get_InvariantCulture\(\)\s+call string \[mscorlib\]System\.Convert::ToString\(object, class \[mscorlib\]System\.IFormatProvider\)\s+call void \[mscorlib\]System\.Console::WriteLine\(string\)/
+        );
     });
 
     it('Escreva com texto', async () => {
@@ -82,6 +84,8 @@ describe('CompiladorDotnet - Base', () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar(['escreva(verdadeiro)']);
         expect(resultado).toContain('ldc.i4.1');
-        expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(bool)');
+        expect(resultado).toContain('ldstr "verdadeiro"');
+        expect(resultado).toContain('ldstr "falso"');
+        expect(resultado).not.toContain('WriteLine(bool)');
     });
 });

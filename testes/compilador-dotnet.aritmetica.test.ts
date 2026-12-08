@@ -18,7 +18,7 @@ describe('CompiladorDotnet - Aritmética', () => {
         expect(resultado).toContain('conv.r8');
         expect(resultado).toContain('ldc.r8 2.5');
         expect(resultado).toContain('add');
-        expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(float64)');
+        expect(resultado).toContain('box float64');
     });
 
     it('Divisão sempre produz numero, mesmo entre inteiros', async () => {
@@ -26,7 +26,7 @@ describe('CompiladorDotnet - Aritmética', () => {
         const resultado = await compilador.compilar(['escreva(5 / 2)']);
         expect(resultado).toContain('conv.r8');
         expect(resultado).toContain('div');
-        expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(float64)');
+        expect(resultado).toContain('box float64');
     });
 
     it('Expressão com agrupamento', async () => {

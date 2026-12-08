@@ -170,7 +170,7 @@ testarComIlasm('Escreve nulo para chave ausente sem entrar no pegue', async () =
         '    escreva(leitura)',
         '} pegue { escreva("capturado") }',
     ];
-    expect(await executar(codigo)).toEqual(['nulo', 'nulo', 'nulo', '0', 'False', 'nulo', '0', 'nulo', '3']);
+    expect(await executar(codigo)).toEqual(['nulo', 'nulo', 'nulo', '0', 'falso', 'nulo', '0', 'nulo', '3']);
 });
 
 testarComIlasm('Executa funções globais com nomes reservados no CIL', async () => {
@@ -244,6 +244,34 @@ const casosComparadosComInterpretador: [string, string[]][] = [
     ],
     ['Variável tipada declarada sem valor inicial', ['var x: inteiro', 'x = 7', 'escreva(x)']],
     ['Texto com acentos e cedilha', ['escreva("olá, ação, você")', 'var t = "pão"', 'escreva(t.maiusculo())']],
+    [
+        'Concatenação de texto com textos, números e lógicos',
+        [
+            'escreva("a" + "b")',
+            'escreva("a" + 1 + 2)',
+            'escreva(1 + 2 + "a")',
+            'escreva("n=" + -0.0)',
+            'escreva("x" + (0.1 + 0.2))',
+            'escreva("v" + 1.0)',
+            'escreva("" + falso + verdadeiro)',
+            'var nome = "Ada"',
+            'var saudacao = "olá, " + nome',
+            'escreva(saudacao)',
+        ],
+    ],
+    [
+        'Escreva números e lógicos como o interpretador',
+        [
+            'escreva(verdadeiro)',
+            'escreva(1 < 2)',
+            'escreva(-0.0)',
+            'escreva(0.1 + 0.2)',
+            'escreva(5 / 2)',
+            'escreva(4 / 2)',
+            'escreva(-3)',
+            'escreva(1 / 3)',
+        ],
+    ],
 ];
 
 testarComIlasm.each(casosComparadosComInterpretador)('%s', async (_nome, codigo) => {

@@ -510,23 +510,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
 
     private async emitirChaveDicionario(chave: any, tipo: string): Promise<void> {
         await this.emitirConstrutoParaTipoEsperado(chave, tipo);
-        if (tipo === 'logico') {
-            const falso = this.gerarRotulo();
-            const fim = this.gerarRotulo();
-            this.instrucoes.push(`brfalse ${falso}`, 'ldstr "verdadeiro"', `br ${fim}`);
-            this.emitirRotulo(falso);
-            this.instrucoes.push('ldstr "falso"');
-            this.emitirRotulo(fim);
-        } else if (this.tipoEhNumerico(tipo)) {
-            if (tipo === 'numero') {
-                const diferenteDeZero = this.gerarRotulo();
-                this.instrucoes.push('dup', 'ldc.r8 0.0', `bne.un ${diferenteDeZero}`, 'pop', 'ldc.r8 0.0');
-                this.emitirRotulo(diferenteDeZero);
-            }
-            this.instrucoes.push(`box ${this.mapearTipoCil(tipo)}`);
-            this.instrucoes.push('call class [mscorlib]System.Globalization.CultureInfo [mscorlib]System.Globalization.CultureInfo::get_InvariantCulture()');
-            this.instrucoes.push('call string [mscorlib]System.Convert::ToString(object, class [mscorlib]System.IFormatProvider)');
-        }
+        this.emitirConversaoParaTexto(tipo);
     }
 
     private resolverTipoIndiceDicionario(indice: any, tipoChave: string): string {
@@ -540,22 +524,42 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         throw new ErroCompilador(`Índice de dicionário deve ser '${tipoChave}' ou texto.`);
     }
 
+    /**
+     * Troca o valor no topo da pilha pelo texto que o interpretador de Delégua produz
+     * para ele: lógicos viram `verdadeiro`/`falso`, e números usam a cultura invariante,
+     * com `-0` escrito como `0`.
+     */
     private emitirConversaoParaTexto(tipoDelegua: string): void {
         switch (tipoDelegua) {
             case 'texto':
                 return;
+            case 'logico': {
+                const falso = this.gerarRotulo();
+                const fim = this.gerarRotulo();
+                this.instrucoes.push(`brfalse ${falso}`, 'ldstr "verdadeiro"', `br ${fim}`);
+                this.emitirRotulo(falso);
+                this.instrucoes.push('ldstr "falso"');
+                this.emitirRotulo(fim);
+                return;
+            }
+            case 'numero': {
+                const diferenteDeZero = this.gerarRotulo();
+                this.instrucoes.push('dup', 'ldc.r8 0.0', `bne.un ${diferenteDeZero}`, 'pop', 'ldc.r8 0.0');
+                this.emitirRotulo(diferenteDeZero);
+            }
+            // falls through
             case 'inteiro':
-                this.instrucoes.push('call instance string [mscorlib]System.Int32::ToString()');
-                return;
-            case 'numero':
-                this.instrucoes.push('call instance string [mscorlib]System.Double::ToString()');
-                return;
-            case 'logico':
-                this.instrucoes.push('call instance string [mscorlib]System.Boolean::ToString()');
+                this.instrucoes.push(`box ${this.mapearTipoCil(tipoDelegua)}`);
+                this.instrucoes.push('call class [mscorlib]System.Globalization.CultureInfo [mscorlib]System.Globalization.CultureInfo::get_InvariantCulture()');
+                this.instrucoes.push('call string [mscorlib]System.Convert::ToString(object, class [mscorlib]System.IFormatProvider)');
                 return;
             default:
                 this.instrucoes.push('callvirt instance string [mscorlib]System.Object::ToString()');
         }
+    }
+
+    private ehConcatenacaoDeTexto(operador: string, tipoEsquerdo: string, tipoDireito: string): boolean {
+        return operador === 'ADICAO' && (tipoEsquerdo === 'texto' || tipoDireito === 'texto');
     }
 
     private tiposCompativeisParaIgualdade(tipoEsquerdo: string, tipoDireito: string): boolean {
@@ -1135,6 +1139,7 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
             if (construto.operador.tipo === 'DIVISAO') return 'numero';
             const tipoEsquerdo = this.resolverTipoConstruto(construto.esquerda);
             const tipoDireito = this.resolverTipoConstruto(construto.direita);
+            if (this.ehConcatenacaoDeTexto(construto.operador.tipo, tipoEsquerdo, tipoDireito)) return 'texto';
             return tipoEsquerdo === 'numero' || tipoDireito === 'numero' ? 'numero' : 'inteiro';
         }
         if (construto instanceof Logico) {
@@ -1747,6 +1752,35 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
         const divisao = expressao.operador.tipo === 'DIVISAO';
         const tipoEsquerdo = this.resolverTipoConstruto(expressao.esquerda);
         const tipoDireito = this.resolverTipoConstruto(expressao.direita);
+
+        if (this.ehConcatenacaoDeTexto(expressao.operador.tipo, tipoEsquerdo, tipoDireito)) {
+            const operandos: Array<[any, string]> = [
+                [expressao.esquerda, tipoEsquerdo],
+                [expressao.direita, tipoDireito],
+            ];
+            for (const [operando, tipo] of operandos) {
+                if (!this.tipoEhPrimitivoSuportado(tipo)) {
+                    throw new ErroCompilador(
+                        `Concatenação de texto com '${tipo}' não é suportada nesta fase do compilador.`,
+                        expressao.linha
+                    );
+                }
+
+                await operando.aceitar(this as any);
+                this.emitirConversaoParaTexto(tipo);
+            }
+
+            this.instrucoes.push('call string [mscorlib]System.String::Concat(string, string)');
+            return 'texto';
+        }
+
+        if (!this.tipoEhNumerico(tipoEsquerdo) || !this.tipoEhNumerico(tipoDireito)) {
+            throw new ErroCompilador(
+                `Operador '${expressao.operador.lexema}' requer operandos numéricos, mas recebeu '${tipoEsquerdo}' e '${tipoDireito}'.`,
+                expressao.linha
+            );
+        }
+
         const tipoPrevalente = divisao || tipoEsquerdo === 'numero' || tipoDireito === 'numero' ? 'numero' : 'inteiro';
 
         await expressao.esquerda.aceitar(this as any);
@@ -3586,45 +3620,48 @@ export class CompiladorDotnet extends VisitanteBaseNaoImplementado {
                 this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)', `br ${fim}`);
                 this.emitirRotulo(presente);
                 this.emitirCarregamentoVariavel(opcional);
-                this.instrucoes.push(`call void [mscorlib]System.Console::WriteLine(${opcional.tipoCil})`);
+                this.emitirEscritaDeValor(opcional.tipoDelegua);
                 this.emitirRotulo(fim);
                 continue;
             }
 
             const tipo: string = await (argumento as any).aceitar(this as any);
-            switch (tipo) {
-                case 'inteiro':
-                    this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(int32)');
-                    break;
-                case 'numero':
-                    this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(float64)');
-                    break;
-                case 'logico':
-                    this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(bool)');
-                    break;
-                case 'texto':
-                    this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)');
-                    break;
-                case 'inteiro()':
+            this.emitirEscritaDeValor(tipo);
+        }
+    }
+
+    private emitirEscritaDeValor(tipo: string): void {
+        switch (tipo) {
+            case 'inteiro':
+                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(int32)');
+                break;
+            case 'numero':
+            case 'logico':
+                this.emitirConversaoParaTexto(tipo);
+                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)');
+                break;
+            case 'texto':
+                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)');
+                break;
+            case 'inteiro()':
+                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
+                break;
+            case 'numero()':
+                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
+                break;
+            case 'logico()':
+                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
+                break;
+            case 'texto()':
+                this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
+                break;
+            default:
+                // Tipos de array (vetor) - sempre usam WriteLine(object) para imprimir a coleção
+                if (tipo.endsWith('[]')) {
                     this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
-                    break;
-                case 'numero()':
-                    this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
-                    break;
-                case 'logico()':
-                    this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
-                    break;
-                case 'texto()':
-                    this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
-                    break;
-                default:
-                    // Tipos de array (vetor) - sempre usam WriteLine(object) para imprimir a coleção
-                    if (tipo.endsWith('[]')) {
-                        this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(object)');
-                    } else {
-                        throw new ErroCompilador(`Não sabe como escrever valor de tipo '${tipo}'.`);
-                    }
-            }
+                } else {
+                    throw new ErroCompilador(`Não sabe como escrever valor de tipo '${tipo}'.`);
+                }
         }
     }
 }
