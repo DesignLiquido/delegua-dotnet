@@ -2258,11 +2258,64 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         });
     });
 
-    it('Divisão composta em variável inteira falha na compilação', async () => {
-        await expect(new CompiladorDotnet().compilar(['var x = 7', 'x /= 2'])).rejects.toMatchObject({
+    it('Divisão composta alarga para numero a variável sem tipo inferida inteira', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var x = 7', 'x /= 2']);
+        expect(resultado).toContain('.locals init (float64 V_0)');
+        expect(resultado).toMatch(/ldc\.i4 7\s+conv\.r8\s+stloc 0\s+ldloc 0\s+ldc\.i4 2\s+conv\.r8\s+div\s+stloc 0/);
+    });
+
+    it('Variável sem tipo que recebe numero é numero desde a declaração, e as que a copiam também', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var b = 1',
+            'var c = b',
+            'escreva(c)',
+            'b = 0.5',
+            'c = b',
+        ]);
+        expect(resultado).toContain('.locals init (float64 V_0, float64 V_1)');
+        expect(resultado).not.toContain('WriteLine(int32)');
+    });
+
+    it('Alarga só a variável atribuída, não a homônima de outro escopo', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var k = 1',
+            'se (k == 1) {',
+            '    var k = 2',
+            '    k = k / 4',
+            '}',
+            'k = k + 1',
+        ]);
+        expect(resultado).toContain('.locals init (int32 V_0, float64 V_1)');
+    });
+
+    it('Global sem tipo alargada vira campo numero, inclusive nas redeclarações', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var g = 1',
+            'funcao usa() { g = g / 4 }',
+            'var g = 2',
+        ]);
+        expect(resultado).toContain(".field public static float64 'global_g'");
+        expect(resultado).not.toContain('int32 \'global_g\'');
+    });
+
+    it.each([
+        ['tipo declarado', ['var y: inteiro = 1', 'y = 2.7']],
+        ['tipo deduzido inteiro pelo parser', ['var y = inteiro("1")', 'y = 2.7']],
+        ['atribuição composta', ['var y: inteiro = 7', 'y /= 2']],
+        ['tipo declarado, já no valor inicial', ['var y: inteiro = 2.7']],
+    ])('Variável inteira por %s trunca o numero recebido', async (_caso, codigo) => {
+        const resultado = await new CompiladorDotnet().compilar(codigo);
+        expect(resultado).toMatch(/conv\.ovf\.i4\s+stloc 0/);
+        expect(resultado).not.toContain('float64 V_0');
+    });
+
+    it('Parâmetro inteiro não recebe numero', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['funcao f(a: inteiro) {', '    a = 2.5', '}'])
+        ).rejects.toMatchObject({
             name: 'ErroCompilador',
             linha: 2,
-            message: "Não pode atribuir valor do tipo 'numero' à variável 'x' do tipo 'inteiro'.",
+            message: "Não pode atribuir valor do tipo 'numero' à variável 'a' do tipo 'inteiro'.",
         });
     });
 

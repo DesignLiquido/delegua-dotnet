@@ -25,7 +25,7 @@ import {
     Variavel,
 } from '@designliquido/delegua';
 
-import { anotarLinha } from './compilador-base';
+import { AlargamentoDeVariavel, anotarLinha } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
 import { TEXTO_OU_NULO_CIL } from './escrita';
 import { CompiladorExpressoes } from './expressoes';
@@ -184,6 +184,26 @@ export class CompiladorDotnet extends CompiladorExpressoes {
     }
 
     async compilar(codigo: string[]): Promise<string> {
+        this.declaracoesAlargadas = new Set();
+        this.globaisAlargadas = new Set();
+        const declaracoes = await this.analisarCodigo(codigo);
+
+        // Cada `var` sem tipo que se mostra `numero` durante a geração recomeça a geração,
+        // já com ela `numero` desde a declaração. Cada tentativa alarga uma declaração nova.
+        for (;;) {
+            try {
+                return await this.compilarDeclaracoes(declaracoes);
+            } catch (erro) {
+                if (!(erro instanceof AlargamentoDeVariavel) || this.declaracoesAlargadas.has(erro.declaracao)) {
+                    throw erro;
+                }
+                this.declaracoesAlargadas.add(erro.declaracao);
+                if (erro.global) this.globaisAlargadas.add(erro.declaracao.simbolo.lexema);
+            }
+        }
+    }
+
+    private async compilarDeclaracoes(declaracoes: Declaracao[]): Promise<string> {
         this.instrucoes = [];
         this.variaveis = new Map();
         this.locaisDeclarados = [];
@@ -214,8 +234,6 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.camposGlobais = [];
         this.nomesQueRecebemNulo = new Set();
         this.primeiraAtribuicaoDeNulo = new Map();
-
-        const declaracoes = await this.analisarCodigo(codigo);
 
         for (const declaracao of declaracoes) {
             if (declaracao instanceof Classe) {
@@ -604,7 +622,10 @@ ${metodo.corpo}`).join('') +
         const tipoInicializador = tipoDeclarado
             ? this.resolverTipoParaDestino(declaracao.inicializador, tipoDeclarado)
             : this.resolverTipoConstruto(declaracao.inicializador);
-        const tipoDelegua = tipoDeclarado ?? tipoInicializador;
+        let tipoDelegua = tipoDeclarado ?? tipoInicializador;
+        if (tipoDelegua === 'inteiro' && this.ehDeclaracaoAlargada(declaracao)) {
+            tipoDelegua = 'numero';
+        }
         if (tipoDelegua === 'nulo') {
             throw new ErroCompilador(
                 `Variável '${declaracao.simbolo.lexema}' declarada com nulo requer tipo explícito nesta fase do compilador, ` +
@@ -613,7 +634,9 @@ ${metodo.corpo}`).join('') +
             );
         }
         const nuloEmPresenca = tipoInicializador === 'nulo' && tipoGuardaNuloEmPresenca(tipoDelegua);
-        if (!nuloEmPresenca && !this.tipoAtribuivel(tipoInicializador, tipoDelegua)) {
+        // `var y: inteiro = 2.5` guarda `2`: o interpretador trunca o valor (`parseInt`).
+        const truncar = tipoDelegua === 'inteiro' && tipoInicializador === 'numero' && this.declaracaoTruncaNumero(declaracao);
+        if (!nuloEmPresenca && !truncar && !this.tipoAtribuivel(tipoInicializador, tipoDelegua)) {
             throw new ErroCompilador(
                 `Variável '${declaracao.simbolo.lexema}' é '${tipoDelegua}', mas recebeu '${tipoInicializador}'.`,
                 declaracao.linha
@@ -650,8 +673,10 @@ ${metodo.corpo}`).join('') +
             if (tipoDelegua === 'numero' && opcional.tipoDelegua === 'inteiro') {
                 this.instrucoes.push('conv.r8');
             }
+            if (truncar) this.instrucoes.push('conv.ovf.i4');
         } else {
             await this.emitirConstrutoParaTipoEsperado(declaracao.inicializador, tipoDelegua);
+            if (truncar) this.instrucoes.push('conv.ovf.i4');
             presenca =
                 presencaGlobalAnterior ??
                 (tipoGuardaNuloEmPresenca(tipoDelegua) && this.nomesQueRecebemNulo.has(nome) ? criarPresenca() : undefined);
@@ -684,6 +709,8 @@ ${metodo.corpo}`).join('') +
             const variavel = this.globalRedeclarada(declaracao, tipoDelegua) ?? this.criarCampoGlobal(nome, tipoDelegua);
             variavel.constante = constante;
             variavel.tipoExplicito = declaracao.tipoExplicito;
+            variavel.declaracao = declaracao;
+            variavel.truncaNumero = tipoDelegua === 'inteiro' && this.declaracaoTruncaNumero(declaracao);
             this.globais.set(nome, variavel);
             this.variaveis.set(nome, variavel);
             return variavel;
@@ -696,9 +723,33 @@ ${metodo.corpo}`).join('') +
             armazenamento: 'local',
             constante,
             tipoExplicito: declaracao.tipoExplicito,
+            declaracao,
+            truncaNumero: tipoDelegua === 'inteiro' && this.declaracaoTruncaNumero(declaracao),
         };
         this.declararLocal(nome, local);
         return local;
+    }
+
+    /**
+     * Uma variável `inteiro` que recebe um `numero` o trunca, como no interpretador, quando
+     * o tipo `inteiro` vem da declaração: anotado (`var y: inteiro = 1`) ou deduzido pelo
+     * parser (`var c = inteiro("3")`, `var g = t.tamanho()`, `var d = f()` com `f` inteira),
+     * que o interpretador guarda e usa para converter (`parseInt`). Nas demais, o parser
+     * deduz `número`, e o interpretador guarda o real; aqui elas são alargadas para
+     * `numero` (`AlargamentoDeVariavel`).
+     */
+    private declaracaoTruncaNumero(declaracao: Var | Const): boolean {
+        return normalizarTipo(declaracao.tipo || 'qualquer') === 'inteiro';
+    }
+
+    // `var` alargada para `numero` numa tentativa anterior de `compilar()`. As redeclarações
+    // de uma global compartilham o campo, e por isso são alargadas juntas.
+    private ehDeclaracaoAlargada(declaracao: Var | Const): boolean {
+        return (
+            !this.declaracaoTruncaNumero(declaracao) &&
+            (this.declaracoesAlargadas.has(declaracao) ||
+                (this.declaracoesGlobais.has(declaracao) && this.globaisAlargadas.has(declaracao.simbolo.lexema)))
+        );
     }
 
     /**

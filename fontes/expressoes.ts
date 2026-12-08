@@ -20,6 +20,7 @@ import {
     Vetor,
 } from '@designliquido/delegua';
 
+import { AlargamentoDeVariavel } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
 import { REGEX_INTERPOLACAO } from './escrita';
 import { MENSAGEM_INDICE_TUPLA, MENSAGEM_INDICE_VETOR } from './indice-cil';
@@ -887,8 +888,15 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             return local.tipoDelegua;
         }
 
+        // `numero` numa variável `inteiro`: trunca, se o tipo vem da declaração (`truncaNumero`);
+        // numa `var` sem tipo, alarga a variável para `numero` e recomeça a compilação.
+        const truncar = local.tipoDelegua === 'inteiro' && tipoValor === 'numero' && local.truncaNumero;
+        if (local.tipoDelegua === 'inteiro' && tipoValor === 'numero' && !truncar && local.declaracao) {
+            throw new AlargamentoDeVariavel(local.declaracao, local.armazenamento === 'global');
+        }
+
         const atribuicaoValida =
-            this.tipoAtribuivel(tipoValor, local.tipoDelegua);
+            truncar || this.tipoAtribuivel(tipoValor, local.tipoDelegua);
 
         if (!atribuicaoValida) {
             throw new ErroCompilador(
@@ -903,8 +911,10 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             if (local.tipoDelegua === 'numero' && tipoValor === 'inteiro') {
                 this.instrucoes.push('conv.r8');
             }
+            if (truncar) this.instrucoes.push('conv.ovf.i4');
         } else {
             await this.emitirConstrutoParaTipoEsperado(expressao.valor, local.tipoDelegua);
+            if (truncar) this.instrucoes.push('conv.ovf.i4');
             if (local.presenca) {
                 this.instrucoes.push('ldc.i4.1');
                 this.emitirArmazenamentoVariavel(local.presenca);

@@ -41,6 +41,18 @@ export function anotarLinha(erro: unknown, no: any): unknown {
 }
 
 /**
+ * Sinal interno, não um erro para o usuário: uma `var` sem tipo, inferida `inteiro`,
+ * recebeu um `numero`. No interpretador, essa variável guarda números quaisquer; aqui ela
+ * passa a ser `numero` desde a declaração, e `compilar()` recomeça a geração do código.
+ */
+export class AlargamentoDeVariavel extends Error {
+    constructor(readonly declaracao: Var | Const, readonly global: boolean) {
+        super(`Variável '${declaracao.simbolo.lexema}' alargada para 'numero'.`);
+        this.name = 'AlargamentoDeVariavel';
+    }
+}
+
+/**
  * Base da cadeia de camadas do compilador: guarda todo o estado da instância
  * (instruções, locais, rótulos, funções e classes registradas) e as primitivas
  * de emissão sobre ele, como rótulos, locais, mapeamento de tipos para CIL e
@@ -93,6 +105,12 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected camposGlobais: VariavelLocal[];
     // Nomes de variáveis que recebem `nulo` em algum lugar (ver `marcarVariaveisQueRecebemNulo`).
     protected nomesQueRecebemNulo: Set<string>;
+    // `var` sem tipo, inferidas `inteiro`, que recebem `numero` em algum ponto e por isso
+    // são compiladas como `numero`, e os nomes das globais nessa situação. Ao contrário do
+    // resto do estado, valem para todas as tentativas de um mesmo `compilar()` (ver
+    // `AlargamentoDeVariavel`).
+    protected declaracoesAlargadas: Set<Var | Const>;
+    protected globaisAlargadas: Set<string>;
 
     protected calcularLimitePilha(): number {
         // Cada instrução que aumenta a pilha acrescenta no máximo um valor.

@@ -13,6 +13,12 @@ export interface VariavelLocal {
     // Declarada com tipo (`var t: texto`): como no interpretador, não aceita `nulo` numa
     // atribuição posterior.
     tipoExplicito?: boolean;
+    // A `var` ou `const` que declarou a variável (a mais recente, numa global redeclarada).
+    declaracao?: any;
+    // Variável `inteiro` que, como no interpretador, trunca o `numero` que recebe: a
+    // declarada `inteiro` ou cujo tipo o parser deduziu `inteiro` (`var c = inteiro("3")`).
+    // As demais `var` inferidas `inteiro` são alargadas para `numero` (`AlargamentoDeVariavel`).
+    truncaNumero?: boolean;
 }
 
 export interface ParametroCompilado {
