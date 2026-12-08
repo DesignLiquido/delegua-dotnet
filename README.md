@@ -27,18 +27,18 @@ Erros léxicos, sintáticos e de geração de código interrompem a compilação
 
 | Recurso | Emissão de CIL |
 | --- | --- |
-| Variáveis e expressões | `var`, inclusive tipada sem valor inicial, `const` (também `constante` e `fixo`), atribuição (também como valor, em `var y = x = 1`), atribuição composta (`+=`, `-=`, `*=`, `/=`, `%=`, `\=`), `++` e `--` em variáveis e em elementos de vetor e de dicionário, aritmética com `+`, `-`, `*`, `/`, `%`, `**` e `\` (divisão inteira), comparações, `e`, `ou`, `não`, o ternário `condição ? a : b` e `escreva` com formatação. Blocos, casos de `escolha` e blocos de `tente` têm escopo próprio. Comentários `//` e `/* */` são aceitos. |
+| Variáveis e expressões | `var`, inclusive tipada sem valor inicial (começa nula, como no interpretador), `const` (também `constante` e `fixo`), atribuição (também como valor, em `var y = x = 1`), atribuição composta (`+=`, `-=`, `*=`, `/=`, `%=`, `\=`), `++` e `--` em variáveis e em elementos de vetor e de dicionário, aritmética com `+`, `-`, `*`, `/`, `%`, `**` e `\` (divisão inteira), comparações, `e`, `ou`, `não`, o ternário `condição ? a : b` e `escreva` com formatação. Blocos, casos de `escolha` e blocos de `tente` têm escopo próprio. Comentários `//` e `/* */` são aceitos. |
 | Controle de fluxo | `se` / `senão`, `enquanto`, `fazer ... enquanto`, `para`, `para cada` (em vetores e textos), `escolha`, `continua` e `sustar`. |
 | Conversões | `texto()`, `inteiro()`, `numero()` e `real()` entre valores primitivos. |
 | Funções | Funções com parâmetros tipados, chamadas, retornos e recursão. Funções e métodos leem e alteram as variáveis de topo. |
 | Vetores e tuplas | Literais, leitura e atribuição por índice (índice negativo conta do fim, como em `v[-1]`) e `tamanho()`. Vetores também aceitam `adicionar()`, `inclui()`, `ordenar()`, `juntar()`, `removerUltimo()`, `valores()` e intervalos como `v[1:3]`, `v[:3]`, `v[1:]` e `v[:]`. O vetor vazio `[]` assume o tipo do destino, como em `var v: inteiro[] = []`. |
 | Dicionários | Literais com chaves e valores primitivos, leitura e atribuição por chave, `tamanho()`, `chaves()` e `valores()`. |
-| Texto | Concatenação com `+`, interpolação com `${expressão}`, comparação de ordem (`<`, `>`), leitura por índice (`t[0]`, `t[-1]`) e métodos como `tamanho()`, `aparar()`, `substituir()`, `dividir()`, `encontrar()` e `maiusculo()`. |
+| Texto | Concatenação com `+`, interpolação com `${expressão}`, comparação de ordem (`<`, `>`), leitura por índice (`t[0]`, `t[-1]`) e métodos como `tamanho()`, `aparar()`, `substituir()` (troca a primeira ocorrência), `dividir()` (devolve um vetor de textos), `fatiar()`, `encontrar()` e `maiusculo()`. |
 | Nulo | `nulo` em textos, vetores, tuplas, dicionários e objetos (em variáveis, argumentos, retornos, propriedades e elementos) e em variáveis `inteiro`, `número` e `lógico`. `== nulo` e `!= nulo`, `caso nulo` em `escolha`, e `escreva`, concatenação e interpolação mostram `nulo`. Nas contas, uma variável numérica nula vale zero, como no interpretador. |
-| Exceções | `tente` com `pegue` sem parâmetro, `finalmente` ou os dois, e `falhar` com mensagem de texto. |
-| Classes | Campos, métodos de instância, `isto`, construtores explícitos ou padrão, herança simples, `super` e polimorfismo: uma instância de subclasse pode ser usada onde se espera a classe base, e a sobrescrita é executada. |
+| Exceções | `tente` com `pegue`, `senão` e `finalmente`, em qualquer combinação, e `falhar` com mensagem de texto. `pegue erro { }` guarda o erro numa variável, com `erro.mensagem` e `erro.paraTexto()`. `retorna`, `sustar` e `continua` valem dentro de `tente`, `pegue` e `senão`. |
+| Classes | Campos, métodos de instância, `isto`, construtores explícitos ou padrão, herança simples, `super(...)` com argumentos, `super.metodo()` e polimorfismo: uma instância de subclasse pode ser usada onde se espera a classe base, e a sobrescrita é executada. |
 
-Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= início <= fim <= tamanho`. O limite final é exclusivo. Na herança, o construtor da classe base precisa ser sem parâmetros, e uma sobrescrita precisa ter a mesma assinatura do método da base.
+Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= início <= fim <= tamanho`. O limite final é exclusivo. Na herança, uma sobrescrita precisa ter a mesma assinatura do método da base. Como no interpretador, o construtor da classe base só executa quando a derivada chama `super(...)`, e uma classe sem construtor usa o da base mais próxima que tiver um.
 
 `escreva`, a concatenação e a interpolação convertem valores para texto como o interpretador de Delégua: lógicos aparecem como `verdadeiro` e `falso`, e números usam ponto decimal em qualquer cultura. Com a saída redirecionada para um arquivo ou outro programa, o executável escreve em UTF-8.
 
@@ -50,9 +50,10 @@ Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= iníci
 
 - Funções aninhadas, intervalos com passo, interfaces e classes abstratas ou estáticas estão fora do suporte atual.
 - `leia`, `tipo de`, listas por compreensão e `importar` ainda não são compilados.
-- `nulo` em `inteiro`, `número` e `lógico` só vale em variáveis: como argumento, retorno, propriedade ou elemento de coleção é erro de compilação. `var x = nulo` sem tipo assume o tipo da primeira atribuição, que precisa ser dedutível na declaração; senão, declare o tipo. Uma variável com tipo explícito só recebe `nulo` na declaração, como no interpretador. Chamar um método ou ler um índice de um valor nulo lança `NullReferenceException`.
+- `nulo` em `inteiro`, `número` e `lógico` só vale em variáveis: o literal como argumento, retorno, propriedade ou elemento de coleção é erro de compilação, e uma variável nula entregue a um desses lugares lança um erro em execução (o interpretador entrega `nulo`). `var x = nulo` sem tipo assume o tipo da primeira atribuição, que precisa ser dedutível na declaração; senão, declare o tipo. Uma variável com tipo explícito só recebe `nulo` na declaração, como no interpretador. Chamar um método ou ler um índice de um valor nulo lança `NullReferenceException`.
 - Atribuição por índice não pode ser usada como valor (`var w = v[0] = 1`).
 - `++` e `--` não valem em propriedades nem em elementos de tupla.
+- `pegue` tipado (`pegue (erro: Tipo)`) não é compilado, e `retorna`, `sustar` e `continua` não valem dentro de `finalmente`. Num erro do próprio .NET (como `NullReferenceException`), `erro.mensagem` traz a mensagem do .NET.
 - `escreva` não mostra instâncias de classe nem vetores de objetos, e a concatenação e a interpolação só aceitam valores primitivos.
 - Escrever num vetor além do fim (`v[5] = 9` num vetor de dois elementos) é erro; o interpretador preenche as posições intermediárias com `nulo`.
 - `**` e `/` sempre produzem `número`, assim como literais com ponto decimal (`7.0`). `%` dá o resto com o sinal do divisor (`-7 % 3` é `2`), como o interpretador. `%` e `\` entre inteiros com divisor zero lançam `DivideByZeroException`.
@@ -74,7 +75,7 @@ Os intervalos retornam um novo vetor e aceitam limites inteiros com `0 <= iníci
 
 O CIL gerado usa tipos estáticos. Os inteiros têm 32 bits.
 
-Em dicionários, `chaves()` retorna textos. As chaves que representam índices de vetor aparecem primeiro, em ordem numérica. As demais seguem a ordem de inserção. `valores()` acompanha essa ordem. Uma chave ausente é exibida como `nulo` por `escreva()`, inclusive através de uma variável inicializada com essa leitura. Em operações que exigem um valor do tipo estático, a leitura usa o valor padrão do tipo no .NET.
+Em dicionários, `chaves()` retorna textos. As chaves que representam índices de vetor aparecem primeiro, em ordem numérica. As demais seguem a ordem de inserção. `valores()` acompanha essa ordem. Uma chave ausente é exibida como `nulo` por `escreva()`, inclusive através de uma variável inicializada com essa leitura. Nas contas, a leitura de uma chave ausente usa o valor padrão do tipo no .NET; como argumento, retorno, propriedade ou elemento de coleção, lança um erro em execução.
 
 ## Arquitetura
 

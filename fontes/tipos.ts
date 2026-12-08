@@ -36,7 +36,6 @@ export interface MetodoClasseCompilado {
     tipoRetornoCil: string;
     parametros: ParametroCompilado[];
     eConstrutor: boolean;
-    sintetico?: boolean;
 }
 
 export interface CampoClasseCompilado {
@@ -54,17 +53,46 @@ export interface ClasseCompilada {
     campos: Map<string, CampoClasseCompilado>;
 }
 
+// Rótulos de `continua` e `sustar` de um laço, com o número de blocos protegidos
+// (`tente`, `pegue`, `finalmente`) abertos quando o laço começou.
+export interface RotulosLaco {
+    continua: string;
+    sustar: string;
+    profundidadeProtegida: number;
+}
+
+// Tipo de bloco protegido aberto no método em compilação: o corpo de `tente` e os de
+// `pegue` saem dele por `leave`; do de `finalmente` não se pode sair por salto.
+export type BlocoProtegido = 'tente' | 'finalmente';
+
+// Destino comum dos `retorna` dentro de blocos protegidos: o rótulo no fim do método e o
+// local que guarda o valor (ausente nos métodos `vazio`).
+export interface RetornoProtegido {
+    rotulo: string;
+    valor?: VariavelLocal;
+}
+
 export interface EstadoCompilacao {
     instrucoes: string[];
     variaveis: Map<string, VariavelLocal>;
     locaisDeclarados: VariavelLocal[];
     locaisTemporarios: VariavelLocal[];
     proximoIndiceLocal: number;
-    pilhaRotulosLoop: Array<{ continua: string; sustar: string }>;
+    pilhaRotulosLoop: RotulosLaco[];
+    blocosProtegidos: BlocoProtegido[];
+    retornoProtegido: RetornoProtegido | null;
     funcaoAtual: FuncaoCompilada | null;
     classeAtual: ClasseCompilada | null;
     metodoClasseAtual: MetodoClasseCompilado | null;
 }
+
+// Tipo do parâmetro de `pegue erro { }`: como no interpretador, um objeto da classe
+// `Excecao`, com a propriedade `mensagem` e o método `paraTexto()`. No CIL é a própria
+// exceção capturada.
+export const TIPO_EXCECAO = 'Excecao';
+// O que o interpretador escreve para o objeto de erro em `escreva` e na concatenação. Na
+// interpolação, ele escreve a mensagem.
+export const TEXTO_OBJETO_EXCECAO = '<[ Excecao métodos=[construtor, paraTexto] propriedades=[mensagem] ]>';
 
 export const MAPA_TIPOS_CIL: Record<string, string> = {
     inteiro: 'int32',
@@ -72,6 +100,7 @@ export const MAPA_TIPOS_CIL: Record<string, string> = {
     logico: 'bool',
     texto: 'string',
     vazio: 'void',
+    [TIPO_EXCECAO]: 'class [mscorlib]System.Exception',
 };
 export const TIPO_LISTA_CIL = 'class [mscorlib]System.Collections.Generic.List`1';
 export const TIPO_DICIONARIO_CIL = 'class [mscorlib]System.Collections.Generic.Dictionary`2';

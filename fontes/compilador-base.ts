@@ -2,12 +2,15 @@ import { AvaliadorSintatico, Const, Lexador, Var } from '@designliquido/delegua'
 
 import { ErroCompilador } from './erros/erro-compilador';
 import {
+    BlocoProtegido,
     CampoClasseCompilado,
     ClasseCompilada,
     EstadoCompilacao,
     FuncaoCompilada,
     MAPA_TIPOS_CIL,
     MetodoClasseCompilado,
+    RetornoProtegido,
+    RotulosLaco,
     TIPO_DICIONARIO_CIL,
     TIPO_LISTA_CIL,
     VariavelLocal,
@@ -52,9 +55,17 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected locaisTemporarios: VariavelLocal[];
     protected proximoIndiceLocal: number;
     protected proximoRotulo: number;
-    protected pilhaRotulosLoop: Array<{ continua: string; sustar: string }>;
+    protected pilhaRotulosLoop: RotulosLaco[];
+    // Blocos de `tente`, `pegue` e `finalmente` abertos no método em compilação, do mais
+    // externo ao mais interno.
+    protected blocosProtegidos: BlocoProtegido[];
+    // Criado no primeiro `retorna` dentro de um bloco protegido do método.
+    protected retornoProtegido: RetornoProtegido | null;
     protected funcoes: Map<string, FuncaoCompilada>;
     protected classes: Map<string, ClasseCompilada>;
+    // Nomes de todas as classes do programa, conhecidos antes do registro de cada uma, para
+    // que assinaturas e propriedades citem a própria classe ou uma declarada depois.
+    protected nomesDeClasses: Set<string>;
     protected metodosCompilados: string[];
     protected classesCompiladas: string[];
     protected usaOrdenacaoChaves: boolean;
@@ -62,7 +73,10 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected metodosTextoDeColecao: Map<string, { nome: string; corpo: string }>;
     protected usaTextoJson: boolean;
     protected usaTextoOuNulo: boolean;
+    protected usaExigenciaPresenca: boolean;
     protected usaNormalizacaoIndice: boolean;
+    // Nomes dos auxiliares de `AUXILIARES_DE_TEXTO_CIL` em uso, na ordem do primeiro uso.
+    protected auxiliaresDeTexto: Set<string>;
     protected funcaoAtual: FuncaoCompilada | null;
     protected classeAtual: ClasseCompilada | null;
     protected metodoClasseAtual: MetodoClasseCompilado | null;
@@ -182,25 +196,78 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected emitirFimDeCorpo(nome: string, tipoRetornoDelegua: string): void {
         if (tipoRetornoDelegua === 'vazio') {
             this.instrucoes.push('ret');
+        } else {
+            this.instrucoes.push(instrucaoCarregarTexto(`'${nome}' terminou sem retornar um valor.`));
+            this.instrucoes.push('newobj instance void [mscorlib]System.Exception::.ctor(string)');
+            this.instrucoes.push('throw');
+        }
+
+        // Os `retorna` de dentro de blocos protegidos chegam aqui por `leave`, depois dos
+        // `finalmente` que estiverem no caminho.
+        if (this.retornoProtegido) {
+            this.emitirRotulo(this.retornoProtegido.rotulo);
+            if (this.retornoProtegido.valor) {
+                this.emitirCarregamentoVariavel(this.retornoProtegido.valor);
+            }
+            this.instrucoes.push('ret');
+        }
+    }
+
+    /**
+     * Sai do método com o valor do topo da pilha (ou sem valor, em `vazio`). Dentro de um
+     * bloco protegido, o CIL não admite `ret`: o valor vai para um local e a saída é por
+     * `leave` até o fim do método (`emitirFimDeCorpo`). De dentro de `finalmente` não há
+     * saída por salto.
+     */
+    protected emitirRetorno(tipoRetornoDelegua: string): void {
+        if (!this.blocosProtegidos.length) {
+            this.instrucoes.push('ret');
             return;
         }
 
-        this.instrucoes.push(instrucaoCarregarTexto(`'${nome}' terminou sem retornar um valor.`));
-        this.instrucoes.push('newobj instance void [mscorlib]System.Exception::.ctor(string)');
-        this.instrucoes.push('throw');
+        if (this.blocosProtegidos.includes('finalmente')) {
+            throw new ErroCompilador('`retorna` dentro de `finalmente` ainda não é suportado neste compilador.');
+        }
+
+        if (!this.retornoProtegido) {
+            this.retornoProtegido = {
+                rotulo: this.gerarRotulo(),
+                valor: tipoRetornoDelegua === 'vazio' ? undefined : this.reservarLocalTemporario(tipoRetornoDelegua),
+            };
+        }
+
+        if (this.retornoProtegido.valor) {
+            this.emitirArmazenamentoVariavel(this.retornoProtegido.valor);
+        }
+        this.instrucoes.push(`leave ${this.retornoProtegido.rotulo}`);
     }
 
-    protected rotuloLoopAtual(): { continua: string; sustar: string } {
+    // Abre um laço: `continua` e `sustar` dentro dele saltam para estes rótulos.
+    protected empilharRotulosLoop(continua: string, sustar: string): void {
+        this.pilhaRotulosLoop.push({ continua, sustar, profundidadeProtegida: this.blocosProtegidos.length });
+    }
+
+    /**
+     * Salta para o `continua` ou o `sustar` do laço mais interno. Se entre o laço e o salto
+     * houver blocos protegidos, a saída é por `leave` (que executa os `finalmente` no
+     * caminho); de dentro de `finalmente`, o CIL não admite a saída.
+     */
+    protected emitirSaltoDeLaco(destino: 'continua' | 'sustar'): void {
         const rotulos = this.pilhaRotulosLoop[this.pilhaRotulosLoop.length - 1];
         if (!rotulos) {
             throw new ErroCompilador('`continua` e `sustar` só podem ser usados dentro de laços de repetição.');
         }
 
-        return rotulos;
+        const blocosAtravessados = this.blocosProtegidos.slice(rotulos.profundidadeProtegida);
+        if (blocosAtravessados.includes('finalmente')) {
+            throw new ErroCompilador(`\`${destino}\` dentro de \`finalmente\` ainda não é suportado neste compilador.`);
+        }
+
+        this.instrucoes.push(`${blocosAtravessados.length ? 'leave' : 'br'} ${rotulos[destino]}`);
     }
 
     protected mapearTipoCil(tipoDelegua: string): string {
-        if (this.classes.has(tipoDelegua)) {
+        if (this.classes.has(tipoDelegua) || this.nomesDeClasses?.has(tipoDelegua)) {
             return `class ${tipoDelegua}`;
         }
 
@@ -232,22 +299,45 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
             locaisTemporarios: this.locaisTemporarios,
             proximoIndiceLocal: this.proximoIndiceLocal,
             pilhaRotulosLoop: this.pilhaRotulosLoop,
+            blocosProtegidos: this.blocosProtegidos,
+            retornoProtegido: this.retornoProtegido,
             funcaoAtual: this.funcaoAtual,
             classeAtual: this.classeAtual,
             metodoClasseAtual: this.metodoClasseAtual,
         };
     }
 
+    /**
+     * Recusa uma classe que, subindo pelas classes base, volta a si mesma. Roda depois do
+     * registro de todas as classes, porque a base pode ser declarada depois da derivada.
+     * Uma classe que só herda de um ciclo sem fazer parte dele passa: o erro sai na
+     * classe do ciclo. Com o ciclo recusado aqui, as buscas de membros pela cadeia de
+     * herança sempre terminam.
+     */
+    protected verificarHerancaSemCiclo(nomeClasse: string): void {
+        const cadeia: string[] = [];
+        let classeAtual = this.classes.get(nomeClasse);
+        while (classeAtual?.superClasseNome && !cadeia.includes(classeAtual.nome)) {
+            cadeia.push(classeAtual.nome);
+            if (classeAtual.superClasseNome === nomeClasse) {
+                if (cadeia.length === 1) {
+                    throw new ErroCompilador(`Classe '${nomeClasse}' não pode herdar de si mesma.`);
+                }
+
+                const passos = cadeia.map((nome, posicao) => `${nome} herda ${cadeia[posicao + 1] ?? nomeClasse}`);
+                throw new ErroCompilador(
+                    `Ciclo de herança detectado na classe '${nomeClasse}': ${passos.slice(0, -1).join(', ')} e ${passos[passos.length - 1]}.`
+                );
+            }
+
+            classeAtual = this.classes.get(classeAtual.superClasseNome);
+        }
+    }
+
     protected localizarMetodoClasse(nomeClasse: string, nomeMetodo: string): { classeDona: ClasseCompilada; metodo: MetodoClasseCompilado } | null {
-        const visitados = new Set<string>();
         let classeAtual = this.classes.get(nomeClasse);
 
         while (classeAtual) {
-            if (visitados.has(classeAtual.nome)) {
-                throw new ErroCompilador(`Ciclo de herança detectado na classe '${nomeClasse}'.`);
-            }
-
-            visitados.add(classeAtual.nome);
             const metodo = classeAtual.metodos.get(nomeMetodo);
             if (metodo) {
                 return { classeDona: classeAtual, metodo };
@@ -260,15 +350,9 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     }
 
     protected localizarCampoClasse(nomeClasse: string, nomeCampo: string): { classeDona: ClasseCompilada; campo: CampoClasseCompilado } | null {
-        const visitados = new Set<string>();
         let classeAtual = this.classes.get(nomeClasse);
 
         while (classeAtual) {
-            if (visitados.has(classeAtual.nome)) {
-                throw new ErroCompilador(`Ciclo de herança detectado na classe '${nomeClasse}'.`);
-            }
-
-            visitados.add(classeAtual.nome);
             const campo = classeAtual.campos.get(nomeCampo);
             if (campo) {
                 return { classeDona: classeAtual, campo };
@@ -287,6 +371,8 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
         this.locaisTemporarios = estado.locaisTemporarios;
         this.proximoIndiceLocal = estado.proximoIndiceLocal;
         this.pilhaRotulosLoop = estado.pilhaRotulosLoop;
+        this.blocosProtegidos = estado.blocosProtegidos;
+        this.retornoProtegido = estado.retornoProtegido;
         this.funcaoAtual = estado.funcaoAtual;
         this.classeAtual = estado.classeAtual;
         this.metodoClasseAtual = estado.metodoClasseAtual;

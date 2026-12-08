@@ -689,26 +689,33 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado.match(/WriteLine\(string\)/g)?.length).toBeGreaterThanOrEqual(2);
     });
 
-    it('Texto substituir compila para String.Replace', async () => {
+    it('Texto substituir troca só a primeira ocorrência, como o interpretador', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
             'var t = "Delegua"',
             'escreva(t.substituir("gua", "dotnet"))',
         ]);
 
-        expect(resultado).toContain('callvirt instance string [mscorlib]System.String::Replace(string, string)');
+        expect(resultado).toMatch(/ldstr "gua"\s+ldstr "dotnet"\s+call string 'substituir_primeira'\(string, string, string\)/);
+        expect(resultado).toContain(".method assembly static string 'substituir_primeira'(string texto, string antigo, string novo) cil managed");
+        expect(resultado).toContain('IndexOf(string, valuetype [mscorlib]System.StringComparison)');
+        expect(resultado).not.toContain('String::Replace(string, string)');
     });
 
-    it('Texto divida compila para String.Split e retorna array de texto', async () => {
+    it('Texto divida usa o auxiliar dividir_texto e retorna vetor de texto', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
             'var t = "a,b,c"',
             'escreva(t.divida(",")[1])',
+            'var v = t.dividir("--")',
         ]);
+        const lista = 'class [mscorlib]System.Collections.Generic.List`1<string>';
 
-        expect(resultado).toContain('callvirt instance string[] [mscorlib]System.String::Split(char[])');
-        expect(resultado).toContain('ldelem.ref');
-        expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine(string)');
+        expect(resultado).toContain(`ldstr ","\n    ldc.i4.0\n    call ${lista} 'dividir_texto'(string, string, int32)`);
+        expect(resultado).toContain(`callvirt instance !0 ${lista}::get_Item(int32)`);
+        expect(resultado).toContain(`.locals init (string V_0, ${lista} V_1)`);
+        expect(resultado).toContain('String::Split(string[], valuetype [mscorlib]System.StringSplitOptions)');
+        expect(resultado).not.toContain('Split(char[]');
     });
 
     it('Texto substituir com argumentos não-texto falha na compilação', async () => {
@@ -787,7 +794,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('ldstr "verdadeiro"');
     });
 
-    it('Texto encontrar compila para String.IndexOf com e sem índice inicial', async () => {
+    it('Texto encontrar usa o auxiliar ordinal com e sem índice inicial', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
             'var t = "abcabc"',
@@ -795,8 +802,11 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(t.encontrar("bc", 3))',
         ]);
 
-        expect(resultado).toContain('callvirt instance int32 [mscorlib]System.String::IndexOf(string)');
-        expect(resultado).toContain('callvirt instance int32 [mscorlib]System.String::IndexOf(string, int32)');
+        expect(resultado).toMatch(/ldstr "bc"\s+ldc\.i4\.0\s+call int32 'encontrar_em_texto'\(string, string, int32\)/);
+        expect(resultado).toMatch(/ldstr "bc"\s+ldc\.i4 3\s+call int32 'encontrar_em_texto'\(string, string, int32\)/);
+        expect(resultado).toContain(
+            'IndexOf(string, int32, valuetype [mscorlib]System.StringComparison)'
+        );
         expect(resultado.match(/WriteLine\(int32\)/g)?.length).toBeGreaterThanOrEqual(2);
     });
 
@@ -808,9 +818,9 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'escreva(t.dividir(",", 2)[1])',
         ]);
 
-        expect(resultado).toContain('callvirt instance string[] [mscorlib]System.String::Split(char[])');
-        expect(resultado).toContain('callvirt instance string[] [mscorlib]System.String::Split(char[], int32)');
-        expect(resultado.match(/ldelem\.ref/g)?.length).toBeGreaterThanOrEqual(2);
+        expect(resultado).toMatch(/ldstr ","\s+ldc\.i4\.0\s+call class \S+List`1<string> 'dividir_texto'\(string, string, int32\)/);
+        expect(resultado).toMatch(/ldstr ","\s+ldc\.i4 2\s+call class \S+List`1<string> 'dividir_texto'\(string, string, int32\)/);
+        expect(resultado.match(/^\.method assembly static .* 'dividir_texto'/gm)).toHaveLength(1);
     });
 
     it('Texto apararInicio e apararFim compilam para TrimStart/TrimEnd', async () => {
@@ -916,15 +926,20 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         });
     });
 
-    it('Texto fatiar e subtexto compilam para Substring', async () => {
+    it('Texto fatiar e subtexto usam o auxiliar com as posições do slice do JavaScript', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
             'var t = "abcdef"',
             'escreva(t.fatiar(1, 4))',
             'escreva(t.subtexto(2, 5))',
+            'escreva(t.fatiar(-2))',
         ]);
 
-        expect(resultado.match(/System\.String::Substring\(int32, int32\)/g)?.length).toBeGreaterThanOrEqual(2);
+        expect(resultado).toMatch(/ldc\.i4 1\s+ldc\.i4 4\s+call string 'fatiar_texto'\(string, int32, int32\)/);
+        expect(resultado).toMatch(/ldc\.i4 2\s+ldc\.i4 5\s+call string 'fatiar_texto'\(string, int32, int32\)/);
+        expect(resultado).toMatch(/ldc\.i4 2\s+neg\s+ldc\.i4 2147483647\s+call string 'fatiar_texto'\(string, int32, int32\)/);
+        expect(resultado.match(/^\.method assembly static string 'fatiar_texto'/gm)).toHaveLength(1);
+        expect(resultado).toContain(".method assembly static int32 'posicao_de_fatia'(int32 posicao, int32 tamanho) cil managed");
     });
 
     it('Texto inverter compila para reverse de char array e novo string', async () => {
@@ -951,6 +966,62 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('callvirt instance string [mscorlib]System.String::ToUpper()');
         expect(resultado).toContain('callvirt instance string [mscorlib]System.String::ToLower()');
         expect(resultado).toContain('call bool [mscorlib]System.String::op_Equality(string, string)');
+    });
+
+    it.each([
+        ['t.tudoMaiusculo(1)', 'tudoMaiusculo'],
+        ['t.tudoMaiúsculo(1)', 'tudoMaiúsculo'],
+        ['t.tudoMinusculo("a")', 'tudoMinusculo'],
+        ['t.tudoMinúsculo(1)', 'tudoMinúsculo'],
+        ['f().tudoMaiusculo(1)', 'tudoMaiusculo'],
+        ['f().tudoMaiúsculo(1)', 'tudoMaiúsculo'],
+        ['f().tudoMinusculo(1)', 'tudoMinusculo'],
+        ['f().tudoMinúsculo(1)', 'tudoMinúsculo'],
+    ])('Texto %s com argumento falha na compilação, em declaração e em var', async (chamada, nome) => {
+        const inicio = ['var t = "AB"', 'funcao f(): texto { retorna "x" }'];
+        const erro = {
+            name: 'ErroCompilador',
+            linha: 3,
+            message: `Método '${nome}' não aceita argumentos nesta fase do compilador.`,
+        };
+
+        await expect(new CompiladorDotnet().compilar([...inicio, chamada])).rejects.toMatchObject(erro);
+        await expect(new CompiladorDotnet().compilar([...inicio, `var r = ${chamada}`])).rejects.toMatchObject(erro);
+        await expect(new CompiladorDotnet().compilar([...inicio, `escreva(${chamada})`])).rejects.toMatchObject(erro);
+    });
+
+    it.each([
+        ['s.tamanho()', "Método 'tamanho' não implementado para 'inteiro'."],
+        ['f().tamanho()', "Método 'tamanho' não implementado para 'inteiro'."],
+        ['s.chaves()', "Método 'chaves' não implementado para 'inteiro'."],
+        ['v.chaves()', "Método 'chaves' não implementado para 'inteiro[]'."],
+        ['f().chaves()', "Método 'chaves' não implementado para 'inteiro'."],
+        ['x.valores()', "Método 'valores' não implementado para 'texto'."],
+        ['f().valores()', "Método 'valores' não implementado para 'inteiro'."],
+        ['s.tamanho(1)', "Método 'tamanho' não implementado para 'inteiro'."],
+        ['v.tamanho(1)', "Método 'tamanho' não aceita argumentos nesta fase do compilador."],
+        ['s.tamanho', "Acesso 'tamanho' não implementado para 'inteiro'."],
+        ['s.chaves', "Acesso 'chaves' não implementado para 'inteiro'."],
+        ['x.valores', "Acesso 'valores' não implementado para 'texto'."],
+    ])('%s dá o mesmo erro em declaração, em var e em escreva', async (acesso, message) => {
+        const inicio = ['var s = 1', 'var v = [1]', 'var x = "ab"', 'funcao f(): inteiro { retorna 1 }'];
+        const erro = { name: 'ErroCompilador', linha: 5, message };
+
+        await expect(new CompiladorDotnet().compilar([...inicio, acesso])).rejects.toMatchObject(erro);
+        await expect(new CompiladorDotnet().compilar([...inicio, `var r = ${acesso}`])).rejects.toMatchObject(erro);
+        await expect(new CompiladorDotnet().compilar([...inicio, `escreva(${acesso})`])).rejects.toMatchObject(erro);
+    });
+
+    it.each([
+        ['var d = { "a": 1 }', 'escreva(d[verdadeiro])', "Índice de dicionário deve ser 'texto', mas recebeu 'logico'."],
+        ['var d = { "a": 1 }', 'd[verdadeiro] = 2', "Índice de dicionário deve ser 'texto', mas recebeu 'logico'."],
+        ['var d = { 1: "a" }', 'escreva(d[verdadeiro])', "Índice de dicionário deve ser 'inteiro' ou 'texto', mas recebeu 'logico'."],
+    ])('Índice de dicionário de tipo errado: %s e %s', async (declaracao, acesso, message) => {
+        await expect(new CompiladorDotnet().compilar(['escreva(1)', declaracao, acesso])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 3,
+            message,
+        });
     });
 
     it('Texto particao e partição retornam três partes indexáveis', async () => {
@@ -1042,6 +1113,166 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(linhas.filter((linha) => linha === '.try')).toHaveLength(2);
     });
 
+    it('Sustar e continua dentro de tente e pegue saem do bloco por leave', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'enquanto (verdadeiro) {',
+            '    tente { continua } pegue { sustar }',
+            '    sustar',
+            '}',
+        ]);
+
+        expect(resultado).toMatch(/IL_0000:\s+ldc\.i4\.1\s+brfalse IL_0001\s+\.try\s+\{\s+leave IL_0000\s+leave IL_0002/);
+        expect(resultado).toMatch(/catch \[mscorlib\]System\.Exception\s+\{\s+pop\s+leave IL_0001\s+leave IL_0002/);
+        expect(resultado).toMatch(/IL_0002:\s+br IL_0001\s+br IL_0000\s+IL_0001:/);
+    });
+
+    it('Retorna dentro de tente guarda o valor e sai por leave até o fim do método', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(n: inteiro): inteiro {',
+            '    tente { retorna n } finalmente { escreva("f") }',
+            '    retorna 0',
+            '}',
+            'funcao g() {',
+            '    tente { retorna } pegue { }',
+            '}',
+        ]);
+
+        expect(resultado).toMatch(/\.try\s+\{\s+ldarg 0\s+stloc 0\s+leave (IL_\d+)\s+leave IL_\d+\s+\}\s+finally/);
+        expect(resultado).toMatch(/ldc\.i4 0\s+ret\s+ldstr "'f' terminou sem retornar um valor\."\s+newobj instance void \[mscorlib\]System\.Exception::\.ctor\(string\)\s+throw\s+IL_\d+:\s+ldloc 0\s+ret/);
+        expect(resultado).toContain('.locals init (int32 V_0)');
+        expect(resultado).toMatch(/\.try\s+\{\s+leave (IL_\d+)\s+leave IL_\d+\s+\}\s+catch \[mscorlib\]System\.Exception\s+\{\s+pop\s+leave IL_\d+\s+\}\s+IL_\d+:\s+ret\s+\1:\s+ret/);
+    });
+
+    it.each([
+        ['retorna', ['funcao f(): inteiro {', '    tente { } finalmente { retorna 1 }', '    retorna 0', '}'], 2],
+        ['sustar', ['enquanto (verdadeiro) {', '    tente { } finalmente { sustar }', '}'], 2],
+        ['continua', ['para cada x em [1] {', '    tente { } finalmente {', '        continua', '    }', '}'], 3],
+    ])('%s dentro de finalmente falha na compilação com a linha', async (palavra, codigo, linha) => {
+        await expect(new CompiladorDotnet().compilar(codigo as string[])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha,
+            message: `\`${palavra}\` dentro de \`finalmente\` ainda não é suportado neste compilador.`,
+        });
+    });
+
+    it('Laço dentro de finalmente usa br para os próprios sustar e continua', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'tente { } finalmente {',
+            '    enquanto (verdadeiro) { sustar }',
+            '}',
+        ]);
+
+        expect(resultado).toMatch(/finally\s+\{\s+IL_0001:\s+ldc\.i4\.1\s+brfalse IL_0002\s+br IL_0002\s+br IL_0001\s+IL_0002:\s+endfinally/);
+    });
+
+    it('Senão de tente com pegue e finalmente fica depois do try/catch, dentro do try/finally', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'tente { escreva(1) } pegue { escreva(2) } senão { escreva(3) } finalmente { escreva(4) }',
+        ]);
+
+        expect(resultado).toMatch(
+            /\.try\s+\{\s+\.try\s+\{\s+ldc\.i4 1\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)\s+leave IL_0001\s+\}\s+catch \[mscorlib\]System\.Exception\s+\{\s+pop\s+ldc\.i4 2\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)\s+leave IL_0000\s+\}\s+IL_0001:\s+ldc\.i4 3\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)\s+leave IL_0000\s+\}\s+finally\s+\{\s+ldc\.i4 4\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)\s+endfinally\s+\}\s+IL_0000:/
+        );
+    });
+
+    it('Senão de tente sem finalmente fica fora de bloco protegido', async () => {
+        const comPegue = await new CompiladorDotnet().compilar([
+            'funcao f(): inteiro {',
+            '    tente { escreva(1) } pegue { escreva(2) } senão { retorna 3 }',
+            '    retorna 4',
+            '}',
+        ]);
+        const semPegue = await new CompiladorDotnet().compilar(['tente { escreva(1) } senão { escreva(3) }']);
+
+        expect(comPegue).toMatch(/leave IL_0000\s+\}\s+IL_0001:\s+ldc\.i4 3\s+ret\s+IL_0000:\s+ldc\.i4 4\s+ret/);
+        expect(semPegue).not.toContain('.try');
+        expect(semPegue).toMatch(/ldc\.i4 1\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)\s+ldc\.i4 3/);
+    });
+
+    it('Senão de tente com finalmente e sem pegue segue o corpo do tente no try/finally', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(): inteiro {',
+            '    tente { escreva(1) } senão { retorna 3 } finalmente { escreva(4) }',
+            '    retorna 5',
+            '}',
+        ]);
+
+        expect(resultado).toMatch(
+            /\.try\s+\{\s+ldc\.i4 1\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)\s+ldc\.i4 3\s+stloc 0\s+leave IL_0001\s+leave IL_0000\s+\}\s+finally/
+        );
+    });
+
+    it('Tente sem pegue, senão nem finalmente falha na compilação', async () => {
+        await expect(new CompiladorDotnet().compilar(['escreva(0)', 'tente { escreva(1) }'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "'tente' requer ao menos um bloco 'pegue', 'senão' ou 'finalmente'.",
+        });
+    });
+
+    it('Pegue com parâmetro guarda a exceção num local e lê a mensagem', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'tente {',
+            '    falhar "a"',
+            '} pegue (erro) {',
+            '    escreva(erro.mensagem)',
+            '    escreva(erro.paraTexto())',
+            '}',
+        ]);
+
+        expect(resultado).toContain('.locals init (class [mscorlib]System.Exception V_0)');
+        expect(resultado).toMatch(
+            /catch \[mscorlib\]System\.Exception\s+\{\s+stloc 0\s+ldloc 0\s+callvirt instance string \[mscorlib\]System\.Exception::get_Message\(\)/
+        );
+        expect(resultado.match(/get_Message\(\)/g)).toHaveLength(2);
+    });
+
+    it('Erro de pegue escreve o objeto em escreva e na concatenação e a mensagem na interpolação', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'tente { falhar "a" } pegue erro {',
+            '    escreva("c" + erro)',
+            '    escreva("${erro}")',
+            '}',
+        ]);
+        const objeto = instrucaoTexto('<[ Excecao métodos=[construtor, paraTexto] propriedades=[mensagem] ]>');
+
+        expect(resultado).toContain(`IL_0002:\n    pop\n    ${objeto}\n    IL_0001:\n    call string [mscorlib]System.String::Concat(string, string)`);
+        expect(resultado).toMatch(/ldloc 0\s+dup\s+brtrue IL_0004\s+pop\s+ldstr "nulo"\s+br IL_0003\s+IL_0004:\s+callvirt instance string \[mscorlib\]System\.Exception::get_Message\(\)\s+IL_0003:/);
+    });
+
+    it('Variável do erro de pegue só existe no bloco', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['tente {', '    falhar "a"', '} pegue erro {', '    escreva(1)', '}', 'escreva(erro.mensagem)'])
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 6, message: "Variável 'erro' não declarada." });
+    });
+
+    it('Erro de pegue só tem mensagem e paraTexto', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['tente {', '    falhar "a"', '} pegue erro {', '    escreva(erro.codigo)', '}'])
+        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 4, message: "Acesso 'codigo' não implementado para 'Excecao'." });
+    });
+
+    it('Pegue tipado falha na compilação', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['tente {', '    falhar "a"', '} pegue (erro: MeuErro) {', '    escreva(1)', '}'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 3,
+            message: "Blocos 'pegue' tipados ainda não são suportados neste compilador.",
+        });
+    });
+
+    it('Pegue com parâmetro num programa com classe Excecao falha na compilação', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['classe Excecao { }', 'tente {', '    falhar "a"', '} pegue erro {', '    escreva(1)', '}'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 4,
+            message:
+                "O erro de 'pegue' tem o tipo 'Excecao', que a classe 'Excecao' do programa esconde; isso ainda não é suportado neste compilador.",
+        });
+    });
+
     it('Função com retorno termina lançando exceção se a execução passar do fim', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
@@ -1086,8 +1317,11 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('.class public auto ansi beforefieldinit Pessoa');
         expect(resultado).toContain('.field public string nome');
-        expect(resultado).toContain('.method public hidebysig specialname rtspecialname instance void .ctor(string nome) cil managed');
-        expect(resultado).toContain('newobj instance void class Pessoa::.ctor(string)');
+        expect(resultado).toContain('.method public hidebysig specialname rtspecialname instance void .ctor() cil managed');
+        expect(resultado).toContain(".method public hidebysig instance void 'construtor'(string nome) cil managed");
+        expect(resultado).toMatch(
+            /newobj instance void class Pessoa::\.ctor\(\)\s+dup\s+ldstr "Ada"\s+call instance void class Pessoa::'construtor'\(string\)/
+        );
         expect(resultado).toContain('callvirt instance string class Pessoa::falar()');
     });
 
@@ -1103,7 +1337,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ]);
 
         expect(resultado).toContain('.field public string nome');
-        expect(resultado).toContain('newobj instance void class Pessoa::.ctor(string)');
+        expect(resultado).toContain("call instance void class Pessoa::'construtor'(string)");
         expect(resultado).toContain('ldfld string class Pessoa::nome');
     });
 
@@ -1217,6 +1451,24 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('newobj instance void class Vazia::.ctor()');
     });
 
+    it('Assinaturas e propriedades citam a própria classe e classes declaradas depois', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao valor(n: No): inteiro { retorna n.v }',
+            'classe A { b: B }',
+            'classe B { }',
+            'classe No {',
+            '    v: inteiro',
+            '    proximo: No',
+            '    copiar(outro: No): No { retorna outro }',
+            '}',
+        ]);
+
+        expect(resultado).toContain(".method public static int32 'funcao_valor'(class No 'n') cil managed");
+        expect(resultado).toContain('.field public class B b');
+        expect(resultado).toContain('.field public class No proximo');
+        expect(resultado).toMatch(/instance class No copiar\(class No '?outro'?\) cil managed/);
+    });
+
     it('Herança simples permite chamar método da classe base', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
@@ -1299,6 +1551,44 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         });
     });
 
+    it('Classe que herda de si mesma falha na compilação', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['escreva(1)', 'classe A herda A { }'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Classe 'A' não pode herdar de si mesma.",
+        });
+    });
+
+    it('Herança cíclica entre duas classes falha na compilação, mesmo sem uso de membros', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['escreva(1)', 'classe A herda B { }', 'classe B herda A { }'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Ciclo de herança detectado na classe 'A': A herda B e B herda A.",
+        });
+    });
+
+    it('Herança cíclica entre três classes acusa a primeira classe do ciclo', async () => {
+        await expect(
+            new CompiladorDotnet().compilar([
+                'classe D herda A { }',
+                'classe A herda C {',
+                '  f(): inteiro { retorna 1 }',
+                '}',
+                'classe B herda A { }',
+                'classe C herda B { }',
+                'escreva(D().f())',
+            ])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Ciclo de herança detectado na classe 'A': A herda C, C herda B e B herda A.",
+        });
+    });
+
     it('Argumento de classe sem relação de herança falha na compilação', async () => {
         const compilador = new CompiladorDotnet();
         await expect(
@@ -1315,7 +1605,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         });
     });
 
-    it('Uso de super() com argumentos falha na compilação', async () => {
+    it('super() com mais argumentos que o construtor da base falha na compilação', async () => {
         const compilador = new CompiladorDotnet();
 
         await expect(
@@ -1328,20 +1618,99 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 '  valorBase(): inteiro { retorna super(1).valor() }',
                 '}',
             ])
-        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 6 });
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 6,
+            message: "Construtor 'Base' espera 0 argumento(s), mas recebeu 1.",
+        });
     });
 
-    it('Herança com construtor da base com parâmetros falha nesta fase', async () => {
-        const compilador = new CompiladorDotnet();
-
+    it('super() sem construtor na cadeia da base não aceita argumentos', async () => {
         await expect(
-            compilador.compilar([
+            new CompiladorDotnet().compilar([
+                'classe Base { }',
+                'classe Derivada herda Base {',
+                '  construtor() {',
+                '    super(2)',
+                '  }',
+                '}',
+            ])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 4,
+            message: "Construtor 'Base' espera 0 argumento(s), mas recebeu 1.",
+        });
+    });
+
+    it('super() com argumento de tipo errado falha na compilação', async () => {
+        await expect(
+            new CompiladorDotnet().compilar([
                 'classe Base {',
-                '  construtor(nome: texto) { isto.nome = nome }',
+                '  construtor(n: inteiro) { }',
+                '}',
+                'classe Derivada herda Base {',
+                '  construtor(t: texto) {',
+                '    escreva(t)',
+                '    super(t)',
+                '  }',
+                '}',
+            ])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 7,
+            message: "Argumento 1 do construtor 'Base' deve ser 'inteiro', mas recebeu 'texto'.",
+        });
+    });
+
+    it('Classe derivada sem construtor recebe os argumentos do construtor da base', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe Base {',
+            '  nome: texto',
+            '  construtor(nome: texto) { isto.nome = nome }',
+            '}',
+            'classe Derivada herda Base {}',
+            'var d = Derivada("a")',
+        ]);
+
+        expect(resultado).toMatch(
+            /newobj instance void class Derivada::\.ctor\(\)\s+dup\s+ldstr "a"\s+call instance void class Base::'construtor'\(string\)/
+        );
+        expect(resultado).toMatch(/instance void \.ctor\(\) cil managed\s+\{\s+\.maxstack 8\s+ldarg 0\s+call instance void class Base::\.ctor\(\)\s+ret/);
+    });
+
+    it('Derivada sem construtor exige os argumentos do construtor da base', async () => {
+        await expect(
+            new CompiladorDotnet().compilar([
+                'classe Base {',
+                '  construtor(nome: texto) { }',
                 '}',
                 'classe Derivada herda Base {}',
+                'var d = Derivada()',
             ])
-        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 4 });
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 5,
+            message: "Construtor 'Derivada' espera 1 argumento(s), mas recebeu 0.",
+        });
+    });
+
+    it('super(...) com argumentos chama o construtor da base sobre isto, com promoção de inteiro para numero', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe Base {',
+            '  construtor(n: numero) { }',
+            '}',
+            'classe Derivada herda Base {',
+            '  construtor(i: inteiro) {',
+            '    escreva(i)',
+            '    super(i)',
+            '  }',
+            '}',
+        ]);
+
+        expect(resultado).toMatch(/ldarg 0\s+dup\s+ldarg 1\s+conv\.r8\s+call instance void class Base::'construtor'\(float64\)\s+pop/);
+        // O construtor do usuário não chama o `.ctor` da base: só `super(...)` executa o da base.
+        const construtor = resultado.slice(resultado.indexOf(".method public hidebysig instance void 'construtor'(int32 i)"));
+        expect(construtor.slice(0, construtor.indexOf('}'))).not.toContain('.ctor');
     });
 
     it('Implementação de interface ainda não é suportada', async () => {
@@ -1951,6 +2320,31 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('.locals init (class A V_0)');
     });
 
+    it('Vetor com subclasse e base tem elementos do tipo da base', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe A { }',
+            'classe B herda A { }',
+            'classe C herda B { }',
+            'var v = [C(), B(), A()]',
+            'var w: A[] = [A(), C()]',
+        ]);
+
+        expect(resultado).toContain(
+            '.locals init (class [mscorlib]System.Collections.Generic.List`1<class A> V_0, class [mscorlib]System.Collections.Generic.List`1<class A> V_1)'
+        );
+        expect(resultado).toMatch(/newobj instance void class C::\.ctor\(\)\s+callvirt instance void class \[mscorlib\]System\.Collections\.Generic\.List`1<class A>::Add\(!0\)/);
+    });
+
+    it('Vetor com classes sem relação de herança falha na compilação com a linha', async () => {
+        await expect(
+            new CompiladorDotnet().compilar(['classe A { }', 'classe B { }', 'var v = [A(), B()]'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 3,
+            message: 'Vetor com elementos de tipos incompatíveis não é suportado nesta fase do compilador.',
+        });
+    });
+
     it('Ternário com ramos incompatíveis falha na compilação com a linha', async () => {
         const erro = await new CompiladorDotnet().compilar(['var x = 1', 'escreva(x > 0 ? 1 : "a")']).catch((e) => e);
 
@@ -2302,6 +2696,71 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         const resultado = await new CompiladorDotnet().compilar(['funcao p(n: inteiro) {', '    n = nulo', '}']);
 
         expect(resultado).toMatch(/\.locals init \(bool V_0\)\s+ldc\.i4\.1\s+stloc 0\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4\.0\s+starg 0\s+ret/);
+    });
+
+    it('Variável primitiva com presença entregue como argumento ou retorno exige a presença', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(x: numero): numero { retorna x }',
+            'funcao g(): inteiro { var m: inteiro = nulo',
+            ' retorna m }',
+            'var n: inteiro = nulo',
+            'var k = 3',
+            'escreva(f(n))',
+            'escreva(f(k))',
+        ]);
+
+        expect(resultado).toMatch(/ldloc 0\s+ldstr "inteiro"\s+call void 'exigir_presenca'\(bool, string\)\s+ldloc 1\s+conv\.r8\s+call float64 'funcao_f'\(float64\)/);
+        expect(resultado).toMatch(/ldc\.i4 3\s+stloc 2\s+[\s\S]*?ldloc 2\s+conv\.r8\s+call float64 'funcao_f'\(float64\)/);
+        expect(resultado).toMatch(/ldloc 0\s+ldstr "inteiro"\s+call void 'exigir_presenca'\(bool, string\)\s+ldloc 1\s+ret/);
+        expect(resultado).toContain(".method assembly static void 'exigir_presenca'(bool presente, string tipo) cil managed");
+        expect(resultado.match(/'exigir_presenca'\(bool, string\)/g)).toHaveLength(2);
+    });
+
+    it('Chave ausente de dicionário primitivo entregue como argumento exige a presença', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(x: logico): logico { retorna x }',
+            'var d = {"a": verdadeiro}',
+            'escreva(f(d["z"]))',
+        ]);
+
+        expect(resultado).toMatch(
+            /TryGetValue\(!0, !1&\)\s+ldstr "logico"\s+call void 'exigir_presenca'\(bool, string\)\s+ldloc 1\s+call bool 'funcao_f'\(bool\)/
+        );
+    });
+
+    it('Variável primitiva com presença em propriedade, elemento e ternário exige a presença', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe P { x: inteiro }',
+            'var n: inteiro = nulo',
+            'var p = P()',
+            'p.x = n',
+            'var v = [n]',
+            'v.adicionar(n)',
+            'v[0] = n',
+            'var d = {"a": n}',
+            'd["a"] = n',
+            'var t = (n, 1)',
+            'var c = verdadeiro ? n : 1',
+        ]);
+
+        expect(resultado.match(/ldloc 0\s+ldstr "inteiro"\s+call void 'exigir_presenca'\(bool, string\)\s+ldloc 1/g)).toHaveLength(8);
+    });
+
+    it('Variável primitiva com presença copiada, escrita ou usada em conta não exige a presença', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var n: inteiro = nulo',
+            'var m: inteiro = n',
+            'var o = 1',
+            'o = n',
+            'escreva(n)',
+            'escreva(n + 1)',
+            'escreva(n == nulo)',
+            'escreva("a" + n, "${n}")',
+            'var d = {"a": 1}',
+            'var x = d["z"]',
+        ]);
+
+        expect(resultado).not.toContain('exigir_presenca');
     });
 
     it('Escolha com caso nulo sobre variável primitiva testa a presença', async () => {

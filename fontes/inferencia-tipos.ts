@@ -25,8 +25,10 @@ import {
 import { CompiladorBase, anotarLinha } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
 import {
+    TIPO_EXCECAO,
     criarTipoDicionario,
     ehConcatenacaoDeTexto,
+    instrucaoCarregarTexto,
     mapearTipoColecaoChaves,
     mapearTipoColecaoValores,
     normalizarTipoVetor,
@@ -90,8 +92,8 @@ export const METODOS_TEXTO = new Map<string, MetodoTexto>(
             ['tudoMinusculo', 'tudoMinusculo', 'logico'],
             ['tudoMinúsculo', 'tudoMinusculo', 'logico'],
             ['encontrar', 'encontrar', 'inteiro'],
-            ['divida', 'divida', 'texto()'],
-            ['dividir', 'divida', 'texto()'],
+            ['divida', 'divida', 'texto[]'],
+            ['dividir', 'divida', 'texto[]'],
             ['particao', 'particao', 'texto()'],
             ['partição', 'particao', 'texto()'],
         ] as [string, string, string][]
@@ -104,9 +106,32 @@ export const ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR =
 
 // `nulo` em `inteiro`, `numero` e `logico` só existe em variáveis, que guardam a ausência
 // num local de presença; argumentos, retornos, propriedades e elementos não têm onde guardá-la.
+const INICIO_MENSAGEM_NULO_PRIMITIVO = "Nulo como valor do tipo '";
+const FIM_MENSAGEM_NULO_PRIMITIVO = "' só é suportado em variáveis nesta fase do compilador.";
+
 export function erroNuloPrimitivo(tipo: string): ErroCompilador {
-    return new ErroCompilador(`Nulo como valor do tipo '${tipo}' só é suportado em variáveis nesta fase do compilador.`);
+    return new ErroCompilador(`${INICIO_MENSAGEM_NULO_PRIMITIVO}${tipo}${FIM_MENSAGEM_NULO_PRIMITIVO}`);
 }
+
+// O mesmo erro em execução, quando uma variável primitiva nula (presença desligada) é entregue
+// a um lugar sem presença (ver `emitirConstrutoExigindoValor`). Recebe a presença e o nome do
+// tipo. Anexado ao módulo só quando usado (`usaExigenciaPresenca`).
+export const EXIGIR_PRESENCA_CIL = `
+.method assembly static void 'exigir_presenca'(bool presente, string tipo) cil managed
+{
+    .maxstack 3
+    ldarg 0
+    brtrue presente
+    ${instrucaoCarregarTexto(INICIO_MENSAGEM_NULO_PRIMITIVO)}
+    ldarg 1
+    ${instrucaoCarregarTexto(FIM_MENSAGEM_NULO_PRIMITIVO)}
+    call string [mscorlib]System.String::Concat(string, string, string)
+    newobj instance void [mscorlib]System.Exception::.ctor(string)
+    throw
+presente:
+    ret
+}
+`;
 
 // Funções de conversão da biblioteca global e o tipo que cada uma devolve.
 export const CONVERSOES: Record<string, string> = {
@@ -162,8 +187,9 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
     /**
      * Tipo comum dos elementos de um vetor ou tupla: `inteiro` com `numero` dá `numero`,
-     * e `nulo` assume o tipo dos demais elementos, se ele aceitar nulo. Devolve `nulo`
-     * quando todos os elementos são `nulo`.
+     * subclasse com a base dá a base (como nos ramos do ternário), e `nulo` assume o tipo
+     * dos demais elementos, se ele aceitar nulo. Devolve `nulo` quando todos os elementos
+     * são `nulo`.
      */
     private resolverTipoElementos(elementos: any[], mensagemIncompativel: string): string {
         const tipos = elementos.map((elemento) => this.resolverTipoConstruto(elemento));
@@ -172,15 +198,25 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             return 'nulo';
         }
 
-        const tipoElemento = tiposNaoNulos[0];
+        let tipoElemento = tiposNaoNulos[0];
         for (const tipoAtual of tiposNaoNulos.slice(1)) {
             const tiposCompativeis =
                 tipoAtual === tipoElemento ||
                 (tipoEhNumerico(tipoElemento) && tipoEhNumerico(tipoAtual));
-
-            if (!tiposCompativeis) {
-                throw new ErroCompilador(mensagemIncompativel);
+            if (tiposCompativeis) {
+                continue;
             }
+
+            const ambasClasses = this.classes.has(tipoAtual) && this.classes.has(tipoElemento);
+            if (ambasClasses && this.tipoAtribuivel(tipoAtual, tipoElemento)) {
+                continue;
+            }
+            if (ambasClasses && this.tipoAtribuivel(tipoElemento, tipoAtual)) {
+                tipoElemento = tipoAtual;
+                continue;
+            }
+
+            throw new ErroCompilador(mensagemIncompativel);
         }
 
         const tipoNormalizado = tipoEhNumerico(tipoElemento)
@@ -247,7 +283,8 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         if (this.tipoAtribuivel(tipoIndice, tipoChave)) {
             return tipoChave;
         }
-        throw new ErroCompilador(`Índice de dicionário deve ser '${tipoChave}' ou texto.`);
+        const aceitos = tipoChave === 'texto' ? "'texto'" : `'${tipoChave}' ou 'texto'`;
+        throw new ErroCompilador(`Índice de dicionário deve ser ${aceitos}, mas recebeu '${tipoIndice}'.`);
     }
 
     /**
@@ -300,6 +337,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             tipoEhVetor(tipo) ||
             tipoEhTupla(tipo) ||
             tipoEhDicionario(tipo) ||
+            tipo === TIPO_EXCECAO ||
             this.classes.has(tipo)
         );
     }
@@ -536,10 +574,6 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
             if (!(construto.entidadeChamada instanceof Variavel)) {
                 if (construto.entidadeChamada instanceof Super) {
-                    if (construto.argumentos.length !== 0) {
-                        throw new ErroCompilador("'super()' não aceita argumentos nesta fase do compilador.");
-                    }
-
                     return this.resolverTipoConstruto(construto.entidadeChamada);
                 }
 
@@ -588,14 +622,9 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         }
         if (construto instanceof AcessoMetodo) {
             const tipoObjeto = this.resolverTipoConstruto(construto.objeto);
-            switch (construto.nomeMetodo) {
-                case 'adicionar':
-                    if (tipoEhVetor(tipoObjeto)) return tipoObjeto;
-                    break;
-                case 'chaves':
-                    return mapearTipoColecaoChaves(tipoObjeto);
-                case 'valores':
-                    return mapearTipoColecaoValores(tipoObjeto);
+            if (construto.nomeMetodo === 'adicionar' && tipoEhVetor(tipoObjeto)) return tipoObjeto;
+            if (construto.nomeMetodo === 'chaves' || construto.nomeMetodo === 'valores') {
+                return this.resolverTipoMetodoNativo(construto.nomeMetodo, tipoObjeto);
             }
 
             throw new ErroCompilador(`Método '${construto.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
@@ -613,22 +642,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
                 return localizacaoCampo.campo.tipoDelegua;
             }
 
-            if (
-                construto.simbolo.lexema === 'tamanho' &&
-                (tipoEhTexto(tipoObjeto) || tipoEhVetor(tipoObjeto) || tipoEhDicionario(tipoObjeto) || tipoEhTupla(tipoObjeto))
-            ) {
-                return 'inteiro';
-            }
-
-            if (construto.simbolo.lexema === 'chaves') {
-                return mapearTipoColecaoChaves(tipoObjeto);
-            }
-
-            if (construto.simbolo.lexema === 'valores') {
-                return mapearTipoColecaoValores(tipoObjeto);
-            }
-
-            throw new ErroCompilador(`Acesso '${construto.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
+            return this.resolverTipoAcessoNativo(construto.simbolo.lexema, tipoObjeto);
         }
         if (construto instanceof DefinirValor) {
             const tipoObjeto = this.resolverTipoConstruto(construto.objeto);
@@ -763,9 +777,14 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
     /**
      * Tipo devolvido por um método nativo de texto (`METODOS_TEXTO`) ou por `tamanho`,
-     * `chaves` e `valores`. `nome` é a grafia do usuário, usada nas mensagens.
+     * `chaves` e `valores`, ou por `paraTexto()` no erro de `pegue`. `nome` é a grafia do
+     * usuário, usada nas mensagens.
      */
     protected resolverTipoMetodoNativo(nome: string, tipoObjeto: string): string {
+        if (tipoObjeto === TIPO_EXCECAO && nome === 'paraTexto') {
+            return 'texto';
+        }
+
         const metodoTexto = METODOS_TEXTO.get(nome);
         if (metodoTexto) {
             if (!tipoEhTexto(tipoObjeto)) {
@@ -775,19 +794,47 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             return metodoTexto.retorno;
         }
 
+        const tipo = this.tipoMembroNativoDeColecao(nome, tipoObjeto);
+        if (!tipo) {
+            throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+        }
+        return tipo;
+    }
+
+    /**
+     * Tipo de `tamanho`, `chaves` e `valores` sem parênteses (`v.tamanho`), e de `mensagem`
+     * no erro de `pegue`, na inferência e na emissão (`visitarExpressaoAcessoMetodoOuPropriedade`).
+     */
+    protected resolverTipoAcessoNativo(nome: string, tipoObjeto: string): string {
+        if (tipoObjeto === TIPO_EXCECAO && nome === 'mensagem') {
+            return 'texto';
+        }
+
+        const tipo = this.tipoMembroNativoDeColecao(nome, tipoObjeto);
+        if (!tipo) {
+            throw new ErroCompilador(`Acesso '${nome}' não implementado para '${tipoObjeto}'.`);
+        }
+        return tipo;
+    }
+
+    /**
+     * A regra única de `tamanho`, `chaves` e `valores`, com e sem parênteses: o tipo
+     * devolvido, ou `undefined` quando o compilador não os implementa para `tipoObjeto`.
+     * `tamanho` vale em textos, vetores, tuplas e dicionários; `chaves`, em dicionários;
+     * `valores`, em vetores (o próprio vetor) e dicionários.
+     */
+    private tipoMembroNativoDeColecao(nome: string, tipoObjeto: string): string | undefined {
         switch (nome) {
             case 'tamanho':
-                if (!tipoEhTexto(tipoObjeto) && !tipoEhVetor(tipoObjeto) && !tipoEhDicionario(tipoObjeto) && !tipoEhTupla(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
-                }
-
-                return 'inteiro';
+                return tipoEhTexto(tipoObjeto) || tipoEhVetor(tipoObjeto) || tipoEhDicionario(tipoObjeto) || tipoEhTupla(tipoObjeto)
+                    ? 'inteiro'
+                    : undefined;
             case 'chaves':
-                return mapearTipoColecaoChaves(tipoObjeto);
+                return tipoEhDicionario(tipoObjeto) ? mapearTipoColecaoChaves(tipoObjeto) : undefined;
             case 'valores':
-                return mapearTipoColecaoValores(tipoObjeto);
+                return tipoEhVetor(tipoObjeto) || tipoEhDicionario(tipoObjeto) ? mapearTipoColecaoValores(tipoObjeto) : undefined;
             default:
-                throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+                return undefined;
         }
     }
 

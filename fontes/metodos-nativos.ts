@@ -4,14 +4,11 @@ import { ErroCompilador } from './erros/erro-compilador';
 import { CompiladorEscrita } from './escrita';
 import { CONVERSOES, METODOS_TEXTO } from './inferencia-tipos';
 import {
-    mapearTipoColecaoChaves,
-    mapearTipoColecaoValores,
+    TIPO_EXCECAO,
     obterTipoElementoVetor,
     tipoEhDicionario,
     tipoEhNumerico,
     tipoEhPrimitivoSuportado,
-    tipoEhTexto,
-    tipoEhVetor,
 } from './tipos';
 
 // Estilos de `Double.Parse` aceitos nas conversões de texto: sinal à esquerda e ponto
@@ -31,16 +28,9 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
      * tipo que `resolverTipoMetodoNativo`.
      */
     protected async emitirMetodoNativo(nome: string, objeto: any, expressao: Chamada, tipoObjeto: string): Promise<string> {
+        // O tipo do objeto é conferido pela mesma regra da inferência, com as mesmas mensagens.
+        const tipoRetorno = this.resolverTipoMetodoNativo(nome, tipoObjeto);
         const argumentos = expressao.argumentos;
-        const metodoTexto = METODOS_TEXTO.get(nome);
-        if (!metodoTexto) {
-            return this.emitirMetodoNativoDeColecao(nome, objeto, argumentos, tipoObjeto);
-        }
-
-        if (!tipoEhTexto(tipoObjeto)) {
-            throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
-        }
-
         const exigirSemArgumentos = () => {
             if (argumentos.length !== 0) {
                 throw new ErroCompilador(`Método '${nome}' não aceita argumentos nesta fase do compilador.`);
@@ -54,6 +44,13 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 throw new ErroCompilador(`Método '${nome}' requer argumento de texto.`);
             }
         };
+
+        const metodoTexto = METODOS_TEXTO.get(nome);
+        if (!metodoTexto) {
+            exigirSemArgumentos();
+            await this.emitirMembroNativoDeColecao(nome, objeto, tipoObjeto);
+            return tipoRetorno;
+        }
 
         switch (metodoTexto.canonico) {
             case 'concatenar':
@@ -84,16 +81,11 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 await objeto.aceitar(this as any);
                 await argumentos[0].aceitar(this as any);
                 if (argumentos[1]) {
-                    const localInicio = this.reservarLocalTemporario('inteiro');
-                    this.instrucoes.push('dup');
-                    this.emitirArmazenamentoVariavel(localInicio);
                     await argumentos[1].aceitar(this as any);
-                    this.emitirCarregamentoVariavel(localInicio);
-                    this.instrucoes.push('sub');
-                    this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
                 } else {
-                    this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32)');
+                    this.instrucoes.push('ldc.i4 2147483647');
                 }
+                this.emitirFatiaDeTexto();
                 break;
             case 'subtexto': {
                 if (argumentos.length !== 2) {
@@ -110,13 +102,8 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
 
                 await objeto.aceitar(this as any);
                 await argumentos[0].aceitar(this as any);
-                const localInicio = this.reservarLocalTemporario('inteiro');
-                this.instrucoes.push('dup');
-                this.emitirArmazenamentoVariavel(localInicio);
                 await argumentos[1].aceitar(this as any);
-                this.emitirCarregamentoVariavel(localInicio);
-                this.instrucoes.push('sub');
-                this.instrucoes.push('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
+                this.emitirFatiaDeTexto();
                 break;
             }
             case 'inverter':
@@ -159,7 +146,8 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
             }
             case 'tudoMaiusculo':
             case 'tudoMinusculo':
-                // Os argumentos são ignorados, sem checagem.
+                exigirSemArgumentos();
+
                 await objeto.aceitar(this as any);
                 this.instrucoes.push('dup');
                 this.instrucoes.push(
@@ -187,10 +175,12 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
                 if (argumentos[1]) {
                     await argumentos[1].aceitar(this as any);
-                    this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string, int32)');
                 } else {
-                    this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::IndexOf(string)');
+                    this.instrucoes.push('ldc.i4.0');
                 }
+                // Início limitado ao texto e busca ordinal, como o `indexOf` do JavaScript.
+                this.auxiliaresDeTexto.add('encontrar_em_texto');
+                this.instrucoes.push("call int32 'encontrar_em_texto'(string, string, int32)");
                 break;
             case 'substituir':
                 if (argumentos.length !== 2) {
@@ -203,7 +193,9 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 await objeto.aceitar(this as any);
                 await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
                 await this.emitirConstrutoParaTipoEsperado(argumentos[1], 'texto');
-                this.instrucoes.push('callvirt instance string [mscorlib]System.String::Replace(string, string)');
+                // Só a primeira ocorrência, como o `replace` do JavaScript no interpretador.
+                this.auxiliaresDeTexto.add('substituir_primeira');
+                this.instrucoes.push("call string 'substituir_primeira'(string, string, string)");
                 break;
             case 'divida':
                 if (argumentos.length < 1 || argumentos.length > 2) {
@@ -221,13 +213,16 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
 
                 await objeto.aceitar(this as any);
                 await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
-                this.instrucoes.push('callvirt instance char[] [mscorlib]System.String::ToCharArray()');
                 if (argumentos[1]) {
                     await argumentos[1].aceitar(this as any);
-                    this.instrucoes.push('callvirt instance string[] [mscorlib]System.String::Split(char[], int32)');
                 } else {
-                    this.instrucoes.push('callvirt instance string[] [mscorlib]System.String::Split(char[])');
+                    this.instrucoes.push('ldc.i4.0');
                 }
+                // Um vetor de textos dividido pelo separador inteiro, como o `split` do JavaScript.
+                this.auxiliaresDeTexto.add('dividir_texto');
+                this.instrucoes.push(
+                    `call ${this.mapearTipoCil('texto[]')} 'dividir_texto'(string, string, int32)`
+                );
                 break;
             case 'particao':
                 exigirUmArgumentoDeTexto();
@@ -235,44 +230,32 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 break;
         }
 
-        return metodoTexto.retorno;
+        return tipoRetorno;
     }
 
-    // `tamanho`, `chaves` e `valores`; qualquer outro nome não é método nativo.
-    private async emitirMetodoNativoDeColecao(nome: string, objeto: any, argumentos: any[], tipoObjeto: string): Promise<string> {
-        if (nome !== 'tamanho' && nome !== 'chaves' && nome !== 'valores') {
-            throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
-        }
-        if (argumentos.length !== 0) {
-            throw new ErroCompilador(`Método '${nome}' não aceita argumentos nesta fase do compilador.`);
-        }
+    // Com o texto, o início e o fim na pilha, deixa a fatia que o `slice` do JavaScript daria.
+    private emitirFatiaDeTexto(): void {
+        this.auxiliaresDeTexto.add('fatiar_texto');
+        this.instrucoes.push("call string 'fatiar_texto'(string, int32, int32)");
+    }
 
-        if (nome === 'tamanho') {
-            await objeto.aceitar(this as any);
-            this.emitirCarregamentoTamanhoColecao(tipoObjeto);
-            return 'inteiro';
-        }
-
-        if (nome === 'chaves') {
-            if (!tipoEhDicionario(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
-            }
-
-            await objeto.aceitar(this as any);
-            this.emitirConstrucaoListaDeChavesDicionario(tipoObjeto);
-            return mapearTipoColecaoChaves(tipoObjeto);
-        }
-
+    /**
+     * Emite `tamanho`, `chaves` ou `valores`, com ou sem parênteses, sobre um objeto cujo
+     * tipo já foi conferido (`resolverTipoMetodoNativo` ou `resolverTipoAcessoNativo`); ou,
+     * no erro de `pegue`, `mensagem` e `paraTexto()`, que dão a mensagem da exceção.
+     */
+    protected async emitirMembroNativoDeColecao(nome: string, objeto: any, tipoObjeto: string): Promise<void> {
         await objeto.aceitar(this as any);
-        if (tipoEhVetor(tipoObjeto)) {
-            return tipoObjeto;
-        }
-        if (tipoEhDicionario(tipoObjeto)) {
+        if (tipoObjeto === TIPO_EXCECAO) {
+            this.instrucoes.push('callvirt instance string [mscorlib]System.Exception::get_Message()');
+        } else if (nome === 'tamanho') {
+            this.emitirCarregamentoTamanhoColecao(tipoObjeto);
+        } else if (nome === 'chaves') {
+            this.emitirConstrucaoListaDeChavesDicionario(tipoObjeto);
+        } else if (tipoEhDicionario(tipoObjeto)) {
+            // `valores` de um vetor é o próprio vetor.
             this.emitirConstrucaoListaDeValoresDicionario(tipoObjeto);
-            return mapearTipoColecaoValores(tipoObjeto);
         }
-
-        throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
     }
 
     // `texto.particao(separador)`: o vetor `[antes, separador, depois]`, ou `[texto, "", ""]`
@@ -381,7 +364,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
 
                 await objeto.aceitar(this as any);
                 if (nome === 'adicionar') this.instrucoes.push('dup');
-                await this.emitirConstrutoParaTipoEsperado(argumentos[0], tipoElemento);
+                await this.emitirConstrutoExigindoValor(argumentos[0], tipoElemento);
                 this.instrucoes.push(
                     nome === 'adicionar'
                         ? `callvirt instance void ${tipoLista}::Add(!0)`

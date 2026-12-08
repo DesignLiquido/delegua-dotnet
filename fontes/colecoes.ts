@@ -12,6 +12,7 @@ import {
     obterTiposDicionario,
     tipoEhDicionario,
     tipoEhTexto,
+    tipoGuardaNuloEmPresenca,
     tipoEhTupla,
     tipoEhVetor,
 } from './tipos';
@@ -158,6 +159,35 @@ export abstract class CompiladorColecoes extends CompiladorInferencia {
             if (tipoEhDicionario(tipoEntidade)) {
                 return this.emitirBuscaDicionario(expressao, tipoEntidade);
             }
+        }
+    }
+
+    // Leitura opcional (`ehLeituraOpcional`) de um valor `inteiro`, `numero` ou `logico`.
+    protected ehLeituraOpcionalPrimitiva(construto: any): boolean {
+        return this.ehLeituraOpcional(construto) && tipoGuardaNuloEmPresenca(this.resolverTipoConstruto(construto));
+    }
+
+    /**
+     * Como `emitirConstrutoParaTipoEsperado`, para um lugar que não guarda a ausência de um
+     * valor primitivo (argumento, retorno, propriedade, elemento de coleção, ramo de
+     * ternário). Uma leitura opcional primitiva (variável com presença ou chave de
+     * dicionário) que esteja nula lança em execução o erro de `erroNuloPrimitivo`, em vez
+     * de entregar zero ou falso. As demais leituras emitem o mesmo CIL de antes.
+     */
+    protected async emitirConstrutoExigindoValor(construto: any, tipoEsperado: string): Promise<void> {
+        if (!this.ehLeituraOpcionalPrimitiva(construto)) {
+            await this.emitirConstrutoParaTipoEsperado(construto, tipoEsperado);
+            return;
+        }
+
+        // A presença fica na pilha; o auxiliar a consome e lança se estiver desligada.
+        const tipo = this.resolverTipoConstruto(construto);
+        const valor = await this.emitirLeituraOpcional(construto);
+        this.usaExigenciaPresenca = true;
+        this.instrucoes.push(instrucaoCarregarTexto(tipo), "call void 'exigir_presenca'(bool, string)");
+        this.emitirCarregamentoVariavel(valor);
+        if (tipoEsperado === 'numero' && tipo === 'inteiro') {
+            this.instrucoes.push('conv.r8');
         }
     }
 

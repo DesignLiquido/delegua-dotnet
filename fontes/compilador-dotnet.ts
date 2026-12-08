@@ -28,12 +28,16 @@ import { ErroCompilador } from './erros/erro-compilador';
 import { TEXTO_OU_NULO_CIL } from './escrita';
 import { CompiladorExpressoes } from './expressoes';
 import { NORMALIZAR_INDICE_CIL } from './indice-cil';
+import { EXIGIR_PRESENCA_CIL } from './inferencia-tipos';
 import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
+import { AUXILIARES_DE_TEXTO_CIL } from './texto-cil';
 import {
+    BlocoProtegido,
     CampoClasseCompilado,
     ClasseCompilada,
     MetodoClasseCompilado,
     ParametroCompilado,
+    TIPO_EXCECAO,
     VariavelLocal,
     instrucaoValorPadrao,
     normalizarTipo,
@@ -120,15 +124,20 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.proximoIndiceLocal = 0;
         this.proximoRotulo = 0;
         this.pilhaRotulosLoop = [];
+        this.blocosProtegidos = [];
+        this.retornoProtegido = null;
         this.funcoes = new Map();
         this.classes = new Map();
+        this.nomesDeClasses = new Set();
         this.metodosCompilados = [];
         this.classesCompiladas = [];
         this.usaOrdenacaoChaves = false;
         this.metodosTextoDeColecao = new Map();
         this.usaTextoJson = false;
         this.usaTextoOuNulo = false;
+        this.usaExigenciaPresenca = false;
         this.usaNormalizacaoIndice = false;
+        this.auxiliaresDeTexto = new Set();
         this.funcaoAtual = null;
         this.classeAtual = null;
         this.metodoClasseAtual = null;
@@ -141,6 +150,12 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         const declaracoes = await this.analisarCodigo(codigo);
 
         for (const declaracao of declaracoes) {
+            if (declaracao instanceof Classe) {
+                this.nomesDeClasses.add(declaracao.simbolo.lexema);
+            }
+        }
+
+        for (const declaracao of declaracoes) {
             try {
                 if (declaracao instanceof Classe) {
                     this.registrarClasse(declaracao);
@@ -149,6 +164,15 @@ export class CompiladorDotnet extends CompiladorExpressoes {
                 if (declaracao instanceof FuncaoDeclaracao) {
                     this.registrarAssinaturaFuncao(declaracao);
                 }
+            } catch (erro) {
+                throw anotarLinha(erro, declaracao);
+            }
+        }
+
+        for (const declaracao of declaracoes) {
+            if (!(declaracao instanceof Classe)) continue;
+            try {
+                this.verificarHerancaSemCiclo(declaracao.simbolo.lexema);
             } catch (erro) {
                 throw anotarLinha(erro, declaracao);
             }
@@ -251,7 +275,9 @@ export class CompiladorDotnet extends CompiladorExpressoes {
 ${metodo.corpo}`).join('') +
             (this.usaTextoJson ? this.montarMetodoTextoJson() : '') +
             (this.usaTextoOuNulo ? TEXTO_OU_NULO_CIL : '') +
-            (this.usaNormalizacaoIndice ? NORMALIZAR_INDICE_CIL : '')
+            (this.usaExigenciaPresenca ? EXIGIR_PRESENCA_CIL : '') +
+            (this.usaNormalizacaoIndice ? NORMALIZAR_INDICE_CIL : '') +
+            [...this.auxiliaresDeTexto].map((nome) => AUXILIARES_DE_TEXTO_CIL[nome]).join('')
         );
     }
 
@@ -454,10 +480,12 @@ ${metodo.corpo}`).join('') +
                 };
             });
 
+            // O construtor do usuário vira o método de instância `'construtor'`, chamado
+            // depois do `.ctor()` (ver `visitarDeclaracaoClasse`).
             const tipoRetornoDelegua = this.extrairTipoRetornoMetodoClasse(metodo);
             metodos.set(nomeMetodoOriginal, {
                 nome: nomeMetodoOriginal,
-                nomeCil: nomeMetodoOriginal === 'construtor' ? '.ctor' : nomeMetodoOriginal,
+                nomeCil: nomeMetodoOriginal === 'construtor' ? "'construtor'" : nomeMetodoOriginal,
                 tipoRetornoDelegua,
                 tipoRetornoCil: this.mapearTipoCil(tipoRetornoDelegua),
                 parametros,
@@ -465,23 +493,9 @@ ${metodo.corpo}`).join('') +
             });
         }
 
-        if (!metodos.has('construtor')) {
-            metodos.set('construtor', {
-                nome: 'construtor',
-                nomeCil: '.ctor',
-                tipoRetornoDelegua: 'vazio',
-                tipoRetornoCil: this.mapearTipoCil('vazio'),
-                parametros: [],
-                eConstrutor: true,
-                sintetico: true,
-            });
-        }
-
+        // Herança cíclica, inclusive de si mesma, é recusada depois do registro de todas as
+        // classes (`verificarHerancaSemCiclo`).
         const superClasseNome = declaracao.superClasses?.[0]?.simbolo?.lexema || declaracao.superClasses?.[0]?.lexema || null;
-        if (superClasseNome === nome) {
-            throw new ErroCompilador(`Classe '${nome}' não pode herdar de si mesma.`);
-        }
-
         this.classes.set(nome, {
             nome,
             superClasseNome,
@@ -677,7 +691,9 @@ ${metodo.corpo}`).join('') +
 
     /**
      * Marca os nomes das variáveis que recebem `nulo` numa declaração ou atribuição, seja
-     * o literal, seja outra variável marcada (`x = y`). As variáveis `inteiro`, `numero` e
+     * o literal, seja outra variável marcada (`x = y`). Uma declaração sem valor
+     * (`var n: inteiro`) também conta: como no interpretador, a variável começa nula. As
+     * variáveis `inteiro`, `numero` e
      * `logico` com esses nomes ganham um local (ou campo) de presença: na declaração, ou no
      * início da função ou método, para parâmetros. A marcação é por nome, em todo o
      * programa: uma variável homônima em outro escopo também ganha a presença, sem efeito
@@ -691,6 +707,8 @@ ${metodo.corpo}`).join('') +
             visitados.add(no);
             if ((no instanceof Var || no instanceof Const) && no.inicializador) {
                 atribuicoes.push({ nome: no.simbolo.lexema, valor: no.inicializador });
+            } else if (no instanceof Var || no instanceof Const) {
+                this.nomesQueRecebemNulo.add(no.simbolo.lexema);
             }
             if (no instanceof Atribuir && no.alvo instanceof Variavel && !no.indice) {
                 atribuicoes.push({ nome: no.alvo.simbolo.lexema, valor: no.valor });
@@ -839,9 +857,13 @@ ${metodo.corpo}`).join('') +
         }
     }
 
-    // O `.locals init` zera o local, e o campo estático também começa zerado:
-    // a variável começa com o valor padrão do tipo no .NET. A redeclaração de uma
-    // global reaproveita o campo, que então é zerado aqui.
+    /**
+     * `var n: inteiro` sem valor: como no interpretador, a variável começa nula, a cada vez
+     * que a declaração executa (num laço, a cada volta; numa redeclaração de topo, no campo
+     * compartilhado). Tipos de referência recebem `null`; `inteiro`, `numero` e `logico`
+     * recebem o valor padrão, com a presença desligada (`marcarVariaveisQueRecebemNulo`
+     * marca o nome, e a declaração cria a presença).
+     */
     private declararVariavelSemValor(declaracao: Var | Const): void {
         const nome = declaracao.simbolo.lexema;
         const tipoDelegua = declaracao.tipoExplicito ? normalizarTipo(declaracao.tipo) : 'qualquer';
@@ -852,15 +874,22 @@ ${metodo.corpo}`).join('') +
             );
         }
 
-        const redeclarada = this.declaracoesGlobais.has(declaracao) && this.globalRedeclarada(declaracao, tipoDelegua);
+        const global = this.declaracoesGlobais.has(declaracao);
+        const anterior = global ? this.globalRedeclarada(declaracao, tipoDelegua) : undefined;
+        let presenca: VariavelLocal | undefined;
+        if (tipoGuardaNuloEmPresenca(tipoDelegua)) {
+            presenca =
+                anterior?.presenca ??
+                (global ? this.criarCampoGlobal(`${nome}_presente`, 'logico') : this.reservarLocalTemporario('logico'));
+        }
+
         const variavel = this.declararVariavel(declaracao, tipoDelegua);
-        if (redeclarada) {
-            this.instrucoes.push(instrucaoValorPadrao(variavel.tipoCil));
-            this.emitirArmazenamentoVariavel(variavel);
-            if (variavel.presenca) {
-                this.instrucoes.push('ldc.i4.1');
-                this.emitirArmazenamentoVariavel(variavel.presenca);
-            }
+        this.instrucoes.push(instrucaoValorPadrao(variavel.tipoCil));
+        this.emitirArmazenamentoVariavel(variavel);
+        if (presenca) {
+            variavel.presenca = presenca;
+            this.instrucoes.push('ldc.i4.0');
+            this.emitirArmazenamentoVariavel(presenca);
         }
     }
 
@@ -880,11 +909,13 @@ ${metodo.corpo}`).join('') +
      * Compila declarações num escopo próprio, como o interpretador faz com blocos, casos
      * de `escolha` e os blocos de `tente`. Uma `var` interna sombreia a externa até o fim
      * do escopo; atribuições a variáveis externas continuam usando o local de fora.
+     * `iniciarEscopo` roda já dentro do escopo novo, antes das declarações.
      */
-    private async emitirDeclaracoesEmNovoEscopo(declaracoes: Declaracao[]): Promise<void> {
+    private async emitirDeclaracoesEmNovoEscopo(declaracoes: Declaracao[], iniciarEscopo?: () => void): Promise<void> {
         const escopoAnterior = this.variaveis;
         this.variaveis = new Map(escopoAnterior);
         try {
+            iniciarEscopo?.();
             for (const item of declaracoes) {
                 await item.aceitar(this as any);
             }
@@ -1025,6 +1056,8 @@ ${metodo.corpo}`).join('') +
         this.locaisTemporarios = [];
         this.proximoIndiceLocal = 0;
         this.pilhaRotulosLoop = [];
+        this.blocosProtegidos = [];
+        this.retornoProtegido = null;
         this.funcaoAtual = null;
         this.metodoClasseAtual = metodoClasse;
 
@@ -1040,27 +1073,6 @@ ${metodo.corpo}`).join('') +
             }
             this.criarPresencaDeParametros(metodoClasse.parametros);
 
-            if (metodoClasse.eConstrutor) {
-                this.instrucoes.push('ldarg 0');
-                if (this.classeAtual.superClasseNome) {
-                    const construtorBase = this.classes.get(this.classeAtual.superClasseNome)?.metodos.get('construtor');
-                    if (!construtorBase) {
-                        throw new ErroCompilador(`Classe base '${this.classeAtual.superClasseNome}' não possui construtor acessível.`);
-                    }
-
-                    if (construtorBase.parametros.length !== 0) {
-                        throw new ErroCompilador(
-                            `Construtor da classe base '${this.classeAtual.superClasseNome}' deve ser sem parâmetros para herança nesta fase do compilador.`
-                        );
-                    }
-
-                    this.instrucoes.push(`call instance void class ${this.classeAtual.superClasseNome}::.ctor()`);
-                } else {
-                    this.instrucoes.push('call instance void [mscorlib]System.Object::.ctor()');
-                }
-                this.instrucoes.push(...this.instrucoesIniciarCamposTexto(this.classeAtual));
-            }
-
             for (const item of declaracaoMetodo.funcao.corpo) {
                 await item.aceitar(this as any);
             }
@@ -1072,13 +1084,11 @@ ${metodo.corpo}`).join('') +
                 ? `    .locals init (${locaisOrdenados.map((local) => `${local.tipoCil} V_${local.indice}`).join(', ')})\n`
                 : '';
             const corpo = this.instrucoes.map((instrucao) => `    ${instrucao}`).join('\n');
-            const cabecalhoMetodo = metodoClasse.eConstrutor
-                ? `.method public hidebysig specialname rtspecialname instance void ${metodoClasse.nomeCil}(${metodoClasse.parametros
-                      .map((parametro) => `${parametro.tipoCil} ${parametro.nome}`)
-                      .join(', ')}) cil managed`
-                : `.method public hidebysig ${modificadoresVirtuais} instance ${metodoClasse.tipoRetornoCil} ${metodoClasse.nomeCil}(${metodoClasse.parametros
-                      .map((parametro) => `${parametro.tipoCil} ${parametro.nome}`)
-                      .join(', ')}) cil managed`;
+            // O construtor não é virtual: `super(...)` e a criação do objeto o chamam com `call`.
+            const modificadores = metodoClasse.eConstrutor ? '' : `${modificadoresVirtuais} `;
+            const cabecalhoMetodo = `.method public hidebysig ${modificadores}instance ${metodoClasse.tipoRetornoCil} ${metodoClasse.nomeCil}(${metodoClasse.parametros
+                .map((parametro) => `${parametro.tipoCil} ${parametro.nome}`)
+                .join(', ')}) cil managed`;
 
             return (
                 `${cabecalhoMetodo}\n` +
@@ -1115,37 +1125,25 @@ ${metodo.corpo}`).join('') +
                 return 0;
             });
 
-            const metodosCompilados: string[] = [];
-            const possuiConstrutorDeclarado = declaracao.metodos.some((metodo) => metodo.simbolo.lexema === 'construtor');
-            if (!possuiConstrutorDeclarado) {
-                if (classe.superClasseNome) {
-                    const construtorBase = this.classes.get(classe.superClasseNome)?.metodos.get('construtor');
-                    if (!construtorBase) {
-                        throw new ErroCompilador(`Classe base '${classe.superClasseNome}' não possui construtor acessível.`);
-                    }
-
-                    if (construtorBase.parametros.length !== 0) {
-                        throw new ErroCompilador(
-                            `Construtor da classe base '${classe.superClasseNome}' deve ser sem parâmetros para herança nesta fase do compilador.`
-                        );
-                    }
-                }
-
-                const chamadaBase = classe.superClasseNome
-                    ? `call instance void class ${classe.superClasseNome}::.ctor()`
-                    : 'call instance void [mscorlib]System.Object::.ctor()';
-
-                metodosCompilados.push(
-                    `.method public hidebysig specialname rtspecialname instance void .ctor() cil managed\n` +
-                        `  {\n` +
-                        `    .maxstack 8\n` +
-                        `    ldarg 0\n` +
-                        `    ${chamadaBase}\n` +
-                        this.instrucoesIniciarCamposTexto(classe).map((instrucao) => `    ${instrucao}\n`).join('') +
-                        `    ret\n` +
-                        `  }`
-                );
-            }
+            // Toda classe tem um `.ctor()` sem parâmetros, que só chama o da base e dá às
+            // propriedades de texto o valor inicial. O construtor do usuário é o método
+            // `'construtor'`, que a criação do objeto chama depois do `.ctor()` (ver
+            // `emitirChamadaConstrutor`). Assim, como no interpretador, o construtor da base
+            // só executa por `super(...)`, em qualquer ponto e quantas vezes for chamado, e
+            // a classe sem construtor usa o da base mais próxima que tiver um.
+            const chamadaBase = classe.superClasseNome
+                ? `call instance void class ${classe.superClasseNome}::.ctor()`
+                : 'call instance void [mscorlib]System.Object::.ctor()';
+            const metodosCompilados: string[] = [
+                `.method public hidebysig specialname rtspecialname instance void .ctor() cil managed\n` +
+                    `  {\n` +
+                    `    .maxstack 8\n` +
+                    `    ldarg 0\n` +
+                    `    ${chamadaBase}\n` +
+                    this.instrucoesIniciarCamposTexto(classe).map((instrucao) => `    ${instrucao}\n`).join('') +
+                    `    ret\n` +
+                    `  }`,
+            ];
 
             for (const metodo of metodosOrdenados) {
                 metodosCompilados.push(await this.compilarMetodoClasse(metodo));
@@ -1188,6 +1186,8 @@ ${metodo.corpo}`).join('') +
         this.locaisTemporarios = [];
         this.proximoIndiceLocal = 0;
         this.pilhaRotulosLoop = [];
+        this.blocosProtegidos = [];
+        this.retornoProtegido = null;
         this.funcaoAtual = funcao;
 
         try {
@@ -1236,7 +1236,7 @@ ${metodo.corpo}`).join('') +
         this.emitirRotulo(rotuloInicio);
         await this.emitirSaltoCondicional(declaracao.condicao, rotuloFim, false);
 
-        this.pilhaRotulosLoop.push({ continua: rotuloInicio, sustar: rotuloFim });
+        this.empilharRotulosLoop(rotuloInicio, rotuloFim);
         try {
             await declaracao.corpo.aceitar(this as any);
         } finally {
@@ -1317,7 +1317,7 @@ ${metodo.corpo}`).join('') +
             this.emitirArmazenamentoVariavel(variavel.presenca);
         }
 
-        this.pilhaRotulosLoop.push({ continua: rotuloProximo, sustar: rotuloFim });
+        this.empilharRotulosLoop(rotuloProximo, rotuloFim);
         try {
             await declaracao.corpo.aceitar(this as any);
         } finally {
@@ -1340,7 +1340,7 @@ ${metodo.corpo}`).join('') +
         const rotuloFim = this.gerarRotulo();
 
         this.emitirRotulo(rotuloInicio);
-        this.pilhaRotulosLoop.push({ continua: rotuloCondicao, sustar: rotuloFim });
+        this.empilharRotulosLoop(rotuloCondicao, rotuloFim);
         try {
             await declaracao.caminhoFazer.aceitar(this as any);
         } finally {
@@ -1352,58 +1352,126 @@ ${metodo.corpo}`).join('') +
         this.emitirRotulo(rotuloFim);
     }
 
+    /**
+     * `tente`, com `pegue`, `senão` e `finalmente`. No CIL, um bloco protegido tem catch ou
+     * finally, não os dois: com ambos, o try/catch fica dentro de um try/finally externo.
+     * Como no interpretador, o `senão` roda depois do `tente` só quando ele termina sem
+     * exceção (um `retorna`, `sustar` ou `continua` no `tente` salta por cima dele), antes do
+     * `finalmente` e fora do alcance dos `pegue`: uma exceção no `senão` passa pelo
+     * `finalmente` e segue adiante. Por isso ele fica depois do try/catch, ainda dentro do
+     * try/finally; sem `pegue`, logo depois do corpo do `tente`.
+     */
     async visitarDeclaracaoTente(declaracao: any): Promise<any> {
-        if (declaracao.caminhoSenao) {
-            throw new ErroCompilador("Bloco 'senão' em 'tente' ainda não é suportado neste compilador.");
-        }
-
-        if ((!declaracao.caminhoPegue || declaracao.caminhoPegue.length === 0) && !declaracao.caminhoFinalmente) {
-            throw new ErroCompilador("'tente' requer ao menos um bloco 'pegue' ou 'finalmente'.");
+        const blocosPegue = declaracao.caminhoPegue || [];
+        const caminhoSenao: Declaracao[] | null = declaracao.caminhoSenao;
+        const caminhoFinalmente: Declaracao[] | null = declaracao.caminhoFinalmente;
+        if (blocosPegue.length === 0 && !caminhoFinalmente && !caminhoSenao) {
+            throw new ErroCompilador("'tente' requer ao menos um bloco 'pegue', 'senão' ou 'finalmente'.");
         }
 
         const rotuloFim = this.gerarRotulo();
-        const blocosPegue = declaracao.caminhoPegue || [];
-        // No CIL, um bloco protegido tem catch ou finally, não os dois. Com ambos,
-        // o try/catch fica dentro de um try/finally externo.
-        const envolverEmFinally = blocosPegue.length > 0 && Boolean(declaracao.caminhoFinalmente);
-        if (envolverEmFinally) {
+        // Sem `finalmente`, o `tente` sem `pegue` e o `senão` ficam fora de bloco protegido.
+        const emitirBloco = (declaracoes: Declaracao[]) =>
+            caminhoFinalmente
+                ? this.emitirBlocoProtegido('tente', declaracoes)
+                : this.emitirDeclaracoesEmNovoEscopo(declaracoes);
+        if (caminhoFinalmente) {
             this.instrucoes.push('.try');
             this.instrucoes.push('{');
         }
 
-        this.instrucoes.push('.try');
-        this.instrucoes.push('{');
-        await this.emitirDeclaracoesEmNovoEscopo(declaracao.caminhoTente || []);
-        this.instrucoes.push(`leave ${rotuloFim}`);
-        this.instrucoes.push('}');
-
-        for (const blocoPegue of blocosPegue) {
-            if (blocoPegue.parametro || blocoPegue.tipoExcecao) {
-                throw new ErroCompilador("Blocos 'pegue' tipados ou com parâmetro ainda não são suportados neste compilador.");
-            }
-
-            this.instrucoes.push('catch [mscorlib]System.Exception');
-            this.instrucoes.push('{');
-            this.instrucoes.push('pop');
-            await this.emitirDeclaracoesEmNovoEscopo(blocoPegue.corpo || []);
-            this.instrucoes.push(`leave ${rotuloFim}`);
-            this.instrucoes.push('}');
+        if (blocosPegue.length === 0) {
+            await emitirBloco(declaracao.caminhoTente || []);
+        } else {
+            await this.emitirTenteComPegue(declaracao.caminhoTente || [], blocosPegue, rotuloFim, Boolean(caminhoSenao));
         }
 
-        if (envolverEmFinally) {
-            this.instrucoes.push(`leave ${rotuloFim}`);
-            this.instrucoes.push('}');
+        if (caminhoSenao) {
+            await emitirBloco(caminhoSenao);
         }
 
-        if (declaracao.caminhoFinalmente) {
+        if (caminhoFinalmente) {
+            this.instrucoes.push(`leave ${rotuloFim}`);
+            this.instrucoes.push('}');
             this.instrucoes.push('finally');
             this.instrucoes.push('{');
-            await this.emitirDeclaracoesEmNovoEscopo(declaracao.caminhoFinalmente);
+            await this.emitirBlocoProtegido('finalmente', caminhoFinalmente);
             this.instrucoes.push('endfinally');
             this.instrucoes.push('}');
         }
 
         this.emitirRotulo(rotuloFim);
+    }
+
+    /**
+     * O try/catch do corpo do `tente` e dos `pegue`. Os `pegue` saem para `rotuloFim`; o
+     * corpo, com `senão`, para o rótulo logo depois do try/catch, onde ele começa.
+     */
+    private async emitirTenteComPegue(caminhoTente: Declaracao[], blocosPegue: any[], rotuloFim: string, comSenao: boolean): Promise<void> {
+        const rotuloSenao = comSenao ? this.gerarRotulo() : rotuloFim;
+        this.instrucoes.push('.try');
+        this.instrucoes.push('{');
+        await this.emitirBlocoProtegido('tente', caminhoTente);
+        this.instrucoes.push(`leave ${rotuloSenao}`);
+        this.instrucoes.push('}');
+
+        for (const blocoPegue of blocosPegue) {
+            if (blocoPegue.tipoExcecao) {
+                throw new ErroCompilador(
+                    "Blocos 'pegue' tipados ainda não são suportados neste compilador.",
+                    blocoPegue.tipoExcecao.linha
+                );
+            }
+
+            // `pegue erro { }`: a exceção capturada fica numa variável do escopo do bloco, com
+            // o tipo `Excecao` do interpretador. Sem parâmetro, é descartada.
+            const nomeErro: string | undefined = blocoPegue.parametro?.lexema;
+            if (nomeErro && this.classes.has(TIPO_EXCECAO)) {
+                throw new ErroCompilador(
+                    `O erro de 'pegue' tem o tipo '${TIPO_EXCECAO}', que a classe '${TIPO_EXCECAO}' do programa esconde; ` +
+                        'isso ainda não é suportado neste compilador.',
+                    blocoPegue.parametro.linha
+                );
+            }
+
+            this.instrucoes.push('catch [mscorlib]System.Exception');
+            this.instrucoes.push('{');
+            if (!nomeErro) {
+                this.instrucoes.push('pop');
+            }
+            await this.emitirBlocoProtegido('tente', blocoPegue.corpo || [], nomeErro);
+            this.instrucoes.push(`leave ${rotuloFim}`);
+            this.instrucoes.push('}');
+        }
+
+        if (comSenao) {
+            this.emitirRotulo(rotuloSenao);
+        }
+    }
+
+    /**
+     * Emite um bloco de `tente`, `pegue` ou `finalmente`, para que `retorna`, `sustar` e
+     * `continua` dentro dele saibam que estão num bloco protegido (ver `emitirRetorno`).
+     * Com `nomeErro`, a exceção no topo da pilha (a entrada de um `catch`) vai para uma
+     * variável desse nome, declarada no escopo do bloco.
+     */
+    private async emitirBlocoProtegido(tipo: BlocoProtegido, declaracoes: Declaracao[], nomeErro?: string): Promise<void> {
+        this.blocosProtegidos.push(tipo);
+        try {
+            await this.emitirDeclaracoesEmNovoEscopo(declaracoes, () => {
+                if (!nomeErro) return;
+                const erro: VariavelLocal = {
+                    indice: this.proximoIndiceLocal++,
+                    tipoCil: this.mapearTipoCil(TIPO_EXCECAO),
+                    tipoDelegua: TIPO_EXCECAO,
+                    armazenamento: 'local',
+                };
+                this.declararLocal(nomeErro, erro);
+                this.emitirArmazenamentoVariavel(erro);
+            });
+        } finally {
+            this.blocosProtegidos.pop();
+        }
     }
 
     async visitarDeclaracaoPara(declaracao: Para): Promise<any> {
@@ -1425,7 +1493,7 @@ ${metodo.corpo}`).join('') +
             await this.emitirSaltoCondicional(declaracao.condicao, rotuloFim, false);
         }
 
-        this.pilhaRotulosLoop.push({ continua: rotuloIncremento, sustar: rotuloFim });
+        this.empilharRotulosLoop(rotuloIncremento, rotuloFim);
         try {
             await declaracao.corpo.aceitar(this as any);
         } finally {
@@ -1443,11 +1511,11 @@ ${metodo.corpo}`).join('') +
     }
 
     async visitarExpressaoContinua(): Promise<any> {
-        this.instrucoes.push(`br ${this.rotuloLoopAtual().continua}`);
+        this.emitirSaltoDeLaco('continua');
     }
 
     async visitarExpressaoSustar(): Promise<any> {
-        this.instrucoes.push(`br ${this.rotuloLoopAtual().sustar}`);
+        this.emitirSaltoDeLaco('sustar');
     }
 
     async visitarExpressaoRetornar(declaracao: Retorna): Promise<any> {
@@ -1465,7 +1533,7 @@ ${metodo.corpo}`).join('') +
                 throw new ErroCompilador(`'${escopoRetorno.nome}' não deve retornar valor.`);
             }
 
-            this.instrucoes.push('ret');
+            this.emitirRetorno('vazio');
             return;
         }
 
@@ -1483,9 +1551,9 @@ ${metodo.corpo}`).join('') +
             );
         }
 
-        await this.emitirConstrutoParaTipoEsperado(declaracao.valor, escopoRetorno.tipoRetornoDelegua);
+        await this.emitirConstrutoExigindoValor(declaracao.valor, escopoRetorno.tipoRetornoDelegua);
 
-        this.instrucoes.push('ret');
+        this.emitirRetorno(escopoRetorno.tipoRetornoDelegua);
     }
 
     async visitarExpressaoFalhar(expressao: Falhar | any): Promise<any> {
