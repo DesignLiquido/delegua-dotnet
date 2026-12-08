@@ -4,14 +4,10 @@ import { ErroCompilador } from './erros/erro-compilador';
 import { CompiladorEscrita } from './escrita';
 import { CONVERSOES, METODOS_TEXTO } from './inferencia-tipos';
 import {
-    mapearTipoColecaoChaves,
-    mapearTipoColecaoValores,
     obterTipoElementoVetor,
     tipoEhDicionario,
     tipoEhNumerico,
     tipoEhPrimitivoSuportado,
-    tipoEhTexto,
-    tipoEhVetor,
 } from './tipos';
 
 // Estilos de `Double.Parse` aceitos nas conversões de texto: sinal à esquerda e ponto
@@ -31,16 +27,9 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
      * tipo que `resolverTipoMetodoNativo`.
      */
     protected async emitirMetodoNativo(nome: string, objeto: any, expressao: Chamada, tipoObjeto: string): Promise<string> {
+        // O tipo do objeto é conferido pela mesma regra da inferência, com as mesmas mensagens.
+        const tipoRetorno = this.resolverTipoMetodoNativo(nome, tipoObjeto);
         const argumentos = expressao.argumentos;
-        const metodoTexto = METODOS_TEXTO.get(nome);
-        if (!metodoTexto) {
-            return this.emitirMetodoNativoDeColecao(nome, objeto, argumentos, tipoObjeto);
-        }
-
-        if (!tipoEhTexto(tipoObjeto)) {
-            throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
-        }
-
         const exigirSemArgumentos = () => {
             if (argumentos.length !== 0) {
                 throw new ErroCompilador(`Método '${nome}' não aceita argumentos nesta fase do compilador.`);
@@ -54,6 +43,13 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 throw new ErroCompilador(`Método '${nome}' requer argumento de texto.`);
             }
         };
+
+        const metodoTexto = METODOS_TEXTO.get(nome);
+        if (!metodoTexto) {
+            exigirSemArgumentos();
+            await this.emitirMembroNativoDeColecao(nome, objeto, tipoObjeto);
+            return tipoRetorno;
+        }
 
         switch (metodoTexto.canonico) {
             case 'concatenar':
@@ -236,44 +232,23 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 break;
         }
 
-        return metodoTexto.retorno;
+        return tipoRetorno;
     }
 
-    // `tamanho`, `chaves` e `valores`; qualquer outro nome não é método nativo.
-    private async emitirMetodoNativoDeColecao(nome: string, objeto: any, argumentos: any[], tipoObjeto: string): Promise<string> {
-        if (nome !== 'tamanho' && nome !== 'chaves' && nome !== 'valores') {
-            throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
-        }
-        if (argumentos.length !== 0) {
-            throw new ErroCompilador(`Método '${nome}' não aceita argumentos nesta fase do compilador.`);
-        }
-
-        if (nome === 'tamanho') {
-            await objeto.aceitar(this as any);
-            this.emitirCarregamentoTamanhoColecao(tipoObjeto);
-            return 'inteiro';
-        }
-
-        if (nome === 'chaves') {
-            if (!tipoEhDicionario(tipoObjeto)) {
-                throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
-            }
-
-            await objeto.aceitar(this as any);
-            this.emitirConstrucaoListaDeChavesDicionario(tipoObjeto);
-            return mapearTipoColecaoChaves(tipoObjeto);
-        }
-
+    /**
+     * Emite `tamanho`, `chaves` ou `valores`, com ou sem parênteses, sobre um objeto cujo
+     * tipo já foi conferido (`resolverTipoMetodoNativo` ou `resolverTipoAcessoNativo`).
+     */
+    protected async emitirMembroNativoDeColecao(nome: string, objeto: any, tipoObjeto: string): Promise<void> {
         await objeto.aceitar(this as any);
-        if (tipoEhVetor(tipoObjeto)) {
-            return tipoObjeto;
-        }
-        if (tipoEhDicionario(tipoObjeto)) {
+        if (nome === 'tamanho') {
+            this.emitirCarregamentoTamanhoColecao(tipoObjeto);
+        } else if (nome === 'chaves') {
+            this.emitirConstrucaoListaDeChavesDicionario(tipoObjeto);
+        } else if (tipoEhDicionario(tipoObjeto)) {
+            // `valores` de um vetor é o próprio vetor.
             this.emitirConstrucaoListaDeValoresDicionario(tipoObjeto);
-            return mapearTipoColecaoValores(tipoObjeto);
         }
-
-        throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
     }
 
     // `texto.particao(separador)`: o vetor `[antes, separador, depois]`, ou `[texto, "", ""]`

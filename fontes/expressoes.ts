@@ -32,8 +32,6 @@ import {
     formatarDouble,
     instrucaoCarregarTexto,
     instrucaoValorPadrao,
-    mapearTipoColecaoChaves,
-    mapearTipoColecaoValores,
     obterTipoElementoTupla,
     obterTipoElementoVetor,
     obterTiposDicionario,
@@ -442,7 +440,6 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
         if (tipoEhTupla(tipoEntidade)) {
             const tipoElemento = obterTipoElementoTupla(tipoEntidade);
-            const tipoElementoCil = this.mapearTipoElementoCil(tipoElemento);
             const tipoIndice = this.resolverTipoConstruto(expressao.indice);
             if (!tipoEhNumerico(tipoIndice)) {
                 throw new ErroCompilador('Índice de tupla deve ser numérico.');
@@ -1228,38 +1225,10 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             return localizacaoCampo.campo.tipoDelegua;
         }
 
-        if (
-            expressao.simbolo.lexema === 'tamanho' &&
-            (tipoEhTexto(tipoObjeto) || tipoEhVetor(tipoObjeto) || tipoEhDicionario(tipoObjeto) || tipoEhTupla(tipoObjeto))
-        ) {
-            await expressao.objeto.aceitar(this as any);
-            this.emitirCarregamentoTamanhoColecao(tipoObjeto);
-            return 'inteiro';
-        }
-
-        if (expressao.simbolo.lexema === 'chaves') {
-            await expressao.objeto.aceitar(this as any);
-            if (!tipoEhDicionario(tipoObjeto)) {
-                throw new ErroCompilador(`Acesso '${expressao.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-            }
-
-            this.emitirConstrucaoListaDeChavesDicionario(tipoObjeto);
-            return mapearTipoColecaoChaves(tipoObjeto);
-        }
-
-        if (expressao.simbolo.lexema === 'valores') {
-            await expressao.objeto.aceitar(this as any);
-            if (tipoEhVetor(tipoObjeto)) {
-                return tipoObjeto;
-            }
-            if (tipoEhDicionario(tipoObjeto)) {
-                this.emitirConstrucaoListaDeValoresDicionario(tipoObjeto);
-                return mapearTipoColecaoValores(tipoObjeto);
-            }
-            throw new ErroCompilador(`Acesso '${expressao.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
-        }
-
-        throw new ErroCompilador(`Acesso '${expressao.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
+        // `tamanho`, `chaves` e `valores` sem parênteses, pela mesma regra da inferência.
+        const tipo = this.resolverTipoAcessoNativo(expressao.simbolo.lexema, tipoObjeto);
+        await this.emitirMembroNativoDeColecao(expressao.simbolo.lexema, expressao.objeto, tipoObjeto);
+        return tipo;
     }
 
     async visitarExpressaoIsto(): Promise<string> {

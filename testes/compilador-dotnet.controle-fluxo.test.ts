@@ -975,6 +975,40 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         await expect(new CompiladorDotnet().compilar([...inicio, `escreva(${chamada})`])).rejects.toMatchObject(erro);
     });
 
+    it.each([
+        ['s.tamanho()', "Método 'tamanho' não implementado para 'inteiro'."],
+        ['f().tamanho()', "Método 'tamanho' não implementado para 'inteiro'."],
+        ['s.chaves()', "Método 'chaves' não implementado para 'inteiro'."],
+        ['v.chaves()', "Método 'chaves' não implementado para 'inteiro[]'."],
+        ['f().chaves()', "Método 'chaves' não implementado para 'inteiro'."],
+        ['x.valores()', "Método 'valores' não implementado para 'texto'."],
+        ['f().valores()', "Método 'valores' não implementado para 'inteiro'."],
+        ['s.tamanho(1)', "Método 'tamanho' não implementado para 'inteiro'."],
+        ['v.tamanho(1)', "Método 'tamanho' não aceita argumentos nesta fase do compilador."],
+        ['s.tamanho', "Acesso 'tamanho' não implementado para 'inteiro'."],
+        ['s.chaves', "Acesso 'chaves' não implementado para 'inteiro'."],
+        ['x.valores', "Acesso 'valores' não implementado para 'texto'."],
+    ])('%s dá o mesmo erro em declaração, em var e em escreva', async (acesso, message) => {
+        const inicio = ['var s = 1', 'var v = [1]', 'var x = "ab"', 'funcao f(): inteiro { retorna 1 }'];
+        const erro = { name: 'ErroCompilador', linha: 5, message };
+
+        await expect(new CompiladorDotnet().compilar([...inicio, acesso])).rejects.toMatchObject(erro);
+        await expect(new CompiladorDotnet().compilar([...inicio, `var r = ${acesso}`])).rejects.toMatchObject(erro);
+        await expect(new CompiladorDotnet().compilar([...inicio, `escreva(${acesso})`])).rejects.toMatchObject(erro);
+    });
+
+    it.each([
+        ['var d = { "a": 1 }', 'escreva(d[verdadeiro])', "Índice de dicionário deve ser 'texto', mas recebeu 'logico'."],
+        ['var d = { "a": 1 }', 'd[verdadeiro] = 2', "Índice de dicionário deve ser 'texto', mas recebeu 'logico'."],
+        ['var d = { 1: "a" }', 'escreva(d[verdadeiro])', "Índice de dicionário deve ser 'inteiro' ou 'texto', mas recebeu 'logico'."],
+    ])('Índice de dicionário de tipo errado: %s e %s', async (declaracao, acesso, message) => {
+        await expect(new CompiladorDotnet().compilar(['escreva(1)', declaracao, acesso])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 3,
+            message,
+        });
+    });
+
     it('Texto particao e partição retornam três partes indexáveis', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([

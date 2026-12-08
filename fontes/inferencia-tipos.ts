@@ -247,7 +247,8 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         if (this.tipoAtribuivel(tipoIndice, tipoChave)) {
             return tipoChave;
         }
-        throw new ErroCompilador(`Índice de dicionário deve ser '${tipoChave}' ou texto.`);
+        const aceitos = tipoChave === 'texto' ? "'texto'" : `'${tipoChave}' ou 'texto'`;
+        throw new ErroCompilador(`Índice de dicionário deve ser ${aceitos}, mas recebeu '${tipoIndice}'.`);
     }
 
     /**
@@ -588,14 +589,9 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         }
         if (construto instanceof AcessoMetodo) {
             const tipoObjeto = this.resolverTipoConstruto(construto.objeto);
-            switch (construto.nomeMetodo) {
-                case 'adicionar':
-                    if (tipoEhVetor(tipoObjeto)) return tipoObjeto;
-                    break;
-                case 'chaves':
-                    return mapearTipoColecaoChaves(tipoObjeto);
-                case 'valores':
-                    return mapearTipoColecaoValores(tipoObjeto);
+            if (construto.nomeMetodo === 'adicionar' && tipoEhVetor(tipoObjeto)) return tipoObjeto;
+            if (construto.nomeMetodo === 'chaves' || construto.nomeMetodo === 'valores') {
+                return this.resolverTipoMetodoNativo(construto.nomeMetodo, tipoObjeto);
             }
 
             throw new ErroCompilador(`Método '${construto.nomeMetodo}' não implementado para '${tipoObjeto}'.`);
@@ -613,22 +609,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
                 return localizacaoCampo.campo.tipoDelegua;
             }
 
-            if (
-                construto.simbolo.lexema === 'tamanho' &&
-                (tipoEhTexto(tipoObjeto) || tipoEhVetor(tipoObjeto) || tipoEhDicionario(tipoObjeto) || tipoEhTupla(tipoObjeto))
-            ) {
-                return 'inteiro';
-            }
-
-            if (construto.simbolo.lexema === 'chaves') {
-                return mapearTipoColecaoChaves(tipoObjeto);
-            }
-
-            if (construto.simbolo.lexema === 'valores') {
-                return mapearTipoColecaoValores(tipoObjeto);
-            }
-
-            throw new ErroCompilador(`Acesso '${construto.simbolo.lexema}' não implementado para '${tipoObjeto}'.`);
+            return this.resolverTipoAcessoNativo(construto.simbolo.lexema, tipoObjeto);
         }
         if (construto instanceof DefinirValor) {
             const tipoObjeto = this.resolverTipoConstruto(construto.objeto);
@@ -775,19 +756,43 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             return metodoTexto.retorno;
         }
 
+        const tipo = this.tipoMembroNativoDeColecao(nome, tipoObjeto);
+        if (!tipo) {
+            throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+        }
+        return tipo;
+    }
+
+    /**
+     * Tipo de `tamanho`, `chaves` e `valores` sem parênteses (`v.tamanho`), na inferência e
+     * na emissão (`visitarExpressaoAcessoMetodoOuPropriedade`).
+     */
+    protected resolverTipoAcessoNativo(nome: string, tipoObjeto: string): string {
+        const tipo = this.tipoMembroNativoDeColecao(nome, tipoObjeto);
+        if (!tipo) {
+            throw new ErroCompilador(`Acesso '${nome}' não implementado para '${tipoObjeto}'.`);
+        }
+        return tipo;
+    }
+
+    /**
+     * A regra única de `tamanho`, `chaves` e `valores`, com e sem parênteses: o tipo
+     * devolvido, ou `undefined` quando o compilador não os implementa para `tipoObjeto`.
+     * `tamanho` vale em textos, vetores, tuplas e dicionários; `chaves`, em dicionários;
+     * `valores`, em vetores (o próprio vetor) e dicionários.
+     */
+    private tipoMembroNativoDeColecao(nome: string, tipoObjeto: string): string | undefined {
         switch (nome) {
             case 'tamanho':
-                if (!tipoEhTexto(tipoObjeto) && !tipoEhVetor(tipoObjeto) && !tipoEhDicionario(tipoObjeto) && !tipoEhTupla(tipoObjeto)) {
-                    throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
-                }
-
-                return 'inteiro';
+                return tipoEhTexto(tipoObjeto) || tipoEhVetor(tipoObjeto) || tipoEhDicionario(tipoObjeto) || tipoEhTupla(tipoObjeto)
+                    ? 'inteiro'
+                    : undefined;
             case 'chaves':
-                return mapearTipoColecaoChaves(tipoObjeto);
+                return tipoEhDicionario(tipoObjeto) ? mapearTipoColecaoChaves(tipoObjeto) : undefined;
             case 'valores':
-                return mapearTipoColecaoValores(tipoObjeto);
+                return tipoEhVetor(tipoObjeto) || tipoEhDicionario(tipoObjeto) ? mapearTipoColecaoValores(tipoObjeto) : undefined;
             default:
-                throw new ErroCompilador(`Método '${nome}' não implementado para '${tipoObjeto}'.`);
+                return undefined;
         }
     }
 
