@@ -1,9 +1,11 @@
-import { AcessoIndiceVariavel, Agrupamento, Unario, Variavel } from '@designliquido/delegua';
+import { AcessoIndiceVariavel, AcessoMetodoOuPropriedade, Agrupamento, Unario, Variavel } from '@designliquido/delegua';
 
 import { ErroCompilador } from './erros/erro-compilador';
 import { MENSAGEM_INDICE_TEXTO } from './indice-cil';
 import { CompiladorInferencia } from './inferencia-tipos';
 import {
+    CampoClasseCompilado,
+    ClasseCompilada,
     TIPO_DICIONARIO_CIL,
     VariavelLocal,
     instrucaoCarregarTexto,
@@ -136,9 +138,18 @@ export abstract class CompiladorColecoes extends CompiladorInferencia {
 
         return (
             Boolean(this.variavelDePosIncrementoComPresenca(expressao)) ||
+            Boolean(this.propriedadeComPresenca(expressao)) ||
             (expressao instanceof AcessoIndiceVariavel &&
                 tipoEhDicionario(this.resolverTipoConstruto(expressao.entidadeChamada)))
         );
+    }
+
+    // Propriedade de classe lida por `p.n` que tem campo de presença (`CampoClasseCompilado.presenca`).
+    private propriedadeComPresenca(expressao: any): { classeDona: ClasseCompilada; campo: CampoClasseCompilado } | undefined {
+        if (!(expressao instanceof AcessoMetodoOuPropriedade)) return undefined;
+        const classe = this.classes.get(this.resolverTipoConstruto(expressao.objeto));
+        const localizacao = classe && this.localizarCampoClasse(classe.nome, expressao.simbolo.lexema);
+        return localizacao?.campo.presenca ? localizacao : undefined;
     }
 
     /**
@@ -181,6 +192,18 @@ export abstract class CompiladorColecoes extends CompiladorInferencia {
                 this.emitirCarregamentoVariavel(local.presenca);
                 return local;
             }
+        }
+
+        // O objeto é avaliado uma vez só; o valor vai para um temporário.
+        const propriedade = this.propriedadeComPresenca(expressao);
+        if (propriedade) {
+            const campoCil = `class ${propriedade.classeDona.nome}::`;
+            const valor = this.reservarLocalTemporario(propriedade.campo.tipoDelegua);
+            await expressao.objeto.aceitar(this);
+            this.instrucoes.push('dup', `ldfld ${propriedade.campo.tipoCil} ${campoCil}${propriedade.campo.nome}`);
+            this.emitirArmazenamentoVariavel(valor);
+            this.instrucoes.push(`ldfld bool ${campoCil}${propriedade.campo.presenca}`);
+            return valor;
         }
 
         if (expressao instanceof AcessoIndiceVariavel) {

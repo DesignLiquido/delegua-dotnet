@@ -3,10 +3,12 @@ import {
     Atribuir,
     AvaliadorSintatico,
     Bloco,
+    Chamada,
     Classe,
     Const,
     Continua,
     Declaracao,
+    DefinirValor,
     Dupla,
     Enquanto,
     ErroAvaliadorSintatico,
@@ -16,12 +18,14 @@ import {
     Fazer,
     FuncaoConstruto,
     FuncaoDeclaracao,
+    Isto,
     Lexador,
     Literal,
     Para,
     ParaCada,
     Retorna,
     Se,
+    Super,
     Sustar,
     Var,
     Variavel,
@@ -101,6 +105,8 @@ function nomesDeIteracao(paraCada: ParaCada): string[] {
     }
     return [variavel?.simbolo?.lexema];
 }
+
+type ConstrutorEfetivo = (nomeClasse: string) => { construtor: FuncaoDeclaracao; classe: string } | undefined;
 
 // Limite de tentativas de `compilar()`: proteção contra um defeito que faça a geração
 // recomeçar sem fim (ver `Recompilacao`).
@@ -364,6 +370,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
             }
         }
 
+        this.marcarPropriedadesSemValorInicial(declaracoes);
         this.marcarVariaveisGlobais(declaracoes);
         this.marcarVariaveisQueRecebemNulo(declaracoes);
         this.marcarPrimeirasAtribuicoesDeNulo(declaracoes);
@@ -699,6 +706,89 @@ ${metodo.corpo}`).join('') +
         }
 
         return 'vazio';
+    }
+
+    /**
+     * No interpretador, uma propriedade `inteiro` declarada na classe começa sem valor
+     * (`undefined`, escrita como `nulo`), assim como as anotadas `número`, `real`, `decimal`
+     * e `lógico`; só `numero` e `logico`, sem acento, começam com `0` e `falso`. Essas
+     * propriedades ganham um campo de presença (`CampoClasseCompilado.presenca`), lido como
+     * as variáveis com presença, salvo quando todo objeto que as tem recebe um valor para
+     * elas no início do construtor (`construtorIniciaPropriedade`), o caso comum.
+     */
+    private marcarPropriedadesSemValorInicial(declaracoes: Declaracao[]): void {
+        const declaracoesDeClasse = new Map<string, Classe>();
+        for (const declaracao of declaracoes) {
+            if (declaracao instanceof Classe) declaracoesDeClasse.set(declaracao.simbolo.lexema, declaracao);
+        }
+
+        // O construtor que roda ao criar um objeto da classe, com a classe que o declara: o
+        // da classe mais próxima na cadeia que declarar um (`emitirChamadaConstrutor`).
+        const construtorEfetivo: ConstrutorEfetivo = (nomeClasse) => {
+            for (let classe = this.classes.get(nomeClasse); classe; classe = this.classes.get(classe.superClasseNome)) {
+                const construtor = declaracoesDeClasse
+                    .get(classe.nome)
+                    ?.metodos.find((metodo) => metodo.simbolo.lexema === 'construtor');
+                if (construtor) return { construtor, classe: classe.nome };
+            }
+            return undefined;
+        };
+        const descendeDe = (nomeClasse: string, base: string): boolean => {
+            for (let classe = this.classes.get(nomeClasse); classe; classe = this.classes.get(classe.superClasseNome)) {
+                if (classe.nome === base) return true;
+            }
+            return false;
+        };
+
+        for (const [nomeClasse, declaracao] of declaracoesDeClasse) {
+            for (const propriedade of declaracao.propriedades || []) {
+                const campo = this.classes.get(nomeClasse).campos.get(propriedade.nome.lexema);
+                if (!tipoGuardaNuloEmPresenca(campo.tipoDelegua) || ['numero', 'logico'].includes(propriedade.tipo)) continue;
+
+                const sempreIniciada = [...this.classes.keys()]
+                    .filter((nome) => descendeDe(nome, nomeClasse))
+                    .every((nome) => this.construtorIniciaPropriedade(construtorEfetivo(nome), campo.nome, construtorEfetivo));
+                if (!sempreIniciada) campo.presenca = `'${campo.nome}$presente'`;
+            }
+        }
+    }
+
+    /**
+     * Diz se o construtor dá valor à propriedade antes que ela possa ser lida: percorre as
+     * instruções do início do corpo enquanto forem `isto.x = valor` ou `super(...)` cujos
+     * valores e argumentos não citem `isto` nem `super` (só por eles o objeto em construção
+     * é alcançável), ou instruções que não citem nenhum dos dois nem contenham `retorna`, e
+     * para na primeira que for outra coisa.
+     */
+    private construtorIniciaPropriedade(
+        efetivo: ReturnType<ConstrutorEfetivo>,
+        nomeCampo: string,
+        construtorEfetivo: ConstrutorEfetivo
+    ): boolean {
+        const citaObjeto = (no: any, visitados = new Set<any>()): boolean => {
+            if (!no || typeof no !== 'object' || visitados.has(no)) return false;
+            visitados.add(no);
+            if (no instanceof Isto || no instanceof Super) return true;
+            return Object.values(no).some((filho) => citaObjeto(filho, visitados));
+        };
+
+        for (const instrucao of efetivo?.construtor.funcao.corpo || []) {
+            const expressao: any = instrucao instanceof Expressao ? instrucao.expressao : undefined;
+            if (expressao instanceof DefinirValor && expressao.objeto instanceof Isto && !citaObjeto(expressao.valor)) {
+                if (expressao.nome.lexema === nomeCampo) return true;
+                continue;
+            }
+            // Uma instrução que não alcança o objeto nem sai do construtor (`escreva(x)`).
+            if (!citaObjeto(instrucao) && !contemSaidaDeBloco(instrucao, true)) continue;
+            // `super(...)` roda o construtor efetivo da base, que pode ler a propriedade se
+            // não lhe der valor no início.
+            if (expressao instanceof Chamada && expressao.entidadeChamada instanceof Super && !citaObjeto(expressao.argumentos)) {
+                const base = this.classes.get(efetivo.classe).superClasseNome;
+                return Boolean(base) && this.construtorIniciaPropriedade(construtorEfetivo(base), nomeCampo, construtorEfetivo);
+            }
+            return false;
+        }
+        return false;
     }
 
     private registrarClasse(declaracao: Classe): void {
@@ -1493,7 +1583,11 @@ ${metodo.corpo}`).join('') +
             }
 
             const campos = [...classe.campos.values()]
-                .map((campo) => `  .field public ${campo.tipoCil} ${campo.nome}`)
+                .map(
+                    (campo) =>
+                        `  .field public ${campo.tipoCil} ${campo.nome}` +
+                        (campo.presenca ? `\n  .field public bool ${campo.presenca}` : '')
+                )
                 .join('\n');
 
             this.classesCompiladas.push({

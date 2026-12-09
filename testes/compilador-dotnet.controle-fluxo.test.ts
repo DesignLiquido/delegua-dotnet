@@ -2426,10 +2426,80 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).not.toMatch(/^\s+pop$/m);
     });
 
+    it('Propriedade inteiro sem valor no construtor ganha campo de presença, lido em escreva', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['classe P { n: inteiro }', 'var p = P()', 'escreva(p.n)']);
+
+        expect(resultado).toContain(".field public int32 n\n  .field public bool 'n$presente'");
+        expect(resultado).toMatch(/ldloc 0\s+dup\s+ldfld int32 class P::n\s+stloc 1\s+ldfld bool class P::'n\$presente'\s+brtrue/);
+    });
+
+    it.each([
+        ['numero e logico sem acento, que o interpretador inicia com 0 e falso', ['classe P {', '    z: numero', '    b: logico', '}', 'escreva(P().z)']],
+        [
+            'propriedades que o construtor inicia antes de qualquer leitura',
+            [
+                'classe A {',
+                '    a: inteiro',
+                '    construtor(a: inteiro) {',
+                '        escreva("A", a)',
+                '        isto.a = a * 2',
+                '    }',
+                '}',
+                'classe B herda A {',
+                '    b: real',
+                '    construtor() {',
+                '        isto.b = 1.5',
+                '        super(3)',
+                '    }',
+                '}',
+                'classe C herda B { }',
+                'escreva(C().a, C().b)',
+            ],
+        ],
+    ])('Propriedade primitiva sem campo de presença: %s', async (_nome, codigo) => {
+        const resultado = await new CompiladorDotnet().compilar(codigo);
+
+        expect(resultado).not.toContain('$presente');
+    });
+
+    it.each([
+        ['classe sem construtor', ['classe A { a: inteiro }', 'escreva(A().a)'], ['A::a']],
+        [
+            'derivada cujo construtor não chama super',
+            ['classe A {', '    a: inteiro', '    construtor() { isto.a = 1 }', '}', 'classe B herda A {', '    construtor() { }', '}', 'escreva(B().a)'],
+            ['A::a'],
+        ],
+        [
+            'construtor que lê o objeto antes de dar valor',
+            ['classe A {', '    a: inteiro', '    construtor() {', '        escreva(isto.a)', '        isto.a = 1', '    }', '}', 'escreva(A().a)'],
+            ['A::a'],
+        ],
+        [
+            'valor que cita o objeto',
+            ['classe A {', '    a: inteiro', '    b: inteiro', '    construtor() {', '        isto.a = isto.b', '        isto.b = 1', '    }', '}', 'escreva(A().a)'],
+            ['A::a', 'A::b'],
+        ],
+        [
+            'construtor que pode sair antes',
+            ['classe A {', '    a: inteiro', '    construtor(x: inteiro) {', '        se (x > 0) { retorna }', '        isto.a = 1', '    }', '}', 'escreva(A(1).a)'],
+            ['A::a'],
+        ],
+    ])('Propriedade inteiro ganha campo de presença em %s', async (_nome, codigo, campos) => {
+        const resultado = await new CompiladorDotnet().compilar(codigo);
+
+        for (const campo of campos) {
+            const [classe, nome] = campo.split('::');
+            expect(resultado).toContain(`ldfld bool class ${classe}::'${nome}$presente'`);
+        }
+    });
+
     it('Propriedade atribuída como valor sai de um temporário', async () => {
         const resultado = await new CompiladorDotnet().compilar(['classe P { n: inteiro }', 'var p = P()', 'var q = p.n = 4']);
 
-        expect(resultado).toMatch(/ldloc 0\s+ldc\.i4 4\s+dup\s+stloc 1\s+stfld int32 class P::n\s+ldloc 1\s+stloc 2/);
+        // `n` não recebe valor no construtor: a escrita também liga o campo de presença.
+        expect(resultado).toMatch(
+            /ldloc 0\s+dup\s+ldc\.i4 4\s+dup\s+stloc 1\s+stfld int32 class P::n\s+ldc\.i4\.1\s+stfld bool class P::'n\$presente'\s+ldloc 1\s+stloc 2/
+        );
     });
 
     it('Atribuição por índice usada como valor falha na compilação com a linha', async () => {

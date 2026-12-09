@@ -56,6 +56,9 @@ export interface CampoClasseCompilado {
     tipoCil: string;
     // Declarada no corpo da classe (`nome: texto`), e não criada por uma atribuição.
     declarado?: boolean;
+    // Nome no CIL do campo `bool` que diz se a propriedade tem valor, nas primitivas que o
+    // interpretador deixa sem valor até a primeira atribuição (`marcarPropriedadesSemValorInicial`).
+    presenca?: string;
 }
 
 export interface ClasseCompilada {

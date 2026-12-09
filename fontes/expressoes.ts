@@ -1334,6 +1334,9 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         }
 
         await expressao.objeto.aceitar(this as any);
+        // Com campo de presença, o objeto fica na pilha para ligá-la depois de gravar o valor.
+        // Como em toda propriedade, o valor nulo é recusado em execução (`'exigir_presenca'`).
+        if (campo.presenca) this.instrucoes.push('dup');
         await this.emitirConstrutoExigindoValor(expressao.valor, campo.tipoDelegua);
         // `stfld` consome o objeto e o valor; o valor devolvido sai de um temporário.
         const copia = deixarValor ? this.reservarLocalTemporario(campo.tipoDelegua) : undefined;
@@ -1342,6 +1345,9 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             this.emitirArmazenamentoVariavel(copia);
         }
         this.instrucoes.push(`stfld ${campo.tipoCil} class ${classeDonaCampo.nome}::${nomeCampo}`);
+        if (campo.presenca) {
+            this.instrucoes.push('ldc.i4.1', `stfld bool class ${classeDonaCampo.nome}::${campo.presenca}`);
+        }
         if (copia) this.emitirCarregamentoVariavel(copia);
         return campo.tipoDelegua;
     }
