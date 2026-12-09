@@ -7,6 +7,7 @@ import {
     Const,
     Continua,
     Declaracao,
+    Dupla,
     Enquanto,
     ErroAvaliadorSintatico,
     Escolha,
@@ -51,6 +52,8 @@ import {
     instrucaoValorPadrao,
     normalizarTipo,
     obterTipoElementoVetor,
+    obterTiposDicionario,
+    tipoEhDicionario,
     tipoEhNumerico,
     tipoEhTexto,
     tipoEhVetor,
@@ -88,6 +91,15 @@ function devolveValor(no: any, visitados = new Set<any>()): boolean {
     if (no instanceof Retorna) return no.valor !== null && no.valor !== undefined;
     if (no instanceof FuncaoDeclaracao || no instanceof FuncaoConstruto || no instanceof Classe) return false;
     return Object.values(no).some((filho) => devolveValor(filho, visitados));
+}
+
+// Os nomes das variáveis de iteração de `para cada`: um, ou a chave e o valor do par.
+function nomesDeIteracao(paraCada: ParaCada): string[] {
+    const variavel: any = paraCada.variavelIteracao;
+    if (variavel instanceof Dupla) {
+        return [String((variavel.primeiro as Literal).valor), String((variavel.segundo as Literal).valor)];
+    }
+    return [variavel?.simbolo?.lexema];
 }
 
 // Limite de tentativas de `compilar()`: proteção contra um defeito que faça a geração
@@ -1088,7 +1100,7 @@ ${metodo.corpo}`).join('') +
             if (no instanceof FuncaoDeclaracao && no.funcao.parametros.some((parametro: any) => parametro.nome.lexema === nome)) {
                 return undefined;
             }
-            if (no instanceof ParaCada && (no.variavelIteracao as any)?.simbolo?.lexema === nome) {
+            if (no instanceof ParaCada && nomesDeIteracao(no).includes(nome)) {
                 return undefined;
             }
 
@@ -1592,37 +1604,38 @@ ${metodo.corpo}`).join('') +
      * do laço com o último valor.
      */
     async visitarDeclaracaoParaCada(declaracao: ParaCada): Promise<any> {
-        if (!(declaracao.variavelIteracao instanceof Variavel)) {
-            throw new ErroCompilador("'para cada' com par chave-valor ainda não é suportado.", declaracao.linha);
+        const tipoColecao = this.resolverTipoConstruto(declaracao.vetorOuDicionario);
+        if (declaracao.variavelIteracao instanceof Dupla) {
+            if (!tipoEhDicionario(tipoColecao)) {
+                throw new ErroCompilador(
+                    `'para cada' com par chave-valor suportado apenas em dicionários, mas recebeu '${tipoColecao}'.`,
+                    declaracao.linha
+                );
+            }
+            await this.emitirParaCadaDicionario(declaracao, tipoColecao);
+            return;
         }
 
-        const tipoColecao = this.resolverTipoConstruto(declaracao.vetorOuDicionario);
         let tipoElemento: string;
         if (tipoEhVetor(tipoColecao)) {
             tipoElemento = obterTipoElementoVetor(tipoColecao);
         } else if (tipoEhTexto(tipoColecao)) {
             tipoElemento = 'texto';
+        } else if (tipoEhDicionario(tipoColecao)) {
+            // O interpretador dá a cada volta uma dupla `("chave", valor)`, que não se indexa e
+            // é escrita com aspas; as tuplas do compilador não têm essa forma.
+            throw new ErroCompilador(
+                "'para cada' com uma só variável em dicionário não é suportado nesta fase do compilador; use 'para cada {chave, valor} em dicionario'.",
+                declaracao.linha
+            );
         } else {
             throw new ErroCompilador(
-                `'para cada' suportado apenas em vetores e textos nesta fase do compilador, mas recebeu '${tipoColecao}'.`,
+                `'para cada' suportado apenas em vetores, textos e dicionários nesta fase do compilador, mas recebeu '${tipoColecao}'.`,
                 declaracao.linha
             );
         }
 
-        const nome = declaracao.variavelIteracao.simbolo.lexema;
-        let variavel = this.variaveis.get(nome);
-        if (!variavel || variavel.tipoDelegua !== tipoElemento || variavel.constante) {
-            variavel = {
-                indice: this.proximoIndiceLocal++,
-                tipoCil: this.mapearTipoCil(tipoElemento),
-                tipoDelegua: tipoElemento,
-                armazenamento: 'local',
-            };
-            this.declararLocal(nome, variavel);
-            if (tipoGuardaNuloEmPresenca(tipoElemento) && this.nomesQueRecebemNulo.has(nome)) {
-                variavel.presenca = this.reservarLocalTemporario('logico');
-            }
-        }
+        const variavel = this.obterVariavelDeIteracao((declaracao.variavelIteracao as Variavel).simbolo.lexema, tipoElemento);
 
         const colecao = this.reservarLocalTemporario(tipoColecao);
         const indice = this.reservarLocalTemporario('inteiro');
@@ -1648,11 +1661,106 @@ ${metodo.corpo}`).join('') +
         } else {
             this.instrucoes.push(`callvirt instance !0 ${this.mapearTipoCil(tipoColecao)}::get_Item(int32)`);
         }
+        this.emitirArmazenamentoVariavelDeIteracao(variavel);
+
+        this.empilharRotulosLoop(rotuloProximo, rotuloFim);
+        try {
+            await declaracao.corpo.aceitar(this as any);
+        } finally {
+            this.pilhaRotulosLoop.pop();
+        }
+
+        this.emitirRotulo(rotuloProximo);
+        this.emitirCarregamentoVariavel(indice);
+        this.instrucoes.push('ldc.i4.1', 'add');
+        this.emitirArmazenamentoVariavel(indice);
+        this.instrucoes.push(`br ${rotuloInicio}`);
+        this.emitirRotulo(rotuloFim);
+    }
+
+    /**
+     * A variável de iteração de `para cada`, que pertence ao escopo de fora, como no
+     * interpretador: reaproveita uma variável já visível do mesmo tipo (que não seja
+     * constante) e continua visível depois do laço com o último valor.
+     */
+    private obterVariavelDeIteracao(nome: string, tipo: string): VariavelLocal {
+        let variavel = this.variaveis.get(nome);
+        if (!variavel || variavel.tipoDelegua !== tipo || variavel.constante) {
+            variavel = {
+                indice: this.proximoIndiceLocal++,
+                tipoCil: this.mapearTipoCil(tipo),
+                tipoDelegua: tipo,
+                armazenamento: 'local',
+            };
+            this.declararLocal(nome, variavel);
+            if (tipoGuardaNuloEmPresenca(tipo) && this.nomesQueRecebemNulo.has(nome)) {
+                variavel.presenca = this.reservarLocalTemporario('logico');
+            }
+        }
+        return variavel;
+    }
+
+    private emitirArmazenamentoVariavelDeIteracao(variavel: VariavelLocal): void {
         this.emitirArmazenamentoVariavel(variavel);
         if (variavel.presenca) {
             this.instrucoes.push('ldc.i4.1');
             this.emitirArmazenamentoVariavel(variavel.presenca);
         }
+    }
+
+    /**
+     * `para cada {chave, valor} em d`. Como no interpretador, que percorre um
+     * `Object.entries` tirado no início do laço, a iteração anda por uma cópia do
+     * dicionário, na ordem de `chaves()`: chaves e valores mudados no corpo não
+     * aparecem no laço. A chave é sempre `texto`; as duas variáveis seguem as regras da
+     * de `para cada` em vetor (escopo de fora, reaproveitamento por tipo).
+     */
+    private async emitirParaCadaDicionario(declaracao: ParaCada, tipoColecao: string): Promise<void> {
+        const [nomeChave, nomeValor] = nomesDeIteracao(declaracao);
+        if (nomeChave === nomeValor) {
+            throw new ErroCompilador(
+                `'para cada' com par chave-valor requer nomes diferentes para a chave e o valor, mas recebeu '${nomeChave}' nos dois.`,
+                declaracao.linha
+            );
+        }
+
+        const tipoDicionarioCil = this.mapearTipoCil(tipoColecao);
+        const copia = this.reservarLocalTemporario(tipoColecao);
+        const chaves = this.reservarLocalTemporario('texto()');
+        const indice = this.reservarLocalTemporario('inteiro');
+        const rotuloInicio = this.gerarRotulo();
+        const rotuloProximo = this.gerarRotulo();
+        const rotuloFim = this.gerarRotulo();
+
+        await declaracao.vetorOuDicionario.aceitar(this as any);
+        this.instrucoes.push(
+            `newobj instance void ${tipoDicionarioCil}::.ctor(class [mscorlib]System.Collections.Generic.IDictionary\`2<!0, !1>)`,
+            'dup'
+        );
+        this.emitirArmazenamentoVariavel(copia);
+        this.emitirChavesOrdenadas(tipoDicionarioCil);
+        this.emitirArmazenamentoVariavel(chaves);
+        this.instrucoes.push('ldc.i4.0');
+        this.emitirArmazenamentoVariavel(indice);
+
+        // Declaradas depois da avaliação do dicionário, que pode citar uma variável
+        // homônima de fora (`para cada {k, v} em v`).
+        const chave = this.obterVariavelDeIteracao(nomeChave, 'texto');
+        const valor = this.obterVariavelDeIteracao(nomeValor, obterTiposDicionario(tipoColecao).valor);
+
+        this.emitirRotulo(rotuloInicio);
+        this.emitirCarregamentoVariavel(indice);
+        this.emitirCarregamentoVariavel(chaves);
+        this.instrucoes.push('ldlen', 'conv.i4', `bge ${rotuloFim}`);
+
+        this.emitirCarregamentoVariavel(chaves);
+        this.emitirCarregamentoVariavel(indice);
+        this.instrucoes.push('ldelem.ref');
+        this.emitirArmazenamentoVariavelDeIteracao(chave);
+        this.emitirCarregamentoVariavel(copia);
+        this.emitirCarregamentoVariavel(chave);
+        this.instrucoes.push(`callvirt instance !1 ${tipoDicionarioCil}::get_Item(!0)`);
+        this.emitirArmazenamentoVariavelDeIteracao(valor);
 
         this.empilharRotulosLoop(rotuloProximo, rotuloFim);
         try {

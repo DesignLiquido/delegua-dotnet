@@ -2649,16 +2649,16 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toMatch(/\.locals init \(string V_0, int32 V_1, int32 V_2, .+, int32 V_5, .+\)/);
     });
 
-    it('Para cada em dicionário falha na compilação com a linha', async () => {
-        const erro = await new CompiladorDotnet()
-            .compilar(['var d = { "a": 1 }', 'para cada k em d { escreva(k) }'])
-            .catch((e) => e);
-
-        expect(erro).toBeInstanceOf(ErroCompilador);
-        expect(erro.message).toBe(
-            "'para cada' suportado apenas em vetores e textos nesta fase do compilador, mas recebeu 'dicionario<texto,inteiro>'."
-        );
-        expect(erro.linha).toBe(2);
+    it('Para cada com uma só variável em dicionário falha na compilação com a linha', async () => {
+        // O interpretador dá a cada volta uma dupla `("a", 1)`, que as tuplas do compilador não representam.
+        await expect(
+            new CompiladorDotnet().compilar(['var d = { "a": 1 }', 'para cada k em d { escreva(k) }'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message:
+                "'para cada' com uma só variável em dicionário não é suportado nesta fase do compilador; use 'para cada {chave, valor} em dicionario'.",
+        });
     });
 
     it('Para cada em número falha na compilação', async () => {
@@ -2666,8 +2666,46 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         await expect(new CompiladorDotnet().compilar(['funcao n(): inteiro { retorna 3 }', 'para cada k em n() { }'])).rejects.toMatchObject({
             name: 'ErroCompilador',
             linha: 2,
-            message: "'para cada' suportado apenas em vetores e textos nesta fase do compilador, mas recebeu 'inteiro'.",
+            message: "'para cada' suportado apenas em vetores, textos e dicionários nesta fase do compilador, mas recebeu 'inteiro'.",
         });
+    });
+
+    it('Para cada com par chave-valor percorre uma cópia do dicionário na ordem das chaves', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var d = {"a": 1.5}', 'para cada {k, v} em d { escreva(k, v) }']);
+        const dicionario = 'class [mscorlib]System.Collections.Generic.Dictionary`2<string, float64>';
+
+        expect(resultado).toContain(`.locals init (${dicionario} V_0, ${dicionario} V_1, string[] V_2, int32 V_3, string V_4, float64 V_5)`);
+        expect(resultado).toContain(
+            `ldloc 0\n    newobj instance void ${dicionario}::.ctor(class [mscorlib]System.Collections.Generic.IDictionary\`2<!0, !1>)\n    dup\n    stloc 1\n`
+        );
+        expect(resultado).toContain("call void 'ordenar_chaves_dicionario'(string[])\n    stloc 2");
+        expect(resultado).toMatch(
+            / {4}ldloc 2\n {4}ldloc 3\n {4}ldelem\.ref\n {4}stloc 4\n {4}ldloc 1\n {4}ldloc 4\n {4}callvirt instance !1 .+::get_Item\(!0\)\n {4}stloc 5\n/
+        );
+    });
+
+    it('Para cada com par chave-valor reaproveita variáveis externas do mesmo tipo', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var k = "x"',
+            'var v = 0',
+            'para cada {k, v} em {"a": 1} { }',
+            'escreva(k, v)',
+        ]);
+
+        expect(resultado).toMatch(/\.locals init \(string V_0, int32 V_1, .+ V_2, string\[\] V_3, int32 V_4\)/);
+        expect(resultado).toContain('ldelem.ref\n    stloc 0\n    ldloc 2\n    ldloc 0\n');
+    });
+
+    it.each([
+        [['var d = {"a": 1}', 'para cada {k, k} em d { }'], 2, "'para cada' com par chave-valor requer nomes diferentes para a chave e o valor, mas recebeu 'k' nos dois."],
+        [
+            ['funcao f(): inteiro[] { retorna [1] }', 'para cada {a, b} em f() { }'],
+            2,
+            "'para cada' com par chave-valor suportado apenas em dicionários, mas recebeu 'inteiro[]'.",
+        ],
+        [['var d = {"a": 1}', 'para cada {k, v} em d {', '    v = "t"', '}'], 3, "Não pode atribuir valor do tipo 'texto' à variável 'v' do tipo 'inteiro'."],
+    ])('Para cada com par chave-valor em %j falha na compilação com a linha', async (codigo, linha, message) => {
+        await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({ name: 'ErroCompilador', linha, message });
     });
 
     it('Ternário salta para o senão e junta os ramos com um valor na pilha', async () => {
