@@ -318,6 +318,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.funcoes = new Map();
         this.classes = new Map();
         this.nomesDeClasses = new Set();
+        this.declaracoesDeTopo = new Set(declaracoes);
         this.metodosCompilados = [];
         this.classesCompiladas = [];
         this.usaTextoDeObjeto = false;
@@ -1413,6 +1414,15 @@ ${metodo.corpo}`).join('') +
         }
 
         if (declaracao.caminhoPadrao?.declaracoes) {
+            // O parser de Delégua 1.29.1 entrega `var` e `const` do `padrão` como uma lista
+            // dentro da lista de declarações, que o interpretador também não executa.
+            const lista: any = declaracao.caminhoPadrao.declaracoes.find((item: any) => Array.isArray(item));
+            if (lista) {
+                throw new ErroCompilador(
+                    "Declaração de variável no bloco 'padrão' de 'escolha' não é suportada: o parser de Delégua a entrega num formato que nem o interpretador executa.",
+                    lista[0]?.linha
+                );
+            }
             await this.emitirDeclaracoesEmNovoEscopo(declaracao.caminhoPadrao.declaracoes);
         }
 
@@ -1538,6 +1548,12 @@ ${metodo.corpo}`).join('') +
     }
 
     async visitarDeclaracaoClasse(declaracao: Classe): Promise<any> {
+        // Só as classes de topo são registradas; uma homônima num bloco ou método seria
+        // compilada de novo com os membros da de topo.
+        if (!this.declaracoesDeTopo.has(declaracao)) {
+            throw new ErroCompilador('Classes só podem ser declaradas no topo do programa nesta fase do compilador.');
+        }
+
         const classe = this.classes.get(declaracao.simbolo.lexema);
         if (!classe) {
             throw new ErroCompilador(`Classe '${declaracao.simbolo.lexema}' não registrada.`);
@@ -1610,6 +1626,9 @@ ${metodo.corpo}`).join('') +
     async visitarDeclaracaoDefinicaoFuncao(declaracao: FuncaoDeclaracao): Promise<any> {
         if (this.funcaoAtual || this.metodoClasseAtual) {
             throw new ErroCompilador('Funções aninhadas ainda não são suportadas neste compilador.');
+        }
+        if (!this.declaracoesDeTopo.has(declaracao)) {
+            throw new ErroCompilador('Funções só podem ser declaradas no topo do programa nesta fase do compilador.');
         }
 
         const funcao = this.funcoes.get(declaracao.simbolo.lexema);
@@ -1729,7 +1748,9 @@ ${metodo.corpo}`).join('') +
             );
         }
 
-        const variavel = this.obterVariavelDeIteracao((declaracao.variavelIteracao as Variavel).simbolo.lexema, tipoElemento);
+        const nome = (declaracao.variavelIteracao as Variavel).simbolo.lexema;
+        const visivelAntes = this.variaveis.get(nome);
+        const variavel = this.obterVariavelDeIteracao(nome, tipoElemento);
 
         const colecao = this.reservarLocalTemporario(tipoColecao);
         const indice = this.reservarLocalTemporario('inteiro');
@@ -1737,7 +1758,10 @@ ${metodo.corpo}`).join('') +
         const rotuloProximo = this.gerarRotulo();
         const rotuloFim = this.gerarRotulo();
 
+        // A coleção é avaliada com a variável de fora, que ela pode citar (`para cada x em x`).
+        if (visivelAntes) this.variaveis.set(nome, visivelAntes);
         await declaracao.vetorOuDicionario.aceitar(this as any);
+        this.variaveis.set(nome, variavel);
         this.emitirArmazenamentoVariavel(colecao);
         this.instrucoes.push('ldc.i4.0');
         this.emitirArmazenamentoVariavel(indice);

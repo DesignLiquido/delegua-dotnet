@@ -303,6 +303,32 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
     });
 
+    const ERRO_FUNCAO_FORA_DO_TOPO = 'Funções só podem ser declaradas no topo do programa nesta fase do compilador.';
+    const ERRO_CLASSE_FORA_DO_TOPO = 'Classes só podem ser declaradas no topo do programa nesta fase do compilador.';
+    it.each([
+        // Antes, a homônima de uma de topo era compilada de novo, com o corpo da de topo.
+        [['funcao g() { }', 'se (verdadeiro) {', '    funcao g() { escreva(1) }', '}', 'g()'], 3, ERRO_FUNCAO_FORA_DO_TOPO],
+        [['se (verdadeiro) {', '    funcao h() { }', '}'], 2, ERRO_FUNCAO_FORA_DO_TOPO],
+        [['classe A { }', 'se (verdadeiro) {', '    classe A { }', '}'], 3, ERRO_CLASSE_FORA_DO_TOPO],
+        [['funcao f() {', '    classe B { }', '}'], 2, ERRO_CLASSE_FORA_DO_TOPO],
+        // Antes, `TypeError` ao compilar de novo a classe de fora dentro do próprio método.
+        [['classe A {', '    m() {', '        classe A { }', '    }', '}'], 3, ERRO_CLASSE_FORA_DO_TOPO],
+    ])('Declaração fora do topo em %j falha na compilação com a linha', async (codigo, linha, message) => {
+        await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({ name: 'ErroCompilador', linha, message });
+    });
+
+    it('Variável declarada no padrão de escolha falha na compilação com a linha', async () => {
+        // O parser entrega a `var` do `padrão` dentro de uma lista; antes, `TypeError`.
+        await expect(
+            new CompiladorDotnet().compilar(['escolha (2) {', '    caso 1:', '        escreva("a")', '    padrao:', '        var z = 3', '        escreva(z)', '}'])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 5,
+            message:
+                "Declaração de variável no bloco 'padrão' de 'escolha' não é suportada: o parser de Delégua a entrega num formato que nem o interpretador executa.",
+        });
+    });
+
     it('Retorna sem valor em função não-vazia falha na compilação', async () => {
         const compilador = new CompiladorDotnet();
 
@@ -1108,6 +1134,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ['"${x +}"', "Expressão inválida na interpolação: '${x +}'."],
         ['"${o}"', "Não sabe como escrever valor de tipo 'P[]'."],
         ['"a" + o', "Não sabe como escrever valor de tipo 'P[]'."],
+        // O micro-lexador numera as linhas da expressão interpolada a partir de 1.
+        ['"a ${y} b"', "Variável 'y' não declarada."],
     ])('Interpolação ou concatenação %s falha na compilação com a linha', async (texto, mensagem) => {
         const compilador = new CompiladorDotnet();
         await expect(compilador.compilar(['var x = 1', 'classe P {}', 'var o = [P()]', `escreva(${texto})`])).rejects.toMatchObject({
@@ -1115,6 +1143,18 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             linha: 4,
             message: mensagem,
         });
+    });
+
+    it('Interpolação de isto em método lê o objeto', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe P {',
+            '    t: texto',
+            '    m() { escreva("${isto.t}") }',
+            '}',
+            'P().m()',
+        ]);
+
+        expect(resultado).toMatch(/ldarg 0\s+ldfld string class P::t\s+call string 'texto_ou_nulo'\(string\)/);
     });
 
     it('Texto fatiar e subtexto usam o auxiliar com as posições do slice do JavaScript', async () => {
@@ -2706,6 +2746,13 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('.locals init (int32 V_0, class [mscorlib]System.Collections.Generic.List`1<int32> V_1, int32 V_2)');
         expect(resultado).toContain('stloc 0\n    IL_');
+    });
+
+    it('Para cada avalia o vetor com a variável de fora de mesmo nome', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var x = [1, 2]', 'para cada x em x { escreva(x) }']);
+
+        // `x` de fora é o local 0; a variável de iteração, o 1.
+        expect(resultado).toContain('ldloc 0\n    stloc 2\n    ldc.i4.0\n    stloc 3');
     });
 
     it('Para cada declara variável nova quando a externa tem outro tipo ou é constante', async () => {

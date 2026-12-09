@@ -737,6 +737,24 @@ const casosComparadosComInterpretador: [string, string[]][] = [
         ],
     ],
     [
+        'Para cada sobre a variável de mesmo nome e interpolação de isto em método',
+        [
+            'var x = [1, 2]',
+            'para cada x em x { escreva(x) }',
+            'escreva(x)',
+            'classe P {',
+            '    t: texto',
+            '    n: inteiro',
+            '    construtor() { isto.t = "oi" }',
+            '    mostrar() { escreva("${isto.t}, ${isto.n}") }',
+            '}',
+            'var p = P()',
+            'p.mostrar()',
+            'p.n = 3',
+            'p.mostrar()',
+        ],
+    ],
+    [
         'Para cada com par chave-valor percorre dicionários',
         [
             'var d = {"b": 1, "a": 2, "10": 3, "2": 4}',

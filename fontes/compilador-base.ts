@@ -113,6 +113,8 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     // Nomes de todas as classes do programa, conhecidos antes do registro de cada uma, para
     // que assinaturas e propriedades citem a própria classe ou uma declarada depois.
     protected nomesDeClasses: Set<string>;
+    // As declarações de topo do programa: só as funções e classes daqui são registradas.
+    protected declaracoesDeTopo: Set<object>;
     protected metodosCompilados: string[];
     // O texto de cada classe compilada sem o `}` final, para que `montarModulo` acrescente
     // os membros que dependem do programa inteiro (`usaTextoDeObjeto`).

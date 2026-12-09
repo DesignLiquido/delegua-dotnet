@@ -1,4 +1,4 @@
-import { Escreva, FormatacaoEscrita, MicroAvaliadorSintatico, MicroLexador } from '@designliquido/delegua';
+import { Escreva, FormatacaoEscrita, Isto, MicroAvaliadorSintatico, MicroLexador, Variavel } from '@designliquido/delegua';
 
 import { CompiladorColecoes } from './colecoes';
 import { ErroCompilador } from './erros/erro-compilador';
@@ -210,13 +210,37 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         try {
             const retorno = new MicroAvaliadorSintatico().analisar(new MicroLexador().mapear(expressao), linha);
             if (retorno.erros.length === 0) {
-                return retorno.declaracoes[0];
+                return this.ajustarExpressaoInterpolada(retorno.declaracoes[0], linha, new Set());
             }
         } catch {
             // O micro-avaliador lança erros internos em expressões incompletas.
         }
 
         throw new ErroCompilador(`Expressão inválida na interpolação: '\${${expressao}}'.`, linha);
+    }
+
+    /**
+     * O micro-lexador numera as linhas a partir de 1 dentro da própria expressão, e o
+     * micro-avaliador lê `isto` como uma variável (o interpretador a acha no ambiente do
+     * método). Dá a todos os nós e símbolos a linha do texto interpolado, para os erros, e
+     * troca a variável `isto` pelo construto `Isto`.
+     */
+    private ajustarExpressaoInterpolada(no: any, linha: number, visitados: Set<any>): any {
+        if (!no || typeof no !== 'object' || visitados.has(no)) return no;
+        visitados.add(no);
+        if (no instanceof Variavel && no.simbolo.lexema === 'isto') {
+            return new Isto(no.hashArquivo, linha, no.simbolo);
+        }
+
+        if (typeof no.linha === 'number' || typeof no.linha === 'string') no.linha = linha;
+        for (const [chave, valor] of Object.entries(no)) {
+            if (Array.isArray(valor)) {
+                valor.forEach((item, posicao) => (valor[posicao] = this.ajustarExpressaoInterpolada(item, linha, visitados)));
+            } else if (valor && typeof valor === 'object') {
+                no[chave] = this.ajustarExpressaoInterpolada(valor, linha, visitados);
+            }
+        }
+        return no;
     }
 
     async visitarExpressaoFormatacaoEscrita(expressao: FormatacaoEscrita): Promise<string> {
