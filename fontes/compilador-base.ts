@@ -59,6 +59,19 @@ export class AlargamentoDeVariavel extends Recompilacao {
 }
 
 /**
+ * Uma variável `inteiro`, `numero` ou `logico` sem local de presença recebeu, numa
+ * atribuição, uma leitura que pode estar nula (chave de dicionário, ou variável com
+ * presença). No interpretador, ela passa a valer `nulo`; aqui as variáveis com esse nome
+ * ganham a presença, como as que recebem `nulo` (`marcarVariaveisQueRecebemNulo`).
+ */
+export class PresencaDeVariavel extends Recompilacao {
+    constructor(readonly nome: string) {
+        super(`Variável '${nome}' recebe leitura opcional.`);
+        this.name = 'PresencaDeVariavel';
+    }
+}
+
+/**
  * Uma chamada definiu o tipo de um parâmetro sem tipo explícito (o primeiro argumento de
  * tipo conhecido) ou o alargou (`inteiro` para `numero`, subclasse para a classe base).
  */
@@ -134,6 +147,10 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     // indexados pelo parâmetro na árvore do parser. Também valem para todas as tentativas
     // de um `compilar()` (ver `TipoDeParametroInferido`).
     protected tiposDeParametros: Map<object, string>;
+    // Nomes das variáveis que recebem numa atribuição uma leitura que pode estar nula, e
+    // por isso ganham presença. Também valem para todas as tentativas de um `compilar()`
+    // (ver `PresencaDeVariavel`).
+    protected nomesQueRecebemLeituraOpcional: Set<string>;
     // Parâmetros sem tipo que receberam, na tentativa atual, um argumento sem tipo próprio
     // (`nulo`, `[]`, `{}`), para a mensagem de erro quando nenhuma chamada define o tipo.
     protected parametrosComArgumentoSemTipo: Set<object>;

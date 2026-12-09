@@ -3078,6 +3078,30 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toMatch(/ldc\.i4 2\s+ldc\.i4\.1\s+stloc 0\s+stloc 1\s+ldc\.i4\.0\s+stloc 0\s+ldc\.i4\.0\s+stloc 1\s+ldc\.i4 3\s+stloc 2/);
     });
 
+    it('Variável primitiva que recebe chave de dicionário depois ganha presença ligada na declaração', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var d = {"a": 1}', 'var x = 5', 'x = d["z"]']);
+
+        expect(resultado).toContain('.locals init (class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32> V_0, bool V_1, int32 V_2, int32 V_3)');
+        expect(resultado).toMatch(/ldc\.i4 5\s+ldc\.i4\.1\s+stloc 1\s+stloc 2/);
+        expect(resultado).toMatch(/ldloca 3\s+callvirt instance bool [^\n]*TryGetValue\(!0, !1&\)\s+stloc 1\s+ldloc 3\s+stloc 2/);
+    });
+
+    it('Variável primitiva que recebe outra com presença ganha presença, e a que recebe elemento de vetor não', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var d = {"a": 1}',
+            'var x = d["z"]',
+            'var r = 7',
+            'r = x',
+            'var v = [1]',
+            'var w = 2',
+            'w = v[0]',
+        ]);
+
+        expect(resultado).toMatch(/ldc\.i4 7\s+ldc\.i4\.1\s+stloc 4\s+stloc 5\s+ldloc 2\s+stloc 4\s+ldloc 3\s+stloc 5/);
+        expect(resultado).toMatch(/ldc\.i4 2\s+stloc 7\s+ldloc 6/);
+        expect(resultado.match(/ \bbool V_\d+/g)).toHaveLength(2);
+    });
+
     it('Igualdade entre primitivos com presença compara valores e presenças', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var n: inteiro = nulo', 'var m = 2', 'escreva(n == m)']);
 

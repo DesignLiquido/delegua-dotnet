@@ -26,7 +26,7 @@ import {
     Variavel,
 } from '@designliquido/delegua';
 
-import { AlargamentoDeVariavel, Recompilacao, TipoDeParametroInferido, anotarLinha } from './compilador-base';
+import { AlargamentoDeVariavel, PresencaDeVariavel, Recompilacao, TipoDeParametroInferido, anotarLinha } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
 import { TEXTO_OU_NULO_CIL } from './escrita';
 import { CompiladorExpressoes } from './expressoes';
@@ -237,12 +237,14 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.declaracoesAlargadas = new Set();
         this.globaisAlargadas = new Set();
         this.tiposDeParametros = new Map();
+        this.nomesQueRecebemLeituraOpcional = new Set();
         const declaracoes = await this.analisarCodigo(codigo);
 
         // Cada `var` sem tipo que se mostra `numero` e cada parâmetro sem tipo cujo tipo uma
         // chamada define ou alarga recomeça a geração, já com a descoberta aplicada
-        // (`Recompilacao`). Cada tentativa aplica uma descoberta nova, e as descobertas só
-        // definem ou alargam tipos, então o laço termina; o limite protege contra defeitos.
+        // (`Recompilacao`), como cada variável que precisa de presença. Cada tentativa
+        // aplica uma descoberta nova, e as descobertas só definem ou alargam tipos e
+        // acrescentam presenças, então o laço termina; o limite protege contra defeitos.
         for (let tentativa = 1; ; tentativa++) {
             try {
                 return await this.compilarDeclaracoes(declaracoes);
@@ -271,6 +273,12 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         if (sinal instanceof TipoDeParametroInferido) {
             if (this.tiposDeParametros.get(sinal.parametro) === sinal.tipo) return false;
             this.tiposDeParametros.set(sinal.parametro, sinal.tipo);
+            return true;
+        }
+
+        if (sinal instanceof PresencaDeVariavel) {
+            if (this.nomesQueRecebemLeituraOpcional.has(sinal.nome)) return false;
+            this.nomesQueRecebemLeituraOpcional.add(sinal.nome);
             return true;
         }
 
@@ -970,9 +978,11 @@ ${metodo.corpo}`).join('') +
      * `logico` com esses nomes ganham um local (ou campo) de presença: na declaração, ou no
      * início da função ou método, para parâmetros. A marcação é por nome, em todo o
      * programa: uma variável homônima em outro escopo também ganha a presença, sem efeito
-     * no resultado.
+     * no resultado. Os nomes que receberam uma leitura opcional numa tentativa anterior
+     * (`PresencaDeVariavel`) entram marcados.
      */
     private marcarVariaveisQueRecebemNulo(declaracoes: Declaracao[]): void {
+        this.nomesQueRecebemLeituraOpcional.forEach((nome) => this.nomesQueRecebemNulo.add(nome));
         const atribuicoes: Array<{ nome: string; valor: any }> = [];
         const visitados = new Set<any>();
         const coletar = (no: any): void => {

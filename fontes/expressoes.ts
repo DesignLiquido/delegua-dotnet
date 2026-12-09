@@ -20,7 +20,7 @@ import {
     Vetor,
 } from '@designliquido/delegua';
 
-import { AlargamentoDeVariavel } from './compilador-base';
+import { AlargamentoDeVariavel, PresencaDeVariavel } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
 import { REGEX_INTERPOLACAO } from './escrita';
 import { MENSAGEM_INDICE_TUPLA, MENSAGEM_INDICE_VETOR } from './indice-cil';
@@ -902,6 +902,21 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             throw new ErroCompilador(
                 `Não pode atribuir valor do tipo '${tipoValor}' à variável '${expressao.alvo.simbolo.lexema}' do tipo '${local.tipoDelegua}'.`
             );
+        }
+
+        // `x = d["z"]` (ou `x = y`, com `y` nula) numa variável primitiva sem presença: o
+        // interpretador guarda o nulo, e a variável precisa da presença desde a declaração.
+        // Só a leitura de dicionário ou de variável com presença recompila, o que deixa o
+        // CIL dos demais programas como está. Um nome já marcado que ainda não tenha
+        // presença (não deveria ocorrer) segue como antes, sem recompilar sem fim.
+        const nome = expressao.alvo.simbolo.lexema;
+        if (
+            !local.presenca &&
+            tipoGuardaNuloEmPresenca(local.tipoDelegua) &&
+            !this.nomesQueRecebemNulo.has(nome) &&
+            this.ehLeituraOpcional(expressao.valor)
+        ) {
+            throw new PresencaDeVariavel(nome);
         }
 
         const opcional = local.presenca && await this.emitirLeituraOpcional(expressao.valor);
