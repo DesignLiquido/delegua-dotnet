@@ -11,9 +11,9 @@ yarn install --frozen-lockfile
 yarn executar exemplos/classe-pessoa.delegua
 ```
 
-A CLI grava `classe-pessoa.il` ao lado do arquivo de entrada. Se encontrar `ilasm` no `PATH`, também monta `classe-pessoa.exe` e gera `classe-pessoa.runtimeconfig.json` com base no runtime .NET instalado. A detecção do montador na CLI usa o comando `where` do Windows.
+A CLI grava `classe-pessoa.il` ao lado do arquivo de entrada. Se a variável de ambiente `ILASM` apontar para o montador, ou se houver um `ilasm` no `PATH`, também monta `classe-pessoa.exe` e gera `classe-pessoa.runtimeconfig.json` com base no runtime .NET instalado.
 
-Com `ilasm` no `PATH` e o runtime .NET instalado, rode o executável a partir da raiz do repositório. O exemplo imprime `Ada`.
+Com o montador encontrado e o runtime .NET instalado, rode o executável a partir da raiz do repositório. O exemplo imprime `Ada`.
 
 ```sh
 dotnet exemplos/classe-pessoa.exe
@@ -31,7 +31,7 @@ Erros léxicos, sintáticos e de geração de código interrompem a compilação
 | Controle de fluxo | `se` / `senão`, `enquanto`, `fazer ... enquanto`, `para`, `para cada` (em vetores e textos), `escolha`, `continua` e `sustar`. |
 | Conversões | `texto()`, `inteiro()`, `numero()` e `real()` entre valores primitivos. |
 | Funções | Funções com parâmetros tipados, chamadas, retornos e recursão. Parâmetros sem tipo valem quando o tipo de retorno é explícito ou a função não devolve valor: o tipo vem dos argumentos das chamadas, que precisam concordar. Funções e métodos leem e alteram as variáveis de topo. |
-| Vetores e tuplas | Literais, leitura e atribuição por índice (índice negativo conta do fim, como em `v[-1]`) e `tamanho()`. Vetores também aceitam `adicionar()`, `inclui()`, `ordenar()`, `juntar()`, `removerUltimo()`, `valores()`. Intervalos como `v[1:3]`, `v[:3]`, `v[-2:]` e `v[::2]` valem em vetores, tuplas e textos, com passo, inclusive negativo (`v[::-1]`). O vetor vazio `[]` assume o tipo do destino, como em `var v: inteiro[] = []`. |
+| Vetores e tuplas | Literais, leitura e atribuição por índice (índice negativo conta do fim, como em `v[-1]`) e `tamanho()`. Vetores também aceitam `adicionar()`, `empilhar()`, `inclui()`, `contem()`, `ordenar()`, `juntar()`, `remover()`, `removerPrimeiro()`, `removerUltimo()`, `inverter()`, `fatiar()`, `somar()`, `concatenar()`, `encaixar()`, `paraTupla()`, `valores()`. Intervalos como `v[1:3]`, `v[:3]`, `v[-2:]` e `v[::2]` valem em vetores, tuplas e textos, com passo, inclusive negativo (`v[::-1]`). O vetor vazio `[]` assume o tipo do destino, como em `var v: inteiro[] = []`. |
 | Dicionários | Literais com chaves primitivas e valores primitivos, vetores, dicionários, tuplas ou objetos, leitura e atribuição por chave, `tamanho()`, `chaves()` e `valores()`. O dicionário vazio `{}` assume o tipo do destino. |
 | Texto | Concatenação com `+`, interpolação com `${expressão}`, comparação de ordem (`<`, `>`), leitura por índice (`t[0]`, `t[-1]`) e métodos como `tamanho()`, `aparar()`, `substituir()` (troca a primeira ocorrência), `dividir()` (devolve um vetor de textos), `fatiar()`, `encontrar()` e `maiusculo()`. |
 | Nulo | `nulo` em textos, vetores, tuplas, dicionários e objetos (em variáveis, argumentos, retornos, propriedades e elementos) e em variáveis `inteiro`, `número` e `lógico`. `== nulo` e `!= nulo`, `caso nulo` em `escolha`, e `escreva`, concatenação e interpolação mostram `nulo`. Nas contas, uma variável numérica nula vale zero, como no interpretador. |
