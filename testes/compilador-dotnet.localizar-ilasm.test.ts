@@ -11,11 +11,7 @@ function criarAmbiente(
 
 describe('Localização do ilasm', () => {
     it('Usa a variável ILASM quando aponta para um arquivo', () => {
-        const ambiente = criarAmbiente(
-            'linux',
-            { ILASM: '/opt/ilasm/ilasm', PATH: '/usr/bin' },
-            ['/opt/ilasm/ilasm', '/usr/bin/ilasm']
-        );
+        const ambiente = criarAmbiente('linux', { ILASM: '/opt/ilasm/ilasm', PATH: '/usr/bin' }, ['/opt/ilasm/ilasm', '/usr/bin/ilasm']);
         expect(localizarIlasm(ambiente)).toEqual({ origem: 'variavel', caminho: '/opt/ilasm/ilasm' });
     });
 
@@ -37,21 +33,19 @@ describe('Localização do ilasm', () => {
 
     it('Acha o primeiro ilasm do PATH no Linux e no macOS', () => {
         for (const plataforma of ['linux', 'darwin'] as NodeJS.Platform[]) {
-            const ambiente = criarAmbiente(
-                plataforma,
-                { PATH: '/usr/local/bin::/opt/ilasm:/usr/bin' },
-                ['/opt/ilasm/ilasm', '/usr/bin/ilasm']
-            );
+            const ambiente = criarAmbiente(plataforma, { PATH: '/usr/local/bin::/opt/ilasm:/usr/bin' }, [
+                '/opt/ilasm/ilasm',
+                '/usr/bin/ilasm',
+            ]);
             expect(localizarIlasm(ambiente)).toEqual({ origem: 'path', caminho: '/opt/ilasm/ilasm' });
         }
     });
 
     it('Acha o ilasm.exe do Path no Windows, com diretórios entre aspas', () => {
-        const ambiente = criarAmbiente(
-            'win32',
-            { Path: 'C:\\Windows;"C:\\Program Files\\ilasm";C:\\outro' },
-            ['C:\\Program Files\\ilasm\\ilasm.exe', 'C:\\outro\\ilasm.exe']
-        );
+        const ambiente = criarAmbiente('win32', { Path: 'C:\\Windows;"C:\\Program Files\\ilasm";C:\\outro' }, [
+            'C:\\Program Files\\ilasm\\ilasm.exe',
+            'C:\\outro\\ilasm.exe',
+        ]);
         expect(localizarIlasm(ambiente)).toEqual({ origem: 'path', caminho: 'C:\\Program Files\\ilasm\\ilasm.exe' });
     });
 

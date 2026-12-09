@@ -51,9 +51,7 @@ function lerVariavel(ambiente: AmbienteBuscaIlasm, nome: string): string | undef
 export function localizarIlasm(ambiente: AmbienteBuscaIlasm = AMBIENTE_DO_PROCESSO): LocalizacaoIlasm {
     const variavel = lerVariavel(ambiente, 'ILASM');
     if (variavel) {
-        return ambiente.ehArquivo(variavel)
-            ? { origem: 'variavel', caminho: variavel }
-            : { origem: 'variavelInvalida', caminho: variavel };
+        return ambiente.ehArquivo(variavel) ? { origem: 'variavel', caminho: variavel } : { origem: 'variavelInvalida', caminho: variavel };
     }
 
     const windows = ambiente.plataforma === 'win32';

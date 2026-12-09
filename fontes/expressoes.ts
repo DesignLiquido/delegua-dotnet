@@ -75,11 +75,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         return true;
     }
 
-    protected async emitirSaltoCondicional(
-        construto: any,
-        rotulo: string,
-        saltarQuandoVerdadeiro: boolean
-    ): Promise<void> {
+    protected async emitirSaltoCondicional(construto: any, rotulo: string, saltarQuandoVerdadeiro: boolean): Promise<void> {
         const tipo = await construto.aceitar(this as any);
         this.emitirValorLogico(construto, tipo);
         this.instrucoes.push(`${saltarQuandoVerdadeiro ? 'brtrue' : 'brfalse'} ${rotulo}`);
@@ -142,7 +138,10 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             (tipoEsquerdo === 'nulo' || tipoDireito === 'nulo') &&
             tipoGuardaNuloEmPresenca(tipoEsquerdo === 'nulo' ? tipoDireito : tipoEsquerdo)
         ) {
-            for (const [lado, tipo] of [[expressao.esquerda, tipoEsquerdo], [expressao.direita, tipoDireito]] as [any, string][]) {
+            for (const [lado, tipo] of [
+                [expressao.esquerda, tipoEsquerdo],
+                [expressao.direita, tipoDireito],
+            ] as [any, string][]) {
                 if (tipo === 'nulo') {
                     await this.emitirNuloSemValor(lado);
                 } else if (!(await this.emitirLeituraOpcional(lado))) {
@@ -158,7 +157,11 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
         const tiposPrimitivosIguais =
             (tipoEhNumerico(tipoEsquerdo) && tipoEhNumerico(tipoDireito)) || (tipoEsquerdo === 'logico' && tipoDireito === 'logico');
-        if (igualdade && tiposPrimitivosIguais && (this.ehLeituraOpcional(expressao.esquerda) || this.ehLeituraOpcional(expressao.direita))) {
+        if (
+            igualdade &&
+            tiposPrimitivosIguais &&
+            (this.ehLeituraOpcional(expressao.esquerda) || this.ehLeituraOpcional(expressao.direita))
+        ) {
             await this.emitirIgualdadeComPresenca(expressao, tipoEsquerdo, tipoDireito, tipoComparacao === 'DIFERENTE');
             return;
         }
@@ -213,7 +216,11 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
         // Ordem entre textos: o interpretador compara como o JavaScript, unidade UTF-16 a
         // unidade UTF-16, que é o que `String.CompareOrdinal` faz.
-        if (['MAIOR', 'MAIOR_IGUAL', 'MENOR', 'MENOR_IGUAL'].includes(tipoComparacao) && tipoEsquerdo === 'texto' && tipoDireito === 'texto') {
+        if (
+            ['MAIOR', 'MAIOR_IGUAL', 'MENOR', 'MENOR_IGUAL'].includes(tipoComparacao) &&
+            tipoEsquerdo === 'texto' &&
+            tipoDireito === 'texto'
+        ) {
             await expressao.esquerda.aceitar(this as any);
             await expressao.direita.aceitar(this as any);
             this.instrucoes.push('call int32 [mscorlib]System.String::CompareOrdinal(string, string)', 'ldc.i4.0');
@@ -253,11 +260,19 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
      * o mesmo valor. Como o valor de um nulo é sempre o padrão (zero), basta comparar os
      * valores e as presenças. Cada lado vai para temporários na ordem de avaliação.
      */
-    private async emitirIgualdadeComPresenca(expressao: Binario, tipoEsquerdo: string, tipoDireito: string, diferente: boolean): Promise<void> {
+    private async emitirIgualdadeComPresenca(
+        expressao: Binario,
+        tipoEsquerdo: string,
+        tipoDireito: string,
+        diferente: boolean
+    ): Promise<void> {
         const tipoComum =
             tipoEsquerdo === 'logico' ? 'logico' : tipoEsquerdo === 'numero' || tipoDireito === 'numero' ? 'numero' : 'inteiro';
         const lados: Array<{ valor: VariavelLocal; presenca?: VariavelLocal }> = [];
-        for (const [lado, tipo] of [[expressao.esquerda, tipoEsquerdo], [expressao.direita, tipoDireito]] as [any, string][]) {
+        for (const [lado, tipo] of [
+            [expressao.esquerda, tipoEsquerdo],
+            [expressao.direita, tipoDireito],
+        ] as [any, string][]) {
             let presenca: VariavelLocal | undefined;
             const opcional = await this.emitirLeituraOpcional(lado);
             if (opcional) {
@@ -503,9 +518,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                 ? 'texto'
                 : undefined;
         if (!tipoAuxiliar) {
-            throw new ErroCompilador(
-                `Acesso por intervalo suportado apenas em vetores, tuplas e textos, mas recebeu '${tipoColecao}'.`
-            );
+            throw new ErroCompilador(`Acesso por intervalo suportado apenas em vetores, tuplas e textos, mas recebeu '${tipoColecao}'.`);
         }
 
         for (const indice of [indiceInicio, indiceFim, indicePasso]) {
@@ -517,7 +530,11 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         }
 
         await entidadeChamada.aceitar(this);
-        for (const [indice, padrao] of [[indiceInicio, 0], [indiceFim, 0], [indicePasso, 1]] as const) {
+        for (const [indice, padrao] of [
+            [indiceInicio, 0],
+            [indiceFim, 0],
+            [indicePasso, 1],
+        ] as const) {
             if (indice) {
                 await this.emitirConstrutoExigindoValor(indice, 'inteiro');
             } else {
@@ -536,9 +553,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             this.instrucoes.push(`call !!0[] 'fatiar_tupla'<${tipoElemento}>(!!0[], ${argumentos})`);
         } else {
             const tipoElemento = this.mapearTipoElementoCil(obterTipoElementoVetor(tipoColecao));
-            this.instrucoes.push(
-                `call ${TIPO_LISTA_CIL}<!!0> 'fatiar_vetor'<${tipoElemento}>(${TIPO_LISTA_CIL}<!!0>, ${argumentos})`
-            );
+            this.instrucoes.push(`call ${TIPO_LISTA_CIL}<!!0> 'fatiar_vetor'<${tipoElemento}>(${TIPO_LISTA_CIL}<!!0>, ${argumentos})`);
         }
         return tipoColecao;
     }
@@ -902,8 +917,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             throw new AlargamentoDeVariavel(local.declaracao, local.armazenamento === 'global');
         }
 
-        const atribuicaoValida =
-            truncar || this.tipoAtribuivel(tipoValor, local.tipoDelegua);
+        const atribuicaoValida = truncar || this.tipoAtribuivel(tipoValor, local.tipoDelegua);
 
         if (!atribuicaoValida) {
             throw new ErroCompilador(
@@ -926,7 +940,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             throw new PresencaDeVariavel(nome);
         }
 
-        const opcional = local.presenca && await this.emitirLeituraOpcional(expressao.valor);
+        const opcional = local.presenca && (await this.emitirLeituraOpcional(expressao.valor));
         if (opcional) {
             this.emitirArmazenamentoVariavel(local.presenca);
             this.emitirCarregamentoVariavel(opcional);
@@ -962,12 +976,9 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             }
 
             const tipoValor = this.resolverTipoParaDestino(expressao.valor, tipoElemento);
-            const tipoCompativel =
-                this.tipoAtribuivel(tipoValor, tipoElemento);
+            const tipoCompativel = this.tipoAtribuivel(tipoValor, tipoElemento);
             if (!tipoCompativel) {
-                throw new ErroCompilador(
-                    `Não pode atribuir valor do tipo '${tipoValor}' a vetor de elementos '${tipoElemento}'.`
-                );
+                throw new ErroCompilador(`Não pode atribuir valor do tipo '${tipoValor}' a vetor de elementos '${tipoElemento}'.`);
             }
 
             // Como no interpretador, o vetor, o índice e o valor são avaliados antes de conferir
@@ -1015,12 +1026,9 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             const tipoIndice = this.resolverTipoIndiceDicionario(expressao.indice, tipos.chave);
 
             const tipoValor = this.resolverTipoParaDestino(expressao.valor, tipos.valor);
-            const tipoCompativel =
-                this.tipoAtribuivel(tipoValor, tipos.valor);
+            const tipoCompativel = this.tipoAtribuivel(tipoValor, tipos.valor);
             if (!tipoCompativel) {
-                throw new ErroCompilador(
-                    `Não pode atribuir valor do tipo '${tipoValor}' a dicionário de valores '${tipos.valor}'.`
-                );
+                throw new ErroCompilador(`Não pode atribuir valor do tipo '${tipoValor}' a dicionário de valores '${tipos.valor}'.`);
             }
 
             const tipoDicionarioCil = this.mapearTipoCil(tipoObjeto);
@@ -1076,8 +1084,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                     const argumento = expressao.argumentos[indice];
                     const parametro = metodoClasse.parametros[indice];
                     const tipoArgumento = this.resolverTipoParaDestino(argumento, parametro.tipoDelegua);
-                    const compativel =
-                        this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
+                    const compativel = this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
                     if (!compativel) {
                         throw new ErroCompilador(
                             `Argumento ${indice + 1} do método '${classe.nome}.${metodoClasse.nome}' deve ser '${parametro.tipoDelegua}', mas recebeu '${tipoArgumento}'.`
@@ -1150,8 +1157,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             const argumento = expressao.argumentos[indice];
             const parametro = funcao.parametros[indice];
             const tipoArgumento = this.resolverTipoParaDestino(argumento, parametro.tipoDelegua);
-            const tipoCompativel =
-                this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
+            const tipoCompativel = this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
 
             if (!tipoCompativel) {
                 throw new ErroCompilador(
@@ -1162,9 +1168,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua);
         }
 
-        this.instrucoes.push(
-            `call ${funcao.tipoRetornoCil} ${funcao.nomeCil}(${funcao.parametros.map((p) => p.tipoCil).join(', ')})`
-        );
+        this.instrucoes.push(`call ${funcao.tipoRetornoCil} ${funcao.nomeCil}(${funcao.parametros.map((p) => p.tipoCil).join(', ')})`);
         return funcao.tipoRetornoDelegua;
     }
 
@@ -1325,12 +1329,9 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             classe.campos.set(nomeCampo, campo);
         }
 
-        const compativel =
-            this.tipoAtribuivel(tipoValor, campo.tipoDelegua);
+        const compativel = this.tipoAtribuivel(tipoValor, campo.tipoDelegua);
         if (!compativel) {
-            throw new ErroCompilador(
-                `Propriedade '${classe.nome}.${nomeCampo}' é '${campo.tipoDelegua}', mas recebeu '${tipoValor}'.`
-            );
+            throw new ErroCompilador(`Propriedade '${classe.nome}.${nomeCampo}' é '${campo.tipoDelegua}', mas recebeu '${tipoValor}'.`);
         }
 
         await expressao.objeto.aceitar(this as any);

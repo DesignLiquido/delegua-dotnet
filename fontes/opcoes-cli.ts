@@ -95,7 +95,10 @@ export function criarProgramaCli(versao: string, descricao = ''): Command {
         .description(descricao)
         .usage('[opções] <arquivo.delegua>')
         .argument('[arquivo]', 'arquivo .delegua a compilar')
-        .option('-s, --saida <diretório>', 'diretório onde gravar o .il, o .exe e o .runtimeconfig.json (padrão: o da entrada; criado se não existir)')
+        .option(
+            '-s, --saida <diretório>',
+            'diretório onde gravar o .il, o .exe e o .runtimeconfig.json (padrão: o da entrada; criado se não existir)'
+        )
         .option('--somente-il', 'gera só o .il, sem procurar o montador')
         .option('-e, --executar', 'depois de montar, executa o programa com dotnet e devolve o código de saída dele')
         .version(versao, '-V, --version', 'mostra a versão')

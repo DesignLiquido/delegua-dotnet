@@ -56,12 +56,7 @@ describe('CompiladorDotnet - Var', () => {
 
     it('Var sombreada em bloco ganha um local próprio e todos entram no .locals', async () => {
         const compilador = new CompiladorDotnet();
-        const resultado = await compilador.compilar([
-            'var x = 1',
-            'se (verdadeiro) { var x = "a"',
-            ' escreva(x) }',
-            'escreva(x)',
-        ]);
+        const resultado = await compilador.compilar(['var x = 1', 'se (verdadeiro) { var x = "a"', ' escreva(x) }', 'escreva(x)']);
 
         expect(resultado).toContain('.locals init (int32 V_0, string V_1)');
         expect(resultado).toMatch(
@@ -72,19 +67,16 @@ describe('CompiladorDotnet - Var', () => {
 
     it('Var de bloco não fica visível depois do bloco', async () => {
         const compilador = new CompiladorDotnet();
-        await expect(
-            compilador.compilar(['escolha (1) { caso 1: var z = 3 }', 'escreva(z)'])
-        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2, message: "Variável 'z' não declarada." });
+        await expect(compilador.compilar(['escolha (1) { caso 1: var z = 3 }', 'escreva(z)'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Variável 'z' não declarada.",
+        });
     });
 
     it('Var de topo usada em função vira campo estático', async () => {
         const compilador = new CompiladorDotnet();
-        const resultado = await compilador.compilar([
-            'var x = 1',
-            'var y = 2',
-            'funcao f(): inteiro { retorna x }',
-            'escreva(y)',
-        ]);
+        const resultado = await compilador.compilar(['var x = 1', 'var y = 2', 'funcao f(): inteiro { retorna x }', 'escreva(y)']);
 
         expect(resultado).toContain(".field public static int32 'global_x'");
         expect(resultado).toContain("stsfld int32 'global_x'");
@@ -141,7 +133,9 @@ describe('CompiladorDotnet - Var', () => {
             'escreva(real(3))',
         ]);
 
-        expect(resultado).toContain('.locals init (float64 V_0, float64 V_1, class [mscorlib]System.Collections.Generic.List`1<float64> V_2)');
+        expect(resultado).toContain(
+            '.locals init (float64 V_0, float64 V_1, class [mscorlib]System.Collections.Generic.List`1<float64> V_2)'
+        );
         // O parser marca como `real` os literais que vão para um destino `real`.
         expect(resultado).toMatch(/ldc\.r8 1\.0\s+stloc 0/);
         expect(resultado).toContain('ldc.r8 3.0');
@@ -149,10 +143,7 @@ describe('CompiladorDotnet - Var', () => {
 
     it('Var de bloco com o nome de uma variável usada em função continua local', async () => {
         const compilador = new CompiladorDotnet();
-        const resultado = await compilador.compilar([
-            'se (verdadeiro) { var x = 1 }',
-            'funcao f(x: inteiro): inteiro { retorna x }',
-        ]);
+        const resultado = await compilador.compilar(['se (verdadeiro) { var x = 1 }', 'funcao f(x: inteiro): inteiro { retorna x }']);
 
         expect(resultado).not.toContain('.field');
         expect(resultado).toContain('.locals init (int32 V_0)');

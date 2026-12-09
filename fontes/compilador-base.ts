@@ -54,7 +54,10 @@ export abstract class Recompilacao extends Error {}
  * variável guarda números quaisquer; aqui ela passa a ser `numero` desde a declaração.
  */
 export class AlargamentoDeVariavel extends Recompilacao {
-    constructor(readonly declaracao: Var | Const, readonly global: boolean) {
+    constructor(
+        readonly declaracao: Var | Const,
+        readonly global: boolean
+    ) {
         super(`Variável '${declaracao.simbolo.lexema}' alargada para 'numero'.`);
         this.name = 'AlargamentoDeVariavel';
     }
@@ -78,7 +81,10 @@ export class PresencaDeVariavel extends Recompilacao {
  * tipo conhecido) ou o alargou (`inteiro` para `numero`, subclasse para a classe base).
  */
 export class TipoDeParametroInferido extends Recompilacao {
-    constructor(readonly parametro: object, readonly tipo: string) {
+    constructor(
+        readonly parametro: object,
+        readonly tipo: string
+    ) {
         super(`Parâmetro sem tipo inferido como '${tipo}'.`);
         this.name = 'TipoDeParametroInferido';
     }
@@ -233,7 +239,9 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
                 return;
             case 'inteiro':
                 this.instrucoes.push(`box ${this.mapearTipoCil(tipoDelegua)}`);
-                this.instrucoes.push('call class [mscorlib]System.Globalization.CultureInfo [mscorlib]System.Globalization.CultureInfo::get_InvariantCulture()');
+                this.instrucoes.push(
+                    'call class [mscorlib]System.Globalization.CultureInfo [mscorlib]System.Globalization.CultureInfo::get_InvariantCulture()'
+                );
                 this.instrucoes.push('call string [mscorlib]System.Convert::ToString(object, class [mscorlib]System.IFormatProvider)');
                 return;
             default:
@@ -408,9 +416,7 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
         // A anotação `dicionario` não diz os tipos da chave e do valor, e o parser de Delégua
         // recusa a forma `dicionario<texto, inteiro>`.
         if (tipoDelegua === 'dicionario' || tipoDelegua === 'dicionário') {
-            throw new ErroCompilador(
-                "Tipo 'dicionário' sem os tipos da chave e do valor não é suportado nesta fase do compilador."
-            );
+            throw new ErroCompilador("Tipo 'dicionário' sem os tipos da chave e do valor não é suportado nesta fase do compilador.");
         }
 
         const tipoCil = MAPA_TIPOS_CIL[tipoDelegua];
@@ -463,7 +469,10 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
         }
     }
 
-    protected localizarMetodoClasse(nomeClasse: string, nomeMetodo: string): { classeDona: ClasseCompilada; metodo: MetodoClasseCompilado } | null {
+    protected localizarMetodoClasse(
+        nomeClasse: string,
+        nomeMetodo: string
+    ): { classeDona: ClasseCompilada; metodo: MetodoClasseCompilado } | null {
         let classeAtual = this.classes.get(nomeClasse);
 
         while (classeAtual) {
@@ -478,7 +487,10 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
         return null;
     }
 
-    protected localizarCampoClasse(nomeClasse: string, nomeCampo: string): { classeDona: ClasseCompilada; campo: CampoClasseCompilado } | null {
+    protected localizarCampoClasse(
+        nomeClasse: string,
+        nomeCampo: string
+    ): { classeDona: ClasseCompilada; campo: CampoClasseCompilado } | null {
         let classeAtual = this.classes.get(nomeClasse);
 
         while (classeAtual) {

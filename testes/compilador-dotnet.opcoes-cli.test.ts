@@ -114,7 +114,15 @@ describe('Opções da CLI', () => {
         expect(resultado.codigo).toBe(0);
         expect(resultado.saida).toMatch(/^Uso: delegua-dotnet \[opções\] <arquivo\.delegua>/);
         expect(resultado.saida).toContain('Descrição de teste.');
-        for (const trecho of ['Argumentos:', 'Opções:', '-s, --saida <diretório>', '--somente-il', '-e, --executar', '-V, --version', '-h, --help']) {
+        for (const trecho of [
+            'Argumentos:',
+            'Opções:',
+            '-s, --saida <diretório>',
+            '--somente-il',
+            '-e, --executar',
+            '-V, --version',
+            '-h, --help',
+        ]) {
             expect(resultado.saida).toContain(trecho);
         }
     });

@@ -93,16 +93,12 @@ export abstract class CompiladorColecoes extends CompiladorInferencia {
         }
 
         if (tipoEhVetor(tipoColecao)) {
-            this.instrucoes.push(
-                `callvirt instance int32 ${this.mapearTipoVetorCil(obterTipoElementoVetor(tipoColecao))}::get_Count()`
-            );
+            this.instrucoes.push(`callvirt instance int32 ${this.mapearTipoVetorCil(obterTipoElementoVetor(tipoColecao))}::get_Count()`);
             return;
         }
 
         if (tipoEhDicionario(tipoColecao)) {
-            this.instrucoes.push(
-                `callvirt instance int32 ${this.mapearTipoCil(tipoColecao)}::get_Count()`
-            );
+            this.instrucoes.push(`callvirt instance int32 ${this.mapearTipoCil(tipoColecao)}::get_Count()`);
             return;
         }
 
@@ -139,8 +135,7 @@ export abstract class CompiladorColecoes extends CompiladorInferencia {
         return (
             Boolean(this.variavelDePosIncrementoComPresenca(expressao)) ||
             Boolean(this.propriedadeComPresenca(expressao)) ||
-            (expressao instanceof AcessoIndiceVariavel &&
-                tipoEhDicionario(this.resolverTipoConstruto(expressao.entidadeChamada)))
+            (expressao instanceof AcessoIndiceVariavel && tipoEhDicionario(this.resolverTipoConstruto(expressao.entidadeChamada)))
         );
     }
 

@@ -23,9 +23,7 @@ const VERSAO_RUNTIME = /^(\d+)\.(\d+)\.(\d+)(?:-(\S+))?$/;
 
 /** As versões de `Microsoft.NETCore.App` listadas por `dotnet --list-runtimes`, na ordem da saída. */
 export function listarRuntimesNetCore(saida: string): string[] {
-    return [...saida.matchAll(/^Microsoft\.NETCore\.App (\S+)/gm)]
-        .map((linha) => linha[1])
-        .filter((versao) => VERSAO_RUNTIME.test(versao));
+    return [...saida.matchAll(/^Microsoft\.NETCore\.App (\S+)/gm)].map((linha) => linha[1]).filter((versao) => VERSAO_RUNTIME.test(versao));
 }
 
 function ehPrevia(versao: string): boolean {
@@ -73,11 +71,7 @@ export function tfmDaVersao(versao: string): string {
  * Escolhe o runtime. `saida` é a saída de `dotnet --list-runtimes`, ou `null` quando o
  * `dotnet` não pôde ser executado; `linha` é a linha pedida (vazia ou ausente: qualquer uma).
  */
-export function escolherRuntimeDotnet(
-    saida: string | null,
-    linha?: string,
-    preferirEstavel = true
-): EscolhaRuntimeDotnet {
+export function escolherRuntimeDotnet(saida: string | null, linha?: string, preferirEstavel = true): EscolhaRuntimeDotnet {
     if (saida === null) {
         return { situacao: 'dotnetAusente' };
     }
@@ -107,8 +101,7 @@ export function mensagemRuntimeNaoEncontrado(escolha: EscolhaRuntimeDotnet): str
     switch (escolha.situacao) {
         case 'dotnetAusente':
             return (
-                'Não foi possível executar "dotnet --list-runtimes": o .NET não está instalado ' +
-                'ou o comando "dotnet" não está no PATH.'
+                'Não foi possível executar "dotnet --list-runtimes": o .NET não está instalado ' + 'ou o comando "dotnet" não está no PATH.'
             );
         case 'semRuntime':
             return 'Nenhum runtime Microsoft.NETCore.App foi encontrado em "dotnet --list-runtimes".';

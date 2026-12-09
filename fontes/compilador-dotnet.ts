@@ -249,7 +249,11 @@ export class CompiladorDotnet extends CompiladorExpressoes {
      */
     private anotarLinhaNosVisitantes(): void {
         const nomes = new Set<string>();
-        for (let prototipo = Object.getPrototypeOf(this); prototipo && prototipo !== Object.prototype; prototipo = Object.getPrototypeOf(prototipo)) {
+        for (
+            let prototipo = Object.getPrototypeOf(this);
+            prototipo && prototipo !== Object.prototype;
+            prototipo = Object.getPrototypeOf(prototipo)
+        ) {
             for (const nome of Object.getOwnPropertyNames(prototipo)) {
                 if (nome.startsWith('visitar')) nomes.add(nome);
             }
@@ -262,7 +266,9 @@ export class CompiladorDotnet extends CompiladorExpressoes {
                 try {
                     const resultado = original.call(this, no, ...argumentos);
                     return resultado instanceof Promise
-                        ? resultado.catch((erro: unknown) => { throw anotarLinha(erro, no); })
+                        ? resultado.catch((erro: unknown) => {
+                              throw anotarLinha(erro, no);
+                          })
                         : resultado;
                 } catch (erro) {
                     throw anotarLinha(erro, no);
@@ -396,8 +402,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
 
         // Funções e classes são compiladas depois do código de topo, quando todas as
         // variáveis globais e seus tipos já estão registrados.
-        const ehFuncaoOuClasse = (declaracao: Declaracao) =>
-            declaracao instanceof FuncaoDeclaracao || declaracao instanceof Classe;
+        const ehFuncaoOuClasse = (declaracao: Declaracao) => declaracao instanceof FuncaoDeclaracao || declaracao instanceof Classe;
         for (const declaracao of declaracoes.filter((declaracao) => !ehFuncaoOuClasse(declaracao))) {
             await declaracao.aceitar(this as any);
         }
@@ -468,21 +473,18 @@ export class CompiladorDotnet extends CompiladorExpressoes {
                 this.avaliadorSintatico.atual === simbolos.length &&
                 simbolos.length > 0
             ) {
-                throw new ErroCompilador(
-                    'Fim inesperado do arquivo.',
-                    simbolos[simbolos.length - 1].linha
-                );
+                throw new ErroCompilador('Fim inesperado do arquivo.', simbolos[simbolos.length - 1].linha);
             }
 
             // Outras exceções do parser: um `Error` com mensagem para o usuário, ou uma
             // falha interna dele (`TypeError` etc.), que não deve chegar como erro de JavaScript.
             if (erro instanceof Error) {
                 // Fora da lista, a exceção escapou de `analisar`, e o parser parou onde ela nasceu.
-                const linha = (this.avaliadorSintatico as AvaliadorSintaticoComLinha).linhasDosErros.get(erro) ??
+                const linha =
+                    (this.avaliadorSintatico as AvaliadorSintaticoComLinha).linhasDosErros.get(erro) ??
                     simbolos[this.avaliadorSintatico.atual - 1]?.linha;
-                const mensagem = erro.constructor === Error
-                    ? erro.message
-                    : `Erro interno do avaliador sintático de Delégua: ${erro.message}`;
+                const mensagem =
+                    erro.constructor === Error ? erro.message : `Erro interno do avaliador sintático de Delégua: ${erro.message}`;
                 throw new ErroCompilador(mensagem, linha);
             }
 
@@ -506,12 +508,10 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         const classesCompiladas = this.classesCompiladas.map(
             ({ nome, texto }) => texto + (this.usaTextoDeObjeto ? `\n${this.montarMetodoTextoDeObjeto(nome)}\n` : '') + '}'
         );
-        const escreveNoConsole = [...this.instrucoes, ...this.metodosCompilados, ...classesCompiladas].some(
-            (trecho) => trecho.includes('[mscorlib]System.Console::Write')
+        const escreveNoConsole = [...this.instrucoes, ...this.metodosCompilados, ...classesCompiladas].some((trecho) =>
+            trecho.includes('[mscorlib]System.Console::Write')
         );
-        const configuracaoSaida = escreveNoConsole
-            ? PROLOGO_SAIDA_UTF8.map((instrucao) => `    ${instrucao}\n`).join('')
-            : '';
+        const configuracaoSaida = escreveNoConsole ? PROLOGO_SAIDA_UTF8.map((instrucao) => `    ${instrucao}\n`).join('') : '';
 
         const campos = this.camposGlobais.map((campo) => `.field public static ${campo.tipoCil} ${campo.nomeCampo}\n`).join('');
 
@@ -532,8 +532,12 @@ export class CompiladorDotnet extends CompiladorExpressoes {
             (this.metodosCompilados.length ? `\n${this.metodosCompilados.join('\n\n')}\n` : '') +
             (classesCompiladas.length ? `\n${classesCompiladas.join('\n\n')}\n` : '') +
             (this.usaOrdenacaoChaves ? ORDENAR_CHAVES_CIL : '') +
-            [...this.metodosTextoDeColecao.values()].map((metodo) => `
-${metodo.corpo}`).join('') +
+            [...this.metodosTextoDeColecao.values()]
+                .map(
+                    (metodo) => `
+${metodo.corpo}`
+                )
+                .join('') +
             (this.usaTextoJson ? this.montarMetodoTextoJson() : '') +
             (this.usaTextoOuNulo ? TEXTO_OU_NULO_CIL : '') +
             (this.usaExigenciaPresenca ? EXIGIR_PRESENCA_CIL : '') +
@@ -745,9 +749,7 @@ ${metodo.corpo}`).join('') +
         // da classe mais próxima na cadeia que declarar um (`emitirChamadaConstrutor`).
         const construtorEfetivo: ConstrutorEfetivo = (nomeClasse) => {
             for (let classe = this.classes.get(nomeClasse); classe; classe = this.classes.get(classe.superClasseNome)) {
-                const construtor = declaracoesDeClasse
-                    .get(classe.nome)
-                    ?.metodos.find((metodo) => metodo.simbolo.lexema === 'construtor');
+                const construtor = declaracoesDeClasse.get(classe.nome)?.metodos.find((metodo) => metodo.simbolo.lexema === 'construtor');
                 if (construtor) return { construtor, classe: classe.nome };
             }
             return undefined;
@@ -1157,7 +1159,7 @@ ${metodo.corpo}`).join('') +
         };
         declaracoes.forEach(coletar);
 
-        for (let mudou = true; mudou; ) {
+        for (let mudou = true; mudou;) {
             mudou = false;
             for (const { nome, valor } of atribuicoes) {
                 let origem = valor;
@@ -1203,7 +1205,13 @@ ${metodo.corpo}`).join('') +
                 return undefined;
             }
 
-            if (no instanceof Atribuir && no.alvo instanceof Variavel && no.alvo.simbolo.lexema === nome && !no.indice && !this.ehLiteralNulo(no.valor)) {
+            if (
+                no instanceof Atribuir &&
+                no.alvo instanceof Variavel &&
+                no.alvo.simbolo.lexema === nome &&
+                !no.indice &&
+                !this.ehLiteralNulo(no.valor)
+            ) {
                 return no;
             }
             if (no instanceof FuncaoDeclaracao && no.funcao.parametros.some((parametro: any) => parametro.nome.lexema === nome)) {
@@ -1227,11 +1235,11 @@ ${metodo.corpo}`).join('') +
                 no.forEach((item, posicao) => {
                     if (!this.ehDeclaracaoNulaSemTipo(item)) return;
                     const nome = item.simbolo.lexema;
-                    const funcoesAnteriores = no === declaracoes
-                        ? no.slice(0, posicao).filter((anterior) => anterior instanceof FuncaoDeclaracao || anterior instanceof Classe)
-                        : [];
-                    const atribuicao =
-                        buscar(no.slice(posicao + 1), nome, new Set()) ?? buscar(funcoesAnteriores, nome, new Set());
+                    const funcoesAnteriores =
+                        no === declaracoes
+                            ? no.slice(0, posicao).filter((anterior) => anterior instanceof FuncaoDeclaracao || anterior instanceof Classe)
+                            : [];
+                    const atribuicao = buscar(no.slice(posicao + 1), nome, new Set()) ?? buscar(funcoesAnteriores, nome, new Set());
                     if (atribuicao) this.primeiraAtribuicaoDeNulo.set(item, atribuicao);
                 });
             }
@@ -1397,9 +1405,10 @@ ${metodo.corpo}`).join('') +
         }
 
         // Um valor primitivo que pode ser nulo leva a presença junto (`caso nulo`).
-        const presencaEscolha = tipoGuardaNuloEmPresenca(tipoEscolha) && this.ehLeituraOpcional(declaracao.identificadorOuLiteral)
-            ? this.reservarLocalTemporario('logico')
-            : undefined;
+        const presencaEscolha =
+            tipoGuardaNuloEmPresenca(tipoEscolha) && this.ehLeituraOpcional(declaracao.identificadorOuLiteral)
+                ? this.reservarLocalTemporario('logico')
+                : undefined;
         const localEscolha = this.reservarLocalTemporario(tipoEscolha);
         if (presencaEscolha) {
             const opcional = await this.emitirLeituraOpcional(declaracao.identificadorOuLiteral);
@@ -1455,9 +1464,7 @@ ${metodo.corpo}`).join('') +
      */
     private resolverModificadoresVirtuais(metodo: MetodoClasseCompilado): string {
         const classe = this.classeAtual;
-        const metodoBase = classe.superClasseNome
-            ? this.localizarMetodoClasse(classe.superClasseNome, metodo.nome)
-            : null;
+        const metodoBase = classe.superClasseNome ? this.localizarMetodoClasse(classe.superClasseNome, metodo.nome) : null;
         if (!metodoBase) {
             return 'newslot virtual';
         }
@@ -1626,7 +1633,9 @@ ${metodo.corpo}`).join('') +
                     `    .maxstack 8\n` +
                     `    ldarg 0\n` +
                     `    ${chamadaBase}\n` +
-                    this.instrucoesIniciarCamposTexto(classe).map((instrucao) => `    ${instrucao}\n`).join('') +
+                    this.instrucoesIniciarCamposTexto(classe)
+                        .map((instrucao) => `    ${instrucao}\n`)
+                        .join('') +
                     `    ret\n` +
                     `  }`,
             ];
@@ -1948,9 +1957,7 @@ ${metodo.corpo}`).join('') +
         const rotuloFim = this.gerarRotulo();
         // Sem `finalmente`, o `tente` sem `pegue` e o `senão` ficam fora de bloco protegido.
         const emitirBloco = (declaracoes: Declaracao[]) =>
-            caminhoFinalmente
-                ? this.emitirBlocoProtegido('tente', declaracoes)
-                : this.emitirDeclaracoesEmNovoEscopo(declaracoes);
+            caminhoFinalmente ? this.emitirBlocoProtegido('tente', declaracoes) : this.emitirDeclaracoesEmNovoEscopo(declaracoes);
         if (caminhoFinalmente) {
             this.instrucoes.push('.try');
             this.instrucoes.push('{');
@@ -2130,9 +2137,7 @@ ${metodo.corpo}`).join('') +
     }
 
     async visitarDeclaracaoPara(declaracao: Para): Promise<any> {
-        const inicializador = Array.isArray(declaracao.inicializador)
-            ? declaracao.inicializador[0]
-            : declaracao.inicializador;
+        const inicializador = Array.isArray(declaracao.inicializador) ? declaracao.inicializador[0] : declaracao.inicializador;
 
         if (inicializador) {
             await inicializador.aceitar(this as any);
@@ -2197,13 +2202,10 @@ ${metodo.corpo}`).join('') +
         }
 
         const tipoValor = this.resolverTipoParaDestino(declaracao.valor, escopoRetorno.tipoRetornoDelegua);
-        const tipoCompativel =
-            this.tipoAtribuivel(tipoValor, escopoRetorno.tipoRetornoDelegua);
+        const tipoCompativel = this.tipoAtribuivel(tipoValor, escopoRetorno.tipoRetornoDelegua);
 
         if (!tipoCompativel) {
-            throw new ErroCompilador(
-                `'${escopoRetorno.nome}' retorna '${escopoRetorno.tipoRetornoDelegua}', mas recebeu '${tipoValor}'.`
-            );
+            throw new ErroCompilador(`'${escopoRetorno.nome}' retorna '${escopoRetorno.tipoRetornoDelegua}', mas recebeu '${tipoValor}'.`);
         }
 
         await this.emitirConstrutoExigindoValor(declaracao.valor, escopoRetorno.tipoRetornoDelegua);
@@ -2238,14 +2240,11 @@ ${metodo.corpo}`).join('') +
         }
 
         if (this.classes.has(tipoExplicacao)) {
-            throw new ErroCompilador(
-                `'falhar' com objeto da classe '${tipoExplicacao}' ainda não é suportado neste compilador.`
-            );
+            throw new ErroCompilador(`'falhar' com objeto da classe '${tipoExplicacao}' ainda não é suportado neste compilador.`);
         }
 
         await this.emitirArgumentoDeEscritaComoTexto(explicacao);
         this.instrucoes.push('newobj instance void [mscorlib]System.Exception::.ctor(string)');
         this.instrucoes.push('throw');
     }
-
 }

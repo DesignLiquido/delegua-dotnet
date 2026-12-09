@@ -61,12 +61,15 @@ async function executar(codigo: string[]): Promise<string[]> {
     const opcoes = { cwd: diretorio, encoding: 'utf8' as const, timeout: 10000, stdio: 'pipe' as const };
     try {
         writeFileSync(join(diretorio, 'programa.il'), cil);
-        writeFileSync(join(diretorio, 'programa.runtimeconfig.json'), JSON.stringify({
-            runtimeOptions: {
-                framework: { name: 'Microsoft.NETCore.App', version: versao },
-                configProperties: { 'System.Globalization.Invariant': true },
-            },
-        }));
+        writeFileSync(
+            join(diretorio, 'programa.runtimeconfig.json'),
+            JSON.stringify({
+                runtimeOptions: {
+                    framework: { name: 'Microsoft.NETCore.App', version: versao },
+                    configProperties: { 'System.Globalization.Invariant': true },
+                },
+            })
+        );
         // Opções com `-`: o `ilasm` do Linux não aceita a forma com `/`.
         execFileSync(ilasm, ['programa.il', '-exe', '-output=programa.exe'], opcoes);
         const saida = execFileSync('dotnet', ['programa.exe'], opcoes);
@@ -134,11 +137,7 @@ testarComIlasm('Lê chaves e valores de um dicionário com chaves lógicas', asy
 });
 
 testarComIlasm('Preserva a última ocorrência de uma chave em um literal de dicionário', async () => {
-    const codigo = [
-        'var mapa = { "a": 1, "a": 2 }',
-        'escreva(mapa["a"])',
-        'escreva(mapa.tamanho())',
-    ];
+    const codigo = ['var mapa = { "a": 1, "a": 2 }', 'escreva(mapa["a"])', 'escreva(mapa.tamanho())'];
     expect(await executar(codigo)).toEqual(['2', '1']);
 });
 
@@ -161,8 +160,25 @@ testarComIlasm('Enumera índices antes das outras chaves e mantém os valores co
         'escreva(numeros[1])',
     ];
     expect(await executar(codigo)).toEqual([
-        '1', '70', '2', '20', '4294967294', '50', 'z', '80', '01', '30', '4294967295', '40', 'a', '60',
-        '1', 'um', 'dois', 'um', 'atualizado',
+        '1',
+        '70',
+        '2',
+        '20',
+        '4294967294',
+        '50',
+        'z',
+        '80',
+        '01',
+        '30',
+        '4294967295',
+        '40',
+        'a',
+        '60',
+        '1',
+        'um',
+        'dois',
+        'um',
+        'atualizado',
     ]);
 });
 
@@ -231,11 +247,7 @@ const casosComparadosComInterpretador: [string, string[]][] = [
     ],
     [
         'Herança resolve super.metodo() para a classe base',
-        [
-            'classe A { f(): inteiro { retorna 1 } }',
-            'classe B herda A { f(): inteiro { retorna super.f() + 1 } }',
-            'escreva(B().f())',
-        ],
+        ['classe A { f(): inteiro { retorna 1 } }', 'classe B herda A { f(): inteiro { retorna super.f() + 1 } }', 'escreva(B().f())'],
     ],
     [
         'Tente com pegue e finalmente executa os dois blocos',
@@ -247,11 +259,7 @@ const casosComparadosComInterpretador: [string, string[]][] = [
     ],
     [
         'Função termina em se e senão que retornam nos dois ramos',
-        [
-            'funcao sinal(n: inteiro): inteiro { se (n > 0) { retorna 1 } senao { retorna -1 } }',
-            'escreva(sinal(5))',
-            'escreva(sinal(-5))',
-        ],
+        ['funcao sinal(n: inteiro): inteiro { se (n > 0) { retorna 1 } senao { retorna -1 } }', 'escreva(sinal(5))', 'escreva(sinal(-5))'],
     ],
     [
         'Método termina em se e senão que retornam nos dois ramos',
@@ -316,10 +324,7 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva(j)',
         ],
     ],
-    [
-        'Var declarada dentro de laço a cada iteração',
-        ['var n = 0', 'enquanto (n < 3) { var t = n * 10', ' escreva(t)', ' n = n + 1 }'],
-    ],
+    ['Var declarada dentro de laço a cada iteração', ['var n = 0', 'enquanto (n < 3) { var t = n * 10', ' escreva(t)', ' n = n + 1 }']],
     [
         'Casos de escolha e blocos de tente têm escopo próprio',
         [
@@ -336,10 +341,7 @@ const casosComparadosComInterpretador: [string, string[]][] = [
         'Var local de função não altera a variável de topo',
         ['var x = 1', 'funcao f(): inteiro { var x = 2', ' retorna x }', 'escreva(f())', 'escreva(x)'],
     ],
-    [
-        'Função lê o valor atual de uma variável de topo',
-        ['var x = 1', 'funcao f(): vazio { escreva(x) }', 'f()', 'x = 5', 'f()'],
-    ],
+    ['Função lê o valor atual de uma variável de topo', ['var x = 1', 'funcao f(): vazio { escreva(x) }', 'f()', 'x = 5', 'f()']],
     [
         'Função altera uma variável de topo',
         [
@@ -365,7 +367,8 @@ const casosComparadosComInterpretador: [string, string[]][] = [
         [
             'var x = 1',
             'var y = 10',
-            'funcao f(x: inteiro): inteiro { var y = 20', ' retorna x + y }',
+            'funcao f(x: inteiro): inteiro { var y = 20',
+            ' retorna x + y }',
             'escreva(f(5))',
             'escreva(x)',
             'escreva(y)',
@@ -469,12 +472,7 @@ const casosComparadosComInterpretador: [string, string[]][] = [
     ],
     [
         'Variável tipada como base guarda instância da subclasse',
-        [
-            'classe A { f(): inteiro { retorna 1 } }',
-            'classe B herda A { f(): inteiro { retorna 2 } }',
-            'var a: A = B()',
-            'escreva(a.f())',
-        ],
+        ['classe A { f(): inteiro { retorna 1 } }', 'classe B herda A { f(): inteiro { retorna 2 } }', 'var a: A = B()', 'escreva(a.f())'],
     ],
     [
         'Método da base chama a sobrescrita por isto',
@@ -1294,14 +1292,8 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva(A().f())',
         ],
     ],
-    [
-        'apararInício com acento em variável de texto',
-        ['var t: texto = "  a  "', 'escreva("[" + t.apararInício() + "]")'],
-    ],
-    [
-        'minúsculo com acento no retorno de função',
-        ['funcao f(): texto { retorna "AbC" }', 'escreva(f().minúsculo())'],
-    ],
+    ['apararInício com acento em variável de texto', ['var t: texto = "  a  "', 'escreva("[" + t.apararInício() + "]")']],
+    ['minúsculo com acento no retorno de função', ['funcao f(): texto { retorna "AbC" }', 'escreva(f().minúsculo())']],
     [
         'Nulo em variáveis de texto e vetor',
         [
@@ -1470,18 +1462,7 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             '}',
         ],
     ],
-    [
-        'Nulo em texto global',
-        [
-            'var g = "a"',
-            'funcao f() {',
-            '    g = nulo',
-            '}',
-            'f()',
-            'escreva(g)',
-            'escreva(g == nulo)',
-        ],
-    ],
+    ['Nulo em texto global', ['var g = "a"', 'funcao f() {', '    g = nulo', '}', 'f()', 'escreva(g)', 'escreva(g == nulo)']],
     [
         'Nulo em variáveis inteiras, reais e lógicas',
         [
@@ -3817,7 +3798,7 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva("${d}|${dt}|${dv}|${vd}|${vazio}|${nv}")',
             'escreva(v, vt, vv, t, tt, d, dv, vd)',
             'escreva("a" + dv["x"] + "|" + dv["z"])',
-            'escreva("${dv[\'x\']}|${dv[\'z\']}")',
+            "escreva(\"${dv['x']}|${dv['z']}\")",
             'var vs = [\'x"y\', "z"]',
             'escreva("${vs}")',
             'escreva("a" + vs)',

@@ -264,8 +264,6 @@ export function instrucaoCarregarTexto(valor: string): string {
         return `ldstr "${valor.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
     }
 
-    const bytes = Array.from(Buffer.from(valor, 'utf16le'), (byte) =>
-        byte.toString(16).toUpperCase().padStart(2, '0')
-    );
+    const bytes = Array.from(Buffer.from(valor, 'utf16le'), (byte) => byte.toString(16).toUpperCase().padStart(2, '0'));
     return `ldstr bytearray (${bytes.join(' ')})`;
 }

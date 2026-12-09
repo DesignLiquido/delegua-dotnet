@@ -70,11 +70,14 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
 
                 const tipo = this.resolverTipoConstruto(construto);
                 const ehObjeto = this.classes.has(tipo);
-                if (!tipoEhPrimitivoSuportado(tipo) && !tipoEhColecaoEscrita(tipo) && !ehObjeto && tipo !== 'nulo' && tipo !== TIPO_EXCECAO) {
-                    throw new ErroCompilador(
-                        `Interpolação de valor do tipo '${tipo}' não é suportada nesta fase do compilador.`,
-                        linha
-                    );
+                if (
+                    !tipoEhPrimitivoSuportado(tipo) &&
+                    !tipoEhColecaoEscrita(tipo) &&
+                    !ehObjeto &&
+                    tipo !== 'nulo' &&
+                    tipo !== TIPO_EXCECAO
+                ) {
+                    throw new ErroCompilador(`Interpolação de valor do tipo '${tipo}' não é suportada nesta fase do compilador.`, linha);
                 }
 
                 // O interpretador interpola um objeto de variável pelo `paraTexto()` da
@@ -104,8 +107,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
     private classeAparentadaDeclaraMetodo(nomeClasse: string, metodo: string): boolean {
         return [...this.classes.values()].some(
             (classe) =>
-                classe.metodos.has(metodo) &&
-                (this.tipoAtribuivel(classe.nome, nomeClasse) || this.tipoAtribuivel(nomeClasse, classe.nome))
+                classe.metodos.has(metodo) && (this.tipoAtribuivel(classe.nome, nomeClasse) || this.tipoAtribuivel(nomeClasse, classe.nome))
         );
     }
 
@@ -170,11 +172,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
     private emitirTextoDeColecaoComoOperando(tipo: string, interpolacao: boolean): void {
         this.emitirConversaoParaTextoDeEscrita(tipo);
         if (interpolacao) {
-            this.instrucoes.push(
-                'ldstr "\\""',
-                'ldstr ""',
-                'callvirt instance string [mscorlib]System.String::Replace(string, string)'
-            );
+            this.instrucoes.push('ldstr "\\""', 'ldstr ""', 'callvirt instance string [mscorlib]System.String::Replace(string, string)');
         }
     }
 
@@ -422,13 +420,10 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         // Vetores e dicionários dentro de dicionários, e dicionários dentro de vetores, saem
         // em JSON (`elementoEmJson`), como o `JSON.stringify` que o interpretador usa.
         const elementoEmJson =
-            tipoElemento !== undefined &&
-            (tipoEhDicionario(tipoElemento) || ((json || ehDicionario) && tipoEhVetor(tipoElemento)));
+            tipoElemento !== undefined && (tipoEhDicionario(tipoElemento) || ((json || ehDicionario) && tipoEhVetor(tipoElemento)));
         const elementoAceito =
             tipoElemento !== undefined &&
-            (tipoEhPrimitivoSuportado(tipoElemento) ||
-                (ehVetor && tipoEhVetor(tipoElemento)) ||
-                (!ehTupla && elementoEmJson));
+            (tipoEhPrimitivoSuportado(tipoElemento) || (ehVetor && tipoEhVetor(tipoElemento)) || (!ehTupla && elementoEmJson));
         if (!elementoAceito) {
             throw new ErroCompilador(`Não sabe como escrever valor de tipo '${tipo}'.`);
         }
@@ -441,7 +436,10 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         try {
             const acrescentar = (...carregar: string[]) => {
                 this.instrucoes.push('ldloc 0', ...carregar);
-                this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
+                this.instrucoes.push(
+                    'callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)',
+                    'pop'
+                );
             };
             const [abre, fecha, separador] = ehVetor ? ['[', ']', json ? ',' : ', '] : ehTupla ? ['(', ')', ', '] : ['{', '}', ','];
             const corpoLaco = this.gerarRotulo();
@@ -486,7 +484,10 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 } else {
                     this.emitirConversaoParaTextoDeEscrita(tipoElemento);
                 }
-                this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
+                this.instrucoes.push(
+                    'callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)',
+                    'pop'
+                );
                 if (entreAspasSimples) acrescentar(`ldstr "'"`);
                 fecharTesteElementoNulo();
             } else if (ehTupla) {
@@ -494,7 +495,10 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 abrirTesteElementoNulo(...carregarElemento);
                 this.instrucoes.push('ldloc 0', ...carregarElemento);
                 this.emitirConversaoParaTextoComoJavaScript(tipoElemento);
-                this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
+                this.instrucoes.push(
+                    'callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)',
+                    'pop'
+                );
                 fecharTesteElementoNulo();
             } else {
                 this.usaTextoJson = true;
@@ -512,7 +516,10 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                         this.instrucoes.push("call string 'texto_json'(string)");
                     }
                 }
-                this.instrucoes.push('callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)', 'pop');
+                this.instrucoes.push(
+                    'callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)',
+                    'pop'
+                );
                 fecharTesteElementoNulo();
             }
             this.instrucoes.push('ldloc 1', 'ldc.i4.1', 'add', 'stloc 1');

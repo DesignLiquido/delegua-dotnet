@@ -83,9 +83,7 @@ describe('CompiladorDotnet - Aritmética', () => {
     });
 
     it.each(['%', '**', '\\'])('Operador %s com texto falha com a linha', async (operador) => {
-        const erro = await new CompiladorDotnet()
-            .compilar(['var a = 1', `escreva("a" ${operador} 2)`])
-            .catch((e) => e);
+        const erro = await new CompiladorDotnet().compilar(['var a = 1', `escreva("a" ${operador} 2)`]).catch((e) => e);
         expect(erro).toBeInstanceOf(ErroCompilador);
         expect(erro.message).toBe(`Operador '${operador}' requer operandos numéricos, mas recebeu 'texto' e 'inteiro'.`);
         expect(erro.linha).toBe(2);
@@ -101,7 +99,9 @@ describe('CompiladorDotnet - Aritmética', () => {
     it('Resto com numero compara os sinais do resto e do divisor', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var a = -7.5', 'escreva(a % 2)']);
         expect(resultado).toContain('.locals init (float64 V_0, float64 V_1)');
-        expect(resultado).toMatch(/rem\s+dup\s+ldc\.r8 0\.0\s+beq (IL_\d{4})\s+dup\s+ldc\.r8 0\.0\s+clt\s+ldloc 1\s+ldc\.r8 0\.0\s+clt\s+beq \1/);
+        expect(resultado).toMatch(
+            /rem\s+dup\s+ldc\.r8 0\.0\s+beq (IL_\d{4})\s+dup\s+ldc\.r8 0\.0\s+clt\s+ldloc 1\s+ldc\.r8 0\.0\s+clt\s+beq \1/
+        );
     });
 
     it('Literal com ponto decimal e parte fracionária zero é numero', async () => {

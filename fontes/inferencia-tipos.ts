@@ -124,8 +124,7 @@ export const METODOS_TEXTO = new Map<string, MetodoTexto>(
 );
 
 // O interpretador dá `nulo` para `var w = v[0] = 1`; o compilador recusa.
-export const ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR =
-    'Atribuição por índice não pode ser usada como valor nesta fase do compilador.';
+export const ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR = 'Atribuição por índice não pode ser usada como valor nesta fase do compilador.';
 
 // A mensagem do interpretador, que recusa em execução a escrita por índice em tupla.
 export const ERRO_TUPLA_IMUTAVEL = 'Não é possível modificar uma tupla. As tuplas são estruturas de dados imutáveis.';
@@ -164,7 +163,7 @@ export const CONVERSOES: Record<string, string> = {
     texto: 'texto',
     inteiro: 'inteiro',
     numero: 'numero',
-    'número': 'numero',
+    número: 'numero',
     // O parser também insere `real(...)` sozinho no retorno de funções `real`.
     real: 'numero',
 };
@@ -193,8 +192,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         }
 
         for (const tipoAtual of tiposNaoNulos.slice(1)) {
-            const tiposCompativeis =
-                tipoAtual === tipo || (tipoEhNumerico(tipo) && tipoEhNumerico(tipoAtual));
+            const tiposCompativeis = tipoAtual === tipo || (tipoEhNumerico(tipo) && tipoEhNumerico(tipoAtual));
 
             if (!tiposCompativeis) {
                 throw new ErroCompilador(`${contexto} com tipos incompatíveis não é suportado nesta fase do compilador.`);
@@ -226,9 +224,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
         let tipoElemento = tiposNaoNulos[0];
         for (const tipoAtual of tiposNaoNulos.slice(1)) {
-            const tiposCompativeis =
-                tipoAtual === tipoElemento ||
-                (tipoEhNumerico(tipoElemento) && tipoEhNumerico(tipoAtual));
+            const tiposCompativeis = tipoAtual === tipoElemento || (tipoEhNumerico(tipoElemento) && tipoEhNumerico(tipoAtual));
             if (tiposCompativeis) {
                 continue;
             }
@@ -245,11 +241,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             throw new ErroCompilador(mensagemIncompativel);
         }
 
-        const tipoNormalizado = tipoEhNumerico(tipoElemento)
-            ? tiposNaoNulos.includes('numero')
-                ? 'numero'
-                : 'inteiro'
-            : tipoElemento;
+        const tipoNormalizado = tipoEhNumerico(tipoElemento) ? (tiposNaoNulos.includes('numero') ? 'numero' : 'inteiro') : tipoElemento;
         if (tipos.includes('nulo')) {
             this.tipoAtribuivel('nulo', tipoNormalizado);
         }
@@ -259,10 +251,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
     // Vetor sem tipo próprio: vazio (`[]`) ou só com `nulo` (`[nulo]`).
     private ehVetorSemTipo(construto: any): boolean {
-        return (
-            construto instanceof Vetor &&
-            construto.elementos.every((elemento: any) => this.resolverTipoConstruto(elemento) === 'nulo')
-        );
+        return construto instanceof Vetor && construto.elementos.every((elemento: any) => this.resolverTipoConstruto(elemento) === 'nulo');
     }
 
     // Dicionário vazio (`{}`), sem tipo próprio.
@@ -309,9 +298,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
             const argumento = argumentos[indice];
             const tipoArgumento =
-                this.ehVetorSemTipo(argumento) || this.ehDicionarioVazio(argumento)
-                    ? 'nulo'
-                    : this.resolverTipoConstruto(argumento);
+                this.ehVetorSemTipo(argumento) || this.ehDicionarioVazio(argumento) ? 'nulo' : this.resolverTipoConstruto(argumento);
             if (tipoArgumento === 'nulo') {
                 this.parametrosComArgumentoSemTipo.add(parametro.semTipo.no);
                 if (parametro.tipoDelegua === undefined) completo = false;
@@ -322,10 +309,10 @@ export abstract class CompiladorInferencia extends CompiladorBase {
                 throw new ErroCompilador(`Argumento ${indice + 1} ${descricao} não tem valor (recebeu 'vazio').`);
             }
 
-            if (parametro.tipoDelegua === undefined || (
-                !this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua) &&
-                this.tipoAtribuivel(parametro.tipoDelegua, tipoArgumento)
-            )) {
+            if (
+                parametro.tipoDelegua === undefined ||
+                (!this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua) && this.tipoAtribuivel(parametro.tipoDelegua, tipoArgumento))
+            ) {
                 throw new TipoDeParametroInferido(parametro.semTipo.no, tipoArgumento);
             }
 
@@ -708,7 +695,9 @@ export abstract class CompiladorInferencia extends CompiladorBase {
                 return 'texto';
             }
 
-            throw new ErroCompilador('Acesso por índice suportado apenas para vetores, tuplas, dicionários e textos nesta fase do compilador.');
+            throw new ErroCompilador(
+                'Acesso por índice suportado apenas para vetores, tuplas, dicionários e textos nesta fase do compilador.'
+            );
         }
         if (construto instanceof AcessoIntervaloVariavel) {
             const tipoColecao = this.resolverTipoConstruto(construto.entidadeChamada);
@@ -756,8 +745,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
                 ? this.resolverTipoParaDestino(construto.valor, campoExistente.tipoDelegua)
                 : this.resolverTipoConstruto(construto.valor);
             if (campoExistente) {
-                const compativel =
-                    this.tipoAtribuivel(tipoValor, campoExistente.tipoDelegua);
+                const compativel = this.tipoAtribuivel(tipoValor, campoExistente.tipoDelegua);
                 if (!compativel) {
                     throw new ErroCompilador(
                         `Propriedade '${classe.nome}.${nomeCampo}' é '${campoExistente.tipoDelegua}', mas recebeu '${tipoValor}'.`
@@ -812,10 +800,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         if (tipoSe !== 'vazio' && this.tipoAtribuivel(tipoSenao, tipoSe)) return tipoSe;
         if (tipoSenao !== 'vazio' && this.tipoAtribuivel(tipoSe, tipoSenao)) return tipoSenao;
 
-        throw new ErroCompilador(
-            `Os ramos do operador ternário têm tipos incompatíveis: '${tipoSe}' e '${tipoSenao}'.`,
-            expressao.linha
-        );
+        throw new ErroCompilador(`Os ramos do operador ternário têm tipos incompatíveis: '${tipoSe}' e '${tipoSenao}'.`, expressao.linha);
     }
 
     /**

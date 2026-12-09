@@ -81,7 +81,10 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 if (!tipoEhNumerico(this.resolverTipoConstruto(argumentos[0])) || this.resolverTipoConstruto(argumentos[0]) === 'numero') {
                     throw new ErroCompilador(`Método '${nome}' requer índice inicial inteiro.`);
                 }
-                if (argumentos[1] && (!tipoEhNumerico(this.resolverTipoConstruto(argumentos[1])) || this.resolverTipoConstruto(argumentos[1]) === 'numero')) {
+                if (
+                    argumentos[1] &&
+                    (!tipoEhNumerico(this.resolverTipoConstruto(argumentos[1])) || this.resolverTipoConstruto(argumentos[1]) === 'numero')
+                ) {
                     throw new ErroCompilador(`Método '${nome}' requer índice final inteiro.`);
                 }
 
@@ -227,9 +230,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 }
                 // Um vetor de textos dividido pelo separador inteiro, como o `split` do JavaScript.
                 this.auxiliaresDeTexto.add('dividir_texto');
-                this.instrucoes.push(
-                    `call ${this.mapearTipoCil('texto[]')} 'dividir_texto'(string, string, int32)`
-                );
+                this.instrucoes.push(`call ${this.mapearTipoCil('texto[]')} 'dividir_texto'(string, string, int32)`);
                 break;
             case 'particao':
                 exigirUmArgumentoDeTexto();
@@ -542,7 +543,9 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 this.instrucoes.push('dup');
                 if (tipoElemento === 'texto') {
                     this.instrucoes.push('call class [mscorlib]System.StringComparer [mscorlib]System.StringComparer::get_Ordinal()');
-                    this.instrucoes.push(`callvirt instance void ${tipoLista}::Sort(class [mscorlib]System.Collections.Generic.IComparer\`1<!0>)`);
+                    this.instrucoes.push(
+                        `callvirt instance void ${tipoLista}::Sort(class [mscorlib]System.Collections.Generic.IComparer\`1<!0>)`
+                    );
                 } else {
                     this.instrucoes.push(`callvirt instance void ${tipoLista}::Sort()`);
                 }
@@ -601,7 +604,10 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 const lista = this.reservarLocalTemporario(tipoVetor);
                 await objeto.aceitar(this as any);
                 this.emitirArmazenamentoVariavel(lista);
-                for (const metodo of [`callvirt instance !0 ${tipoLista}::get_Item(int32)`, `callvirt instance void ${tipoLista}::RemoveAt(int32)`]) {
+                for (const metodo of [
+                    `callvirt instance !0 ${tipoLista}::get_Item(int32)`,
+                    `callvirt instance void ${tipoLista}::RemoveAt(int32)`,
+                ]) {
                     this.emitirCarregamentoVariavel(lista);
                     this.emitirCarregamentoVariavel(lista);
                     this.instrucoes.push(`callvirt instance int32 ${tipoLista}::get_Count()`, 'ldc.i4.1', 'sub', metodo);
@@ -613,7 +619,10 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 const lista = this.reservarLocalTemporario(tipoVetor);
                 await objeto.aceitar(this as any);
                 this.emitirArmazenamentoVariavel(lista);
-                for (const metodo of [`callvirt instance !0 ${tipoLista}::get_Item(int32)`, `callvirt instance void ${tipoLista}::RemoveAt(int32)`]) {
+                for (const metodo of [
+                    `callvirt instance !0 ${tipoLista}::get_Item(int32)`,
+                    `callvirt instance void ${tipoLista}::RemoveAt(int32)`,
+                ]) {
                     this.emitirCarregamentoVariavel(lista);
                     this.instrucoes.push('ldc.i4.0', metodo);
                 }
@@ -639,9 +648,8 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
 
         const argumento = expressao.argumentos[0];
         const tipoOrigem = this.resolverTipoConstruto(argumento);
-        const conversivel = tipoDestino === 'texto'
-            ? tipoEhPrimitivoSuportado(tipoOrigem)
-            : tipoEhNumerico(tipoOrigem) || tipoOrigem === 'texto';
+        const conversivel =
+            tipoDestino === 'texto' ? tipoEhPrimitivoSuportado(tipoOrigem) : tipoEhNumerico(tipoOrigem) || tipoOrigem === 'texto';
         if (!conversivel) {
             throw new ErroCompilador(`Não é possível converter '${tipoOrigem}' com '${nome}()'.`, expressao.linha);
         }
@@ -654,8 +662,12 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
 
         if (tipoOrigem === 'texto') {
             this.instrucoes.push(`ldc.i4 ${ESTILO_NUMERO_CONVERSAO}`);
-            this.instrucoes.push('call class [mscorlib]System.Globalization.CultureInfo [mscorlib]System.Globalization.CultureInfo::get_InvariantCulture()');
-            this.instrucoes.push('call float64 [mscorlib]System.Double::Parse(string, valuetype [mscorlib]System.Globalization.NumberStyles, class [mscorlib]System.IFormatProvider)');
+            this.instrucoes.push(
+                'call class [mscorlib]System.Globalization.CultureInfo [mscorlib]System.Globalization.CultureInfo::get_InvariantCulture()'
+            );
+            this.instrucoes.push(
+                'call float64 [mscorlib]System.Double::Parse(string, valuetype [mscorlib]System.Globalization.NumberStyles, class [mscorlib]System.IFormatProvider)'
+            );
         }
 
         const tipoNumerico = tipoOrigem === 'texto' ? 'numero' : tipoOrigem;
