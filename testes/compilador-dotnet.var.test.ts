@@ -158,6 +158,30 @@ describe('CompiladorDotnet - Var', () => {
         expect(resultado).toContain('.locals init (int32 V_0)');
     });
 
+    it('Declaração múltipla de var e const vira uma declaração por nome, na ordem', async () => {
+        const compilador = new CompiladorDotnet();
+        const resultado = await compilador.compilar([
+            'var a, b = 1, "b"',
+            'const c, d: numero = 2, 3',
+            'var g, h = 4, 5',
+            'funcao f(): inteiro { retorna g }',
+        ]);
+
+        expect(resultado).toContain('.locals init (int32 V_0, string V_1, float64 V_2, float64 V_3, int32 V_4)');
+        expect(resultado).toMatch(
+            /ldc\.i4 1\s+stloc 0\s+ldstr "b"\s+stloc 1\s+ldc\.i4 2\s+conv\.r8\s+stloc 2\s+ldc\.i4 3\s+conv\.r8\s+stloc 3\s+ldc\.i4 4\s+stsfld int32 'global_g'\s+ldc\.i4 5\s+stloc 4\s+ret/
+        );
+        expect(resultado).not.toContain("'global_h'");
+    });
+
+    it('Declaração múltipla de const não admite atribuição a nenhum dos nomes', async () => {
+        await expect(new CompiladorDotnet().compilar(['const c, d = 1, 2', 'd = 3'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Constante 'd' não pode receber novos valores.",
+        });
+    });
+
     it('Leitura de variável em escreva', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar(['var x = 10', 'escreva(x)']);
