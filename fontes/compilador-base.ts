@@ -127,6 +127,8 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected usaTextoOuNulo: boolean;
     protected usaExigenciaPresenca: boolean;
     protected usaNormalizacaoIndice: boolean;
+    // Conversão de `numero` para texto, pelo auxiliar `'texto_de_numero'`.
+    protected usaTextoDeNumero: boolean;
     // Nomes dos auxiliares de `AUXILIARES_DE_TEXTO_CIL` em uso, na ordem do primeiro uso.
     protected auxiliaresDeTexto: Set<string>;
     // Coleções fatiadas por intervalo (`v[1:3]`), cada uma com o seu auxiliar.
@@ -206,8 +208,8 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
 
     /**
      * Troca o valor no topo da pilha pelo texto que o interpretador de Delégua produz
-     * para ele: lógicos viram `verdadeiro`/`falso`, e números usam a cultura invariante,
-     * com `-0` escrito como `0`.
+     * para ele: lógicos viram `verdadeiro`/`falso`, e números usam a cultura invariante;
+     * os reais, com `-0` escrito como `0` e a notação científica do JavaScript.
      */
     protected emitirConversaoParaTexto(tipoDelegua: string): void {
         switch (tipoDelegua) {
@@ -222,12 +224,11 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
                 this.emitirRotulo(fim);
                 return;
             }
-            case 'numero': {
-                const diferenteDeZero = this.gerarRotulo();
-                this.instrucoes.push('dup', 'ldc.r8 0.0', `bne.un ${diferenteDeZero}`, 'pop', 'ldc.r8 0.0');
-                this.emitirRotulo(diferenteDeZero);
-            }
-            // falls through
+            case 'numero':
+                // `-0` como `0` e a notação científica do JavaScript (`TEXTO_DE_NUMERO_CIL`).
+                this.usaTextoDeNumero = true;
+                this.instrucoes.push("call string 'texto_de_numero'(float64)");
+                return;
             case 'inteiro':
                 this.instrucoes.push(`box ${this.mapearTipoCil(tipoDelegua)}`);
                 this.instrucoes.push('call class [mscorlib]System.Globalization.CultureInfo [mscorlib]System.Globalization.CultureInfo::get_InvariantCulture()');

@@ -63,9 +63,16 @@ describe('CompiladorDotnet - Base', () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar(['escreva(1.5)']);
         expect(resultado).toContain('ldc.r8 1.5');
+        expect(resultado).toMatch(/ldc\.r8 1\.5\s+call string 'texto_de_numero'\(float64\)\s+call void \[mscorlib\]System\.Console::WriteLine\(string\)/);
+        expect(resultado.match(/^\.method assembly static string 'texto_de_numero'\(float64 valor\)/gm)).toHaveLength(1);
         expect(resultado).toMatch(
-            /box float64\s+call class \[mscorlib\]System\.Globalization\.CultureInfo \[mscorlib\]System\.Globalization\.CultureInfo::get_InvariantCulture\(\)\s+call string \[mscorlib\]System\.Convert::ToString\(object, class \[mscorlib\]System\.IFormatProvider\)\s+call void \[mscorlib\]System\.Console::WriteLine\(string\)/
+            /box float64\s+call class \[mscorlib\]System\.Globalization\.CultureInfo \[mscorlib\]System\.Globalization\.CultureInfo::get_InvariantCulture\(\)\s+call string \[mscorlib\]System\.Convert::ToString\(object, class \[mscorlib\]System\.IFormatProvider\)/
         );
+    });
+
+    it('Escreva só de inteiros não anexa o auxiliar de texto de número', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['escreva(1)', 'escreva("a" + 2)']);
+        expect(resultado).not.toContain('texto_de_numero');
     });
 
     it('Escreva com texto', async () => {

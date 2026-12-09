@@ -3796,6 +3796,32 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva("x" + t, t.paraTexto())',
         ],
     ],
+    [
+        'Números grandes, pequenos e especiais escritos como o JavaScript, em escreva, concatenação, interpolação, texto, juntar e coleções',
+        [
+            'var grandes: numero[] = [10 ** 15, 10 ** 20, 10 ** 21, 1.5 * 10 ** 25, -(10 ** 21), 123.456 * 10 ** 18, 2 ** 70, 1.2345678901234567 * 10 ** 15]',
+            'var pequenos: numero[] = [0.0001, 1 / 10 ** 5, 1 / 10 ** 6, 1 / 10 ** 7, 1.234 / 10 ** 10, -1.5 / 10 ** 6, -5 * 10 ** -9, 0.1 + 0.2]',
+            'para cada n em grandes {',
+            '    escreva(n)',
+            '}',
+            'para cada n em pequenos {',
+            '    escreva(n)',
+            '}',
+            'var zero = 0.0',
+            'var especiais: numero[] = [1 / zero, -1 / zero, zero / zero, -zero]',
+            'escreva(especiais)',
+            'var g = 10 ** 21',
+            'var p = 1 / 10 ** 7',
+            'escreva(g, p)',
+            'escreva("s" + g + "|" + p)',
+            'escreva("${g}|${p}|${-g}")',
+            'escreva(texto(g), texto(p))',
+            'escreva(grandes.juntar("; "))',
+            'escreva((g, p))',
+            'escreva({"g": g, "p": p})',
+            'escreva([grandes, pequenos])',
+        ],
+    ],
 ];
 
 // A exceção não tratada é escrita pelo runtime na página de código do console, por isso

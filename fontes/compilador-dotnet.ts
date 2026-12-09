@@ -31,6 +31,7 @@ import { ErroCompilador } from './erros/erro-compilador';
 import { TEXTO_OU_NULO_CIL } from './escrita';
 import { CompiladorExpressoes } from './expressoes';
 import { NORMALIZAR_INDICE_CIL } from './indice-cil';
+import { TEXTO_DE_NUMERO_CIL } from './numero-cil';
 import { EXIGIR_PRESENCA_CIL } from './inferencia-tipos';
 import { montarAuxiliaresDeIntervalo } from './intervalo-cil';
 import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
@@ -308,6 +309,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.usaTextoOuNulo = false;
         this.usaExigenciaPresenca = false;
         this.usaNormalizacaoIndice = false;
+        this.usaTextoDeNumero = false;
         this.auxiliaresDeTexto = new Set();
         this.auxiliaresDeIntervalo = new Set();
         this.usaEncaixarVetor = false;
@@ -498,6 +500,7 @@ ${metodo.corpo}`).join('') +
             (this.usaTextoOuNulo ? TEXTO_OU_NULO_CIL : '') +
             (this.usaExigenciaPresenca ? EXIGIR_PRESENCA_CIL : '') +
             (this.usaNormalizacaoIndice ? NORMALIZAR_INDICE_CIL : '') +
+            (this.usaTextoDeNumero ? TEXTO_DE_NUMERO_CIL : '') +
             [...this.auxiliaresDeTexto].map((nome) => AUXILIARES_DE_TEXTO_CIL[nome]).join('') +
             montarAuxiliaresDeIntervalo(this.auxiliaresDeIntervalo) +
             (this.usaEncaixarVetor ? ENCAIXAR_VETOR_CIL : '')
