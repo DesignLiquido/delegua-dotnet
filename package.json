@@ -14,7 +14,7 @@
     "delegua"
   ],
   "scripts": {
-    "deixar-codigo-bonito": "yarn prettier --config .prettierrc --write fontes/**/*.ts",
+    "deixar-codigo-bonito": "prettier --config .prettierrc --write \"fontes/**/*.ts\" \"testes/**/*.ts\"",
     "empacotar": "yarn rimraf ./dist && tsc && yarn copyfiles -V ./package.json ./README.md ./LICENSE ./dist",
     "testes-unitarios": "jest --coverage",
     "executar": "ts-node fontes/ilc.ts",
