@@ -1,17 +1,12 @@
 #!/usr/bin/env node
 import * as fs from 'fs';
 import * as path from 'path';
-import { execFileSync, execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 
 import { CompiladorDotnet } from './compilador-dotnet';
 import { ErroCompilador } from './erros/erro-compilador';
 import { localizarIlasm } from './localizar-ilasm';
-
-function obterVersaoRuntimeInstalada(): string {
-    const saida = execSync('dotnet --list-runtimes', { stdio: 'pipe' }).toString();
-    const correspondencia = saida.match(/Microsoft\.NETCore\.App (\d+\.\d+\.\d+)/);
-    return correspondencia ? correspondencia[1] : '9.0.0';
-}
+import { escolherRuntimeDotnet, lerRuntimesInstalados, mensagemRuntimeNaoEncontrado } from './runtime-dotnet';
 
 function avisarSemMontagem(motivo: string[]) {
     console.log('');
@@ -73,14 +68,20 @@ async function principal() {
 
         // .NET moderno (Core/5+) precisa de um .runtimeconfig.json ao lado do
         // executável para saber qual versão do runtime carregar; `ilasm` não gera isso.
-        const versaoRuntime = obterVersaoRuntimeInstalada();
+        // Vale o runtime mais novo instalado, ou o mais novo da linha de `RUNTIME_DOTNET`.
+        const runtime = escolherRuntimeDotnet(lerRuntimesInstalados(), process.env.RUNTIME_DOTNET);
+        if (runtime.situacao !== 'encontrado') {
+            console.error(`erro: ${mensagemRuntimeNaoEncontrado(runtime)}`);
+            console.error(`O executável ${caminhoExe} foi montado, mas o ${path.basename(caminhoRuntimeConfig)} não foi gerado.`);
+            process.exit(1);
+        }
         fs.writeFileSync(
             caminhoRuntimeConfig,
             JSON.stringify(
                 {
                     runtimeOptions: {
-                        tfm: `net${versaoRuntime.split('.').slice(0, 2).join('.')}`,
-                        framework: { name: 'Microsoft.NETCore.App', version: versaoRuntime },
+                        tfm: runtime.tfm,
+                        framework: { name: 'Microsoft.NETCore.App', version: runtime.versao },
                     },
                 },
                 null,

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { AvaliadorSintatico, Interpretador, Lexador } from '@designliquido/delegua';
 
 import { CompiladorDotnet } from '../fontes/compilador-dotnet';
+import { escolherRuntimeDotnet, lerRuntimesInstalados, mensagemRuntimeNaoEncontrado } from '../fontes/runtime-dotnet';
 
 const ilasm = process.env.ILASM;
 const testarComIlasm = ilasm ? it : it.skip;
@@ -35,32 +36,20 @@ async function compararComInterpretador(codigo: string[]): Promise<void> {
 
 let versaoRuntime: string | undefined;
 
-// Compara `maior.menor.patch`; com o mesmo número, a versão estável vem depois da prévia.
-function compararVersoes(a: string, b: string): number {
-    const [na, nb] = [a, b].map((versao) => versao.split('-')[0].split('.').map(Number));
-    for (let i = 0; i < 3; i++) {
-        if (na[i] !== nb[i]) return na[i] - nb[i];
-    }
-    return Number(!a.includes('-')) - Number(!b.includes('-'));
-}
-
 /**
  * O runtime `Microsoft.NETCore.App` em que os programas rodam: o mais novo instalado ou,
- * com `RUNTIME_DOTNET` definida (por exemplo `8.0` ou `8`), o mais novo dessa linha.
+ * com `RUNTIME_DOTNET` definida (por exemplo `8.0` ou `8`), o mais novo dessa linha. A escolha
+ * é a da CLI, mas sem preferir as versões estáveis: uma prévia mais nova que a última estável
+ * é escolhida, para testá-la.
  */
 function obterVersaoRuntime(): string {
     if (versaoRuntime) return versaoRuntime;
 
-    const runtimes = execFileSync('dotnet', ['--list-runtimes'], { encoding: 'utf8', timeout: 10000 });
-    const versoes = [...runtimes.matchAll(/^Microsoft\.NETCore\.App (\S+)/gm)].map((linha) => linha[1]);
-    const prefixo = process.env.RUNTIME_DOTNET;
-    const candidatas = prefixo ? versoes.filter((versao) => versao === prefixo || versao.startsWith(`${prefixo}.`)) : versoes;
-    versaoRuntime = candidatas.sort(compararVersoes).pop();
-    if (!versaoRuntime) {
-        throw new Error(
-            `Nenhum runtime Microsoft.NETCore.App ${prefixo ? `${prefixo} ` : ''}encontrado. Instalados: ${versoes.join(', ') || 'nenhum'}.`
-        );
+    const escolha = escolherRuntimeDotnet(lerRuntimesInstalados(), process.env.RUNTIME_DOTNET, false);
+    if (escolha.situacao !== 'encontrado') {
+        throw new Error(mensagemRuntimeNaoEncontrado(escolha));
     }
+    versaoRuntime = escolha.versao;
     return versaoRuntime;
 }
 
