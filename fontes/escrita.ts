@@ -9,6 +9,7 @@ import {
     obterTipoElementoTupla,
     obterTipoElementoVetor,
     obterTiposDicionario,
+    tipoEhColecaoEscrita,
     tipoEhDicionario,
     tipoEhNumerico,
     tipoEhPrimitivoSuportado,
@@ -68,7 +69,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 if (!construto) continue;
 
                 const tipo = this.resolverTipoConstruto(construto);
-                if (!tipoEhPrimitivoSuportado(tipo) && tipo !== 'nulo' && tipo !== TIPO_EXCECAO) {
+                if (!tipoEhPrimitivoSuportado(tipo) && !tipoEhColecaoEscrita(tipo) && tipo !== 'nulo' && tipo !== TIPO_EXCECAO) {
                     throw new ErroCompilador(
                         `Interpolação de valor do tipo '${tipo}' não é suportada nesta fase do compilador.`,
                         linha
@@ -103,13 +104,22 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
             this.instrucoes.push(`brtrue ${presente}`, 'ldstr "nulo"', `br ${fim}`);
             this.emitirRotulo(presente);
             this.emitirCarregamentoVariavel(opcional);
-            this.emitirConversaoParaTexto(opcional.tipoDelegua);
-            if (opcional.tipoDelegua === 'texto') this.emitirTextoOuNulo();
+            if (tipoEhColecaoEscrita(opcional.tipoDelegua)) {
+                this.emitirTextoDeColecaoComoOperando(opcional.tipoDelegua, interpolacao);
+            } else {
+                this.emitirConversaoParaTexto(opcional.tipoDelegua);
+                if (opcional.tipoDelegua === 'texto') this.emitirTextoOuNulo();
+            }
             this.emitirRotulo(fim);
             return;
         }
 
         await construto.aceitar(this as any);
+        if (tipoEhColecaoEscrita(tipo)) {
+            this.emitirTextoDeColecaoComoOperando(tipo, interpolacao);
+            return;
+        }
+
         if (tipo === 'nulo') {
             this.instrucoes.push('pop', 'ldstr "nulo"');
             return;
@@ -123,6 +133,22 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         this.emitirConversaoParaTexto(tipo);
         if (tipo === 'texto' && this.podeSerNulo(construto)) {
             this.emitirTextoOuNulo();
+        }
+    }
+
+    /**
+     * Troca o vetor, tupla ou dicionário do topo da pilha pelo texto que `escreva` mostra,
+     * como o interpretador faz na concatenação. Na interpolação, o interpretador tira desse
+     * texto todas as aspas duplas (`{a:1}` em vez de `{"a":1}`).
+     */
+    private emitirTextoDeColecaoComoOperando(tipo: string, interpolacao: boolean): void {
+        this.emitirConversaoParaTextoDeEscrita(tipo);
+        if (interpolacao) {
+            this.instrucoes.push(
+                'ldstr "\\""',
+                'ldstr ""',
+                'callvirt instance string [mscorlib]System.String::Replace(string, string)'
+            );
         }
     }
 

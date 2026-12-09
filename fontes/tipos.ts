@@ -238,6 +238,11 @@ export function mapearTipoColecaoValores(tipoColecao: string): string {
     throw new ErroCompilador(`Tipo '${tipoColecao}' não possui valores.`);
 }
 
+// Vetor, tupla ou dicionário: os tipos que `escreva` mostra por um auxiliar de texto de coleção.
+export function tipoEhColecaoEscrita(tipo: string): boolean {
+    return tipoEhVetor(tipo) || tipoEhTupla(tipo) || tipoEhDicionario(tipo);
+}
+
 export function ehConcatenacaoDeTexto(operador: string, tipoEsquerdo: string, tipoDireito: string): boolean {
     return operador === 'ADICAO' && (tipoEsquerdo === 'texto' || tipoDireito === 'texto');
 }

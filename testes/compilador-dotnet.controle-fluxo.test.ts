@@ -1022,7 +1022,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     it.each([
         ['"a" - 1', "Operador '-' requer operandos numéricos, mas recebeu 'texto' e 'inteiro'."],
         ['verdadeiro + 1', "Operador '+' requer operandos numéricos, mas recebeu 'logico' e 'inteiro'."],
-        ['"a" + [1]', "Concatenação de texto com 'inteiro[]' não é suportada nesta fase do compilador."],
+        ['[1] + [2]', "Operador '+' requer operandos numéricos, mas recebeu 'inteiro[]' e 'inteiro[]'."],
+        ['[1] + 1', "Operador '+' requer operandos numéricos, mas recebeu 'inteiro[]' e 'inteiro'."],
     ])('Expressão %s falha na compilação com a linha', async (expressao, mensagem) => {
         const compilador = new CompiladorDotnet();
         await expect(compilador.compilar(['escreva(1)', `escreva(${expressao})`])).rejects.toMatchObject({
@@ -1042,14 +1043,37 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         );
     });
 
+    it('Concatenação e interpolação de coleção usam o texto de escreva, sem aspas duplas na interpolação', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var v = [1]',
+            'var d = {"a": 1}',
+            'escreva("a" + v)',
+            'escreva(d + "b")',
+            'escreva("${d}")',
+        ]);
+
+        const metodos = resultado.match(/^\.method assembly static string 'texto_de_colecao_\d+'/gm);
+        expect(metodos).toHaveLength(2);
+        expect(resultado).toMatch(
+            /ldstr "a"\s+ldloc 0\s+call string 'texto_de_colecao_0'\(class \[mscorlib\]System\.Collections\.Generic\.List`1<int32>\)\s+call string \[mscorlib\]System\.String::Concat\(string, string\)/
+        );
+        expect(resultado).toMatch(
+            /ldloc 1\s+call string 'texto_de_colecao_1'\([^)]*\)\s+ldstr "b"\s+call string \[mscorlib\]System\.String::Concat\(string, string\)/
+        );
+        expect(resultado).toMatch(
+            /ldloc 1\s+call string 'texto_de_colecao_1'\([^)]*\)\s+ldstr "\\""\s+ldstr ""\s+callvirt instance string \[mscorlib\]System\.String::Replace\(string, string\)/
+        );
+    });
+
     it.each([
         ['"${x +}"', "Expressão inválida na interpolação: '${x +}'."],
-        ['"${v}"', "Interpolação de valor do tipo 'inteiro[]' não é suportada nesta fase do compilador."],
-    ])('Interpolação %s falha na compilação com a linha', async (texto, mensagem) => {
+        ['"${o}"', "Não sabe como escrever valor de tipo 'P[]'."],
+        ['"a" + o', "Não sabe como escrever valor de tipo 'P[]'."],
+    ])('Interpolação ou concatenação %s falha na compilação com a linha', async (texto, mensagem) => {
         const compilador = new CompiladorDotnet();
-        await expect(compilador.compilar(['var x = 1', 'var v = [1]', `escreva(${texto})`])).rejects.toMatchObject({
+        await expect(compilador.compilar(['var x = 1', 'classe P {}', 'var o = [P()]', `escreva(${texto})`])).rejects.toMatchObject({
             name: 'ErroCompilador',
-            linha: 3,
+            linha: 4,
             message: mensagem,
         });
     });
