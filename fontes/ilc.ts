@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import * as fs from 'fs';
 import * as path from 'path';
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 
 import { CompiladorDotnet } from './compilador-dotnet';
 import { ErroCompilador } from './erros/erro-compilador';
+import { localizarIlasm } from './localizar-ilasm';
 
 function obterVersaoRuntimeInstalada(): string {
     const saida = execSync('dotnet --list-runtimes', { stdio: 'pipe' }).toString();
@@ -12,13 +13,12 @@ function obterVersaoRuntimeInstalada(): string {
     return correspondencia ? correspondencia[1] : '9.0.0';
 }
 
-function verificarIlasmDisponivel(): boolean {
-    try {
-        execSync('where ilasm', { stdio: 'pipe' });
-        return true;
-    } catch {
-        return false;
+function avisarSemMontagem(motivo: string[]) {
+    console.log('');
+    for (const linha of motivo) {
+        console.log(linha);
     }
+    console.log('O arquivo .il foi gerado, mas não foi montado em um executável.');
 }
 
 async function principal() {
@@ -46,19 +46,30 @@ async function principal() {
         fs.writeFileSync(caminhoIl, cil);
         console.log(`CIL gerado: ${caminhoIl}`);
 
-        if (!verificarIlasmDisponivel()) {
-            console.log('');
-            console.log('Aviso: "ilasm" não foi encontrado no PATH. O arquivo .il foi gerado,');
-            console.log('mas não foi montado em um executável.');
-            console.log('');
-            console.log('Para obter o ilasm em .NET moderno, restaure o pacote NuGet');
-            console.log('"runtime.win-x64.Microsoft.NETCore.ILAsm" (ou a variante do seu SO)');
-            console.log('a partir de um projeto de scratch e adicione o binário resultante ao PATH.');
+        const ilasm = localizarIlasm();
+        if (ilasm.origem === 'variavelInvalida') {
+            avisarSemMontagem([
+                `Aviso: a variável ILASM aponta para "${ilasm.caminho}", que não é um arquivo.`,
+                'Corrija o caminho ou remova a variável para procurar o ilasm no PATH.',
+            ]);
+            return;
+        }
+        if (ilasm.origem === 'ausente') {
+            avisarSemMontagem([
+                'Aviso: o montador "ilasm" não foi encontrado: a variável ILASM não está definida',
+                'e não há ilasm no PATH.',
+                '',
+                'Para obter o ilasm do .NET moderno, baixe o pacote NuGet',
+                '"runtime.<rid>.Microsoft.NETCore.ILAsm" (por exemplo, runtime.win-x64 ou runtime.linux-x64)',
+                'e aponte a variável ILASM para o arquivo runtimes/<rid>/native/ilasm (ilasm.exe no Windows),',
+                'ou acrescente esse diretório ao PATH. No Windows, o ilasm do .NET Framework também serve.',
+            ]);
             return;
         }
 
-        console.log('Montando executável...');
-        execSync(`ilasm "${caminhoIl}" /output="${caminhoExe}"`, { stdio: 'inherit' });
+        console.log(`Montando executável com ${ilasm.caminho}...`);
+        // Opções com `-`: o `ilasm` do Linux não aceita a forma com `/`.
+        execFileSync(ilasm.caminho, [caminhoIl, '-exe', `-output=${caminhoExe}`], { stdio: 'inherit' });
 
         // .NET moderno (Core/5+) precisa de um .runtimeconfig.json ao lado do
         // executável para saber qual versão do runtime carregar; `ilasm` não gera isso.
