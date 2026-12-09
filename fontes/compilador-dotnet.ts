@@ -47,6 +47,7 @@ import {
     CampoClasseCompilado,
     ClasseCompilada,
     FinalmenteEmulado,
+    FuncaoCompilada,
     MAPA_TIPOS_CIL,
     MetodoClasseCompilado,
     ParametroCompilado,
@@ -107,6 +108,23 @@ function nomesDeIteracao(paraCada: ParaCada): string[] {
 }
 
 type ConstrutorEfetivo = (nomeClasse: string) => { construtor: FuncaoDeclaracao; classe: string } | undefined;
+
+/** O que difere entre função global e método de classe em `compilarCorpoDeMetodo`. */
+interface CorpoDeMetodo {
+    corpo: Declaracao[];
+    parametros: ParametroCompilado[];
+    /** Índice do argumento do primeiro parâmetro: 0 em função global; 1 em método, em que o 0 é `isto`. */
+    primeiroArgumento: number;
+    /** Nome na mensagem do fim de corpo sem `retorna`: `f` ou `Classe.metodo`. */
+    nomeParaMensagens: string;
+    tipoRetornoDelegua: string;
+    funcaoAtual: FuncaoCompilada | null;
+    metodoClasseAtual: MetodoClasseCompilado | null;
+    /** A linha `.method`, montada depois do corpo. */
+    cabecalho: () => string;
+    /** Recuo das chaves do método: nenhum em função global, dois espaços dentro da classe. */
+    recuoDasChaves: string;
+}
 
 // Limite de tentativas de `compilar()`: proteção contra um defeito que faça a geração
 // recomeçar sem fim (ver `Recompilacao`).
@@ -1492,6 +1510,31 @@ ${metodo.corpo}`).join('') +
             return '';
         }
 
+        // O construtor não é virtual: `super(...)` e a criação do objeto o chamam com `call`.
+        const modificadores = metodoClasse.eConstrutor ? '' : `${modificadoresVirtuais} `;
+        return this.compilarCorpoDeMetodo({
+            corpo: declaracaoMetodo.funcao.corpo,
+            parametros: metodoClasse.parametros,
+            primeiroArgumento: 1,
+            nomeParaMensagens: `${this.classeAtual.nome}.${metodoClasse.nome}`,
+            tipoRetornoDelegua: metodoClasse.tipoRetornoDelegua,
+            funcaoAtual: null,
+            metodoClasseAtual: metodoClasse,
+            cabecalho: () =>
+                `.method public hidebysig ${modificadores}instance ${metodoClasse.tipoRetornoCil} ${metodoClasse.nomeCil}(${metodoClasse.parametros
+                    .map((parametro) => `${parametro.tipoCil} ${parametro.nome}`)
+                    .join(', ')}) cil managed`,
+            recuoDasChaves: '  ',
+        });
+    }
+
+    /**
+     * Compila o corpo de uma função global ou de um método de classe e devolve o texto do
+     * método CIL: estado próprio do método (restaurado no fim), parâmetros e suas presenças,
+     * as declarações do corpo, o fim de corpo (com o `retornoProtegido`), `.maxstack` e
+     * `.locals init`. O que difere entre os dois vem em `metodo`.
+     */
+    private async compilarCorpoDeMetodo(metodo: CorpoDeMetodo): Promise<string> {
         const estadoAnterior = this.capturarEstadoCompilacao();
         this.instrucoes = [];
         this.variaveis = new Map(this.globais);
@@ -1501,49 +1544,43 @@ ${metodo.corpo}`).join('') +
         this.pilhaRotulosLoop = [];
         this.blocosProtegidos = [];
         this.retornoProtegido = null;
-        this.funcaoAtual = null;
-        this.metodoClasseAtual = metodoClasse;
+        this.funcaoAtual = metodo.funcaoAtual;
+        this.metodoClasseAtual = metodo.metodoClasseAtual;
 
         try {
-            for (let indice = 0; indice < metodoClasse.parametros.length; indice++) {
-                const parametro = metodoClasse.parametros[indice];
+            for (let indice = 0; indice < metodo.parametros.length; indice++) {
+                const parametro = metodo.parametros[indice];
                 this.variaveis.set(parametro.nome, {
-                    indice: indice + 1,
+                    indice: indice + metodo.primeiroArgumento,
                     tipoCil: parametro.tipoCil,
                     tipoDelegua: parametro.tipoDelegua,
                     armazenamento: 'argumento',
                 });
             }
-            this.criarPresencaDeParametros(metodoClasse.parametros);
+            this.criarPresencaDeParametros(metodo.parametros);
 
-            for (const item of declaracaoMetodo.funcao.corpo) {
+            for (const item of metodo.corpo) {
                 await item.aceitar(this as any);
             }
 
-            this.emitirFimDeCorpo(`${this.classeAtual.nome}.${metodoClasse.nome}`, metodoClasse.tipoRetornoDelegua);
+            this.emitirFimDeCorpo(metodo.nomeParaMensagens, metodo.tipoRetornoDelegua);
 
             const locaisOrdenados = [...this.locaisDeclarados, ...this.locaisTemporarios].sort((a, b) => a.indice - b.indice);
             const linhaLocais = locaisOrdenados.length
                 ? `    .locals init (${locaisOrdenados.map((local) => `${local.tipoCil} V_${local.indice}`).join(', ')})\n`
                 : '';
             const corpo = this.instrucoes.map((instrucao) => `    ${instrucao}`).join('\n');
-            // O construtor não é virtual: `super(...)` e a criação do objeto o chamam com `call`.
-            const modificadores = metodoClasse.eConstrutor ? '' : `${modificadoresVirtuais} `;
-            const cabecalhoMetodo = `.method public hidebysig ${modificadores}instance ${metodoClasse.tipoRetornoCil} ${metodoClasse.nomeCil}(${metodoClasse.parametros
-                .map((parametro) => `${parametro.tipoCil} ${parametro.nome}`)
-                .join(', ')}) cil managed`;
 
             return (
-                `${cabecalhoMetodo}\n` +
-                `  {\n` +
+                `${metodo.cabecalho()}\n` +
+                `${metodo.recuoDasChaves}{\n` +
                 `    .maxstack ${this.calcularLimitePilha()}\n` +
                 linhaLocais +
                 (corpo ? corpo + '\n' : '') +
-                `  }`
+                `${metodo.recuoDasChaves}}`
             );
         } finally {
             this.restaurarEstadoCompilacao(estadoAnterior);
-            this.metodoClasseAtual = null;
         }
     }
 
@@ -1641,54 +1678,23 @@ ${metodo.corpo}`).join('') +
             return;
         }
 
-        const estadoAnterior = this.capturarEstadoCompilacao();
-        this.instrucoes = [];
-        this.variaveis = new Map(this.globais);
-        this.locaisDeclarados = [];
-        this.locaisTemporarios = [];
-        this.proximoIndiceLocal = 0;
-        this.pilhaRotulosLoop = [];
-        this.blocosProtegidos = [];
-        this.retornoProtegido = null;
-        this.funcaoAtual = funcao;
-
-        try {
-            for (let indice = 0; indice < funcao.parametros.length; indice++) {
-                const parametro = funcao.parametros[indice];
-                this.variaveis.set(parametro.nome, {
-                    indice,
-                    tipoCil: parametro.tipoCil,
-                    tipoDelegua: parametro.tipoDelegua,
-                    armazenamento: 'argumento',
-                });
-            }
-            this.criarPresencaDeParametros(funcao.parametros);
-
-            for (const item of declaracao.funcao.corpo) {
-                await item.aceitar(this as any);
-            }
-
-            this.emitirFimDeCorpo(funcao.nome, funcao.tipoRetornoDelegua);
-
-            const locaisOrdenados = [...this.locaisDeclarados, ...this.locaisTemporarios].sort((a, b) => a.indice - b.indice);
-            const linhaLocais = locaisOrdenados.length
-                ? `    .locals init (${locaisOrdenados.map((local) => `${local.tipoCil} V_${local.indice}`).join(', ')})\n`
-                : '';
-            const corpo = this.instrucoes.map((instrucao) => `    ${instrucao}`).join('\n');
-
-            this.metodosCompilados.push(
-                `.method public static ${funcao.tipoRetornoCil} ${funcao.nomeCil}(${funcao.parametros
-                    .map((parametro) => `${parametro.tipoCil} '${parametro.nome}'`)
-                    .join(', ')}) cil managed\n` +
-                    `{\n` +
-                    `    .maxstack ${this.calcularLimitePilha()}\n` +
-                    linhaLocais +
-                    (corpo ? corpo + '\n' : '') +
-                    `}`
-            );
-        } finally {
-            this.restaurarEstadoCompilacao(estadoAnterior);
-        }
+        // Funções aninhadas são recusadas acima: aqui não há método de classe em compilação.
+        this.metodosCompilados.push(
+            await this.compilarCorpoDeMetodo({
+                corpo: declaracao.funcao.corpo,
+                parametros: funcao.parametros,
+                primeiroArgumento: 0,
+                nomeParaMensagens: funcao.nome,
+                tipoRetornoDelegua: funcao.tipoRetornoDelegua,
+                funcaoAtual: funcao,
+                metodoClasseAtual: null,
+                cabecalho: () =>
+                    `.method public static ${funcao.tipoRetornoCil} ${funcao.nomeCil}(${funcao.parametros
+                        .map((parametro) => `${parametro.tipoCil} '${parametro.nome}'`)
+                        .join(', ')}) cil managed`,
+                recuoDasChaves: '',
+            })
+        );
     }
 
     async visitarDeclaracaoEnquanto(declaracao: Enquanto): Promise<any> {
