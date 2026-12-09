@@ -5,7 +5,7 @@
   "main": "index.js",
   "types": "index.d.ts",
   "bin": {
-    "delegua-dotnet": "./dist/ilc.js"
+    "delegua-dotnet": "ilc.js"
   },
   "author": "Leonel Sanches da Silva",
   "license": "MIT",
@@ -15,7 +15,7 @@
   ],
   "scripts": {
     "deixar-codigo-bonito": "yarn prettier --config .prettierrc --write fontes/**/*.ts",
-    "empacotar": "yarn rimraf ./dist && tsc && yarn copyfiles -V ./package.json ./dist",
+    "empacotar": "yarn rimraf ./dist && tsc && yarn copyfiles -V ./package.json ./README.md ./LICENSE ./dist",
     "testes-unitarios": "jest --coverage",
     "executar": "ts-node fontes/ilc.ts"
   },
