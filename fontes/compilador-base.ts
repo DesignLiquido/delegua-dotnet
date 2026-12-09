@@ -114,7 +114,12 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     // que assinaturas e propriedades citem a própria classe ou uma declarada depois.
     protected nomesDeClasses: Set<string>;
     protected metodosCompilados: string[];
-    protected classesCompiladas: string[];
+    // O texto de cada classe compilada sem o `}` final, para que `montarModulo` acrescente
+    // os membros que dependem do programa inteiro (`usaTextoDeObjeto`).
+    protected classesCompiladas: { nome: string; texto: string }[];
+    // `escreva`, concatenação ou interpolação de objeto: cada classe ganha um `ToString()`
+    // com o texto que o interpretador mostra.
+    protected usaTextoDeObjeto: boolean;
     protected usaOrdenacaoChaves: boolean;
     // Métodos auxiliares que escrevem coleções como texto, um por tipo Delégua.
     protected metodosTextoDeColecao: Map<string, { nome: string; corpo: string }>;

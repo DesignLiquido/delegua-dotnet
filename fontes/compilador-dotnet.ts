@@ -46,6 +46,7 @@ import {
     ParametroCompilado,
     TIPO_EXCECAO,
     VariavelLocal,
+    instrucaoCarregarTexto,
     instrucaoValorPadrao,
     normalizarTipo,
     obterTipoElementoVetor,
@@ -300,6 +301,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.nomesDeClasses = new Set();
         this.metodosCompilados = [];
         this.classesCompiladas = [];
+        this.usaTextoDeObjeto = false;
         this.usaOrdenacaoChaves = false;
         this.metodosTextoDeColecao = new Map();
         this.usaTextoJson = false;
@@ -461,7 +463,10 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         const locais = locaisOrdenados.map((v) => `${v.tipoCil} V_${v.indice}`).join(', ');
         const linhaLocais = locais ? `    .locals init (${locais})\n` : '';
         const corpo = this.instrucoes.map((instrucao) => `    ${instrucao}`).join('\n');
-        const escreveNoConsole = [...this.instrucoes, ...this.metodosCompilados, ...this.classesCompiladas].some(
+        const classesCompiladas = this.classesCompiladas.map(
+            ({ nome, texto }) => texto + (this.usaTextoDeObjeto ? `\n${this.montarMetodoTextoDeObjeto(nome)}\n` : '') + '}'
+        );
+        const escreveNoConsole = [...this.instrucoes, ...this.metodosCompilados, ...classesCompiladas].some(
             (trecho) => trecho.includes('[mscorlib]System.Console::Write')
         );
         const configuracaoSaida = escreveNoConsole
@@ -485,7 +490,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
             `    ret\n` +
             `}\n` +
             (this.metodosCompilados.length ? `\n${this.metodosCompilados.join('\n\n')}\n` : '') +
-            (this.classesCompiladas.length ? `\n${this.classesCompiladas.join('\n\n')}\n` : '') +
+            (classesCompiladas.length ? `\n${classesCompiladas.join('\n\n')}\n` : '') +
             (this.usaOrdenacaoChaves ? ORDENAR_CHAVES_CIL : '') +
             [...this.metodosTextoDeColecao.values()].map((metodo) => `
 ${metodo.corpo}`).join('') +
@@ -496,6 +501,32 @@ ${metodo.corpo}`).join('') +
             [...this.auxiliaresDeTexto].map((nome) => AUXILIARES_DE_TEXTO_CIL[nome]).join('') +
             montarAuxiliaresDeIntervalo(this.auxiliaresDeIntervalo) +
             (this.usaEncaixarVetor ? ENCAIXAR_VETOR_CIL : '')
+        );
+    }
+
+    /**
+     * O `ToString()` de uma classe, com o texto que o interpretador mostra para os objetos
+     * dela: `<[ Nome métodos=[...] propriedades=[...] ]>`, com os métodos declarados na
+     * própria classe (o construtor incluído), na ordem da declaração, e as propriedades de
+     * toda a cadeia de herança, da base para a derivada. Sobrescreve o de `System.Object`,
+     * para que o texto siga o tipo do objeto em execução.
+     */
+    private montarMetodoTextoDeObjeto(nomeClasse: string): string {
+        const cadeia: ClasseCompilada[] = [];
+        for (let classe = this.classes.get(nomeClasse); classe; classe = this.classes.get(classe.superClasseNome)) {
+            cadeia.unshift(classe);
+        }
+
+        const metodos = [...this.classes.get(nomeClasse).metodos.keys()];
+        const propriedades = [...new Set(cadeia.flatMap((classe) => [...classe.campos.keys()]))];
+        const texto = `<[ ${nomeClasse} métodos=[${metodos.join(', ')}] propriedades=[${propriedades.join(', ')}] ]>`;
+        return (
+            `.method public hidebysig virtual instance string ToString() cil managed\n` +
+            `  {\n` +
+            `    .maxstack 1\n` +
+            `    ${instrucaoCarregarTexto(texto)}\n` +
+            `    ret\n` +
+            `  }`
         );
     }
 
@@ -1450,16 +1481,17 @@ ${metodo.corpo}`).join('') +
                 .map((campo) => `  .field public ${campo.tipoCil} ${campo.nome}`)
                 .join('\n');
 
-            this.classesCompiladas.push(
-                `.class public auto ansi beforefieldinit ${classe.nome}\n` +
+            this.classesCompiladas.push({
+                nome: classe.nome,
+                texto:
+                    `.class public auto ansi beforefieldinit ${classe.nome}\n` +
                     // Em `extends` o tipo base é nomeado sem o prefixo `class`; com ele, o ilasm
                     // gera um TypeSpec, e o runtime recusa carregar a classe derivada.
                     `       extends ${classe.superClasseNome || '[mscorlib]System.Object'}\n` +
                     `{\n` +
                     (campos ? `${campos}\n\n` : '') +
-                    `${metodosCompilados.join('\n\n')}\n` +
-                    `}`
-            );
+                    `${metodosCompilados.join('\n\n')}\n`,
+            });
         } finally {
             this.restaurarEstadoCompilacao(estadoAnterior);
             this.classeAtual = null;

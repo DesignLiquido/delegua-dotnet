@@ -562,7 +562,13 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                 [expressao.direita, tipoDireito],
             ];
             for (const [operando, tipo] of operandos) {
-                if (!tipoEhPrimitivoSuportado(tipo) && !tipoEhColecaoEscrita(tipo) && tipo !== 'nulo' && tipo !== TIPO_EXCECAO) {
+                if (
+                    !tipoEhPrimitivoSuportado(tipo) &&
+                    !tipoEhColecaoEscrita(tipo) &&
+                    !this.classes.has(tipo) &&
+                    tipo !== 'nulo' &&
+                    tipo !== TIPO_EXCECAO
+                ) {
                     throw new ErroCompilador(
                         `Concatenação de texto com '${tipo}' não é suportada nesta fase do compilador.`,
                         expressao.linha

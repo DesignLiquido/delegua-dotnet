@@ -600,8 +600,55 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('call void [mscorlib]System.Console::WriteLine()');
     });
 
+    it('Escreva de objeto chama o ToString que cada classe ganha, com o texto do interpretador', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe A { x: inteiro', '    f() { } }',
+            'classe B herda A { y: texto', '    g() { }', '    construtor() { } }',
+            'var a: A = B()',
+            'escreva(a)',
+            'escreva(B(), 1)',
+            'escreva("b=" + B())',
+        ]);
+
+        const texto = instrucaoTexto;
+        expect(resultado).toContain(
+            '.method public hidebysig virtual instance string ToString() cil managed\n  {\n    .maxstack 1\n' +
+                `    ${texto('<[ A métodos=[f] propriedades=[x] ]>')}\n    ret\n  }\n}`
+        );
+        expect(resultado).toContain(`    ${texto('<[ B métodos=[g, construtor] propriedades=[x, y] ]>')}\n    ret\n  }\n}`);
+        // A variável pode ser nula; o objeto recém-criado, não.
+        expect(resultado).toMatch(
+            /ldloc 0\s+dup\s+brtrue (IL_\d+)\s+pop\s+ldstr "nulo"\s+br (IL_\d+)\s+\1:\s+callvirt instance string \[mscorlib\]System\.Object::ToString\(\)\s+\2:\s+call void \[mscorlib\]System\.Console::WriteLine\(string\)/
+        );
+        expect(resultado).toMatch(
+            /newobj instance void class B::\.ctor\(\)\s+dup\s+call instance void class B::'construtor'\(\)\s+callvirt instance string \[mscorlib\]System\.Object::ToString\(\)\s+ldstr " "/
+        );
+        expect(resultado).toMatch(/ldstr "b="\s+newobj[^\n]*\s+dup\s+call[^\n]*\s+callvirt instance string \[mscorlib\]System\.Object::ToString\(\)\s+call string \[mscorlib\]System\.String::Concat\(string, string\)/);
+    });
+
+    it('Classe de programa que não escreve objetos não ganha ToString', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['classe A { x: inteiro }', 'escreva(A().x)']);
+
+        expect(resultado).not.toContain('ToString()');
+    });
+
+    it('Interpolação de objeto de classe aparentada a uma que declara paraTexto falha na compilação com a linha', async () => {
+        await expect(
+            new CompiladorDotnet().compilar([
+                'classe A { }',
+                'classe B herda A { paraTexto(): texto { retorna "b" } }',
+                'var a = A()',
+                'escreva("${a}")',
+            ])
+        ).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 4,
+            message:
+                "Interpolação de objeto da classe 'A', que tem ou pode ter o método 'paraTexto', ainda não é suportada nesta fase do compilador.",
+        });
+    });
+
     it.each([
-        ['instância de classe', ['classe P { n: inteiro }', 'escreva(P())'], 'P'],
         ['vetor de objetos', ['classe P { n: inteiro }', 'var v = [P()]', 'escreva(1, v)'], 'P[]'],
     ])('Escrever %s falha na compilação com a linha', async (_nome, codigo, tipo) => {
         await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({

@@ -69,9 +69,19 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 if (!construto) continue;
 
                 const tipo = this.resolverTipoConstruto(construto);
-                if (!tipoEhPrimitivoSuportado(tipo) && !tipoEhColecaoEscrita(tipo) && tipo !== 'nulo' && tipo !== TIPO_EXCECAO) {
+                const ehObjeto = this.classes.has(tipo);
+                if (!tipoEhPrimitivoSuportado(tipo) && !tipoEhColecaoEscrita(tipo) && !ehObjeto && tipo !== 'nulo' && tipo !== TIPO_EXCECAO) {
                     throw new ErroCompilador(
                         `Interpolação de valor do tipo '${tipo}' não é suportada nesta fase do compilador.`,
+                        linha
+                    );
+                }
+
+                // O interpretador interpola um objeto de variável pelo `paraTexto()` da
+                // classe, herdado ou não, e o de chamada pelo texto de `escreva`.
+                if (ehObjeto && this.classeAparentadaDeclaraMetodo(tipo, 'paraTexto')) {
+                    throw new ErroCompilador(
+                        `Interpolação de objeto da classe '${tipo}', que tem ou pode ter o método 'paraTexto', ainda não é suportada nesta fase do compilador.`,
                         linha
                     );
                 }
@@ -90,6 +100,15 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         }
     }
 
+    // Diz se `nomeClasse`, uma base ou uma derivada dela declara o método `metodo`.
+    private classeAparentadaDeclaraMetodo(nomeClasse: string, metodo: string): boolean {
+        return [...this.classes.values()].some(
+            (classe) =>
+                classe.metodos.has(metodo) &&
+                (this.tipoAtribuivel(classe.nome, nomeClasse) || this.tipoAtribuivel(nomeClasse, classe.nome))
+        );
+    }
+
     /**
      * Empilha o texto de um valor primitivo (ou `nulo`) numa concatenação ou interpolação,
      * como o interpretador: `nulo` vira o texto `nulo`, também numa variável primitiva nula
@@ -106,6 +125,8 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
             this.emitirCarregamentoVariavel(opcional);
             if (tipoEhColecaoEscrita(opcional.tipoDelegua)) {
                 this.emitirTextoDeColecaoComoOperando(opcional.tipoDelegua, interpolacao);
+            } else if (this.classes.has(opcional.tipoDelegua)) {
+                this.emitirTextoDeObjeto(true);
             } else {
                 this.emitirConversaoParaTexto(opcional.tipoDelegua);
                 if (opcional.tipoDelegua === 'texto') this.emitirTextoOuNulo();
@@ -117,6 +138,11 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         await construto.aceitar(this as any);
         if (tipoEhColecaoEscrita(tipo)) {
             this.emitirTextoDeColecaoComoOperando(tipo, interpolacao);
+            return;
+        }
+
+        if (this.classes.has(tipo)) {
+            this.emitirTextoDeObjeto(this.podeSerNulo(construto));
             return;
         }
 
@@ -315,8 +341,32 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
             return;
         }
 
+        if (this.classes.has(tipo)) {
+            this.emitirTextoDeObjeto(podeSerNulo);
+            return;
+        }
+
         const nome = this.obterMetodoTextoDeColecao(tipo);
         this.instrucoes.push(`call string ${nome}(${this.mapearTipoCil(tipo)})`);
+    }
+
+    /**
+     * Troca o objeto do topo da pilha pelo texto que o interpretador mostra para ele
+     * (`<[ P métodos=[...] propriedades=[...] ]>`), pelo `ToString()` que cada classe ganha
+     * em `montarModulo`; o texto segue a classe do objeto em execução. Com `podeSerNulo`, o
+     * objeto nulo vira `nulo`.
+     */
+    private emitirTextoDeObjeto(podeSerNulo: boolean): void {
+        this.usaTextoDeObjeto = true;
+        const fim = podeSerNulo ? this.gerarRotulo() : undefined;
+        if (fim) {
+            const presente = this.gerarRotulo();
+            this.instrucoes.push('dup', `brtrue ${presente}`, 'pop', 'ldstr "nulo"', `br ${fim}`);
+            this.emitirRotulo(presente);
+        }
+
+        this.instrucoes.push('callvirt instance string [mscorlib]System.Object::ToString()');
+        if (fim) this.emitirRotulo(fim);
     }
 
     /**
