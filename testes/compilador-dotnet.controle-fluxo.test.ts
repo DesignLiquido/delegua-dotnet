@@ -2886,6 +2886,86 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain(`callvirt instance void ${LISTA_INT}::Sort()`);
     });
 
+    it('Remover, empilhar, inverter e contem alteram ou consultam o próprio vetor', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var v = [1, 2]',
+            'v.remover(2)',
+            'v.empilhar(3)',
+            'v.inverter()',
+            'escreva(v.contém(3))',
+        ]);
+
+        expect(resultado).toContain(`ldloc 0\n    dup\n    ldc.i4 2\n    callvirt instance bool ${LISTA_INT}::Remove(!0)\n    pop\n    pop`);
+        expect(resultado).toContain(`ldloc 0\n    dup\n    ldc.i4 3\n    callvirt instance void ${LISTA_INT}::Add(!0)\n    pop`);
+        expect(resultado).toContain(`ldloc 0\n    dup\n    callvirt instance void ${LISTA_INT}::Reverse()\n    pop`);
+        expect(resultado).toContain(`callvirt instance bool ${LISTA_INT}::Contains(!0)`);
+    });
+
+    it('RemoverPrimeiro lê e remove o primeiro elemento', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1, 2]', 'var u = v.removerPrimeiro()']);
+
+        expect(resultado).toContain(
+            `ldloc 1\n    ldc.i4.0\n    callvirt instance !0 ${LISTA_INT}::get_Item(int32)\n` +
+                `    ldloc 1\n    ldc.i4.0\n    callvirt instance void ${LISTA_INT}::RemoveAt(int32)\n` +
+                '    stloc 2'
+        );
+    });
+
+    it('Fatiar usa o auxiliar de intervalo com passo 1 e marca os limites omitidos', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1, 2]', 'escreva(v.fatiar(1))', 'escreva(v.fatiar())']);
+        const chamada = `call ${LISTA_INT.replace('<int32>', '<!!0>')} 'fatiar_vetor'<int32>`;
+
+        expect(resultado).toContain(`ldloc 0\n    ldc.i4 1\n    ldc.i4.0\n    ldc.i4.1\n    ldc.i4.2\n    ${chamada}`);
+        expect(resultado).toContain(`ldloc 0\n    ldc.i4.0\n    ldc.i4.0\n    ldc.i4.1\n    ldc.i4.3\n    ${chamada}`);
+        expect(resultado.match(/\.method assembly static .* 'fatiar_vetor'/g)).toHaveLength(1);
+    });
+
+    it('Concatenar copia o vetor e acrescenta o outro', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1]', 'var c = v.concatenar([2])']);
+
+        expect(resultado).toContain(
+            `ldloc 0\n    newobj instance void ${LISTA_INT}::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable\`1<!0>)\n    dup`
+        );
+        expect(resultado).toContain(`callvirt instance void ${LISTA_INT}::AddRange(class [mscorlib]System.Collections.Generic.IEnumerable\`1<!0>)\n    stloc 1`);
+    });
+
+    it('Encaixar passa os itens numa lista ao auxiliar, anexado só quando usado', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1.5, 2]', 'var r = v.encaixar(0, 1, 3)', 'v.encaixar()']);
+        const semEncaixar = await new CompiladorDotnet().compilar(['var v = [1, 2]', 'v.inverter()']);
+        const lista = 'class [mscorlib]System.Collections.Generic.List`1<!!0>';
+
+        expect(resultado).toContain(
+            'ldloc 0\n    ldc.i4 0\n    ldc.i4 1\n    ldc.i4.0\n' +
+                '    newobj instance void class [mscorlib]System.Collections.Generic.List`1<float64>::.ctor()\n' +
+                '    dup\n    ldc.i4 3\n    conv.r8\n    callvirt instance void class [mscorlib]System.Collections.Generic.List`1<float64>::Add(!0)\n' +
+                `    call ${lista} 'encaixar_vetor'<float64>(${lista}, int32, int32, int32, ${lista})\n    stloc 1`
+        );
+        expect(resultado).toContain('ldloc 0\n    ldc.i4.0\n    ldc.i4.0\n    ldc.i4.3\n');
+        expect(resultado.match(/\.method assembly static .* 'encaixar_vetor'/g)).toHaveLength(1);
+        expect(semEncaixar).not.toContain('encaixar_vetor');
+    });
+
+    it('Somar acumula a partir de zero no tipo do elemento', async () => {
+        const inteiros = await new CompiladorDotnet().compilar(['var v = [1, 2]', 'var s = v.somar()']);
+        const reais = await new CompiladorDotnet().compilar(['var v = [1.5]', 'var s = v.somar()']);
+
+        expect(inteiros).toMatch(/ldc\.i4\.0\s+stloc 2\s+ldc\.i4\.0\s+stloc 3/);
+        expect(inteiros).toContain(`callvirt instance !0 ${LISTA_INT}::get_Item(int32)\n    add\n    stloc 2`);
+        expect(inteiros).toMatch(/ldloc 2\s+stloc 4/);
+        expect(inteiros).toContain('int32 V_2, int32 V_3, int32 V_4)');
+        expect(reais).toMatch(/ldc\.r8 0\.0\s+stloc 2/);
+        expect(reais).toContain('float64 V_2, int32 V_3, float64 V_4)');
+    });
+
+    it('ParaTupla confere o tamanho e copia o vetor num arranjo', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1, 2]', 'var t = v.paraTupla()', 'escreva(t[0])']);
+
+        expect(resultado).toContain(`callvirt instance int32 ${LISTA_INT}::get_Count()\n    ldc.i4.2\n    bge`);
+        expect(resultado).toContain('newobj instance void [mscorlib]System.Exception::.ctor(string)\n    throw');
+        expect(resultado).toContain(`callvirt instance !0[] ${LISTA_INT}::ToArray()\n    stloc 2`);
+        expect(resultado).toContain('int32[] V_2');
+    });
+
     it.each([
         ['v.inclui("a")', "Método 'inclui' requer 'inteiro', mas recebeu 'texto'."],
         ['v.adicionar()', "Método 'adicionar' espera 1 argumento(s), mas recebeu 0."],
@@ -2894,6 +2974,25 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ['v.removerUltimo(1)', "Método 'removerUltimo' espera 0 argumento(s), mas recebeu 1."],
         ['m.ordenar()', "Método 'ordenar' suportado apenas em vetores de tipos primitivos nesta fase do compilador, mas recebeu 'inteiro[][]'."],
         ['m.juntar()', "Método 'juntar' suportado apenas em vetores de tipos primitivos nesta fase do compilador, mas recebeu 'inteiro[][]'."],
+        ['v.remover("a")', "Método 'remover' requer 'inteiro', mas recebeu 'texto'."],
+        ['v.empilhar()', "Método 'empilhar' espera 1 argumento(s), mas recebeu 0."],
+        ['v.contem("a")', "Método 'contem' requer 'inteiro', mas recebeu 'texto'."],
+        ['v.removerPrimeiro(1)', "Método 'removerPrimeiro' espera 0 argumento(s), mas recebeu 1."],
+        ['v.inverter(1)', "Método 'inverter' espera 0 argumento(s), mas recebeu 1."],
+        ['v.fatiar(1.5)', "Método 'fatiar' requer posições inteiras, mas recebeu 'numero'."],
+        ['v.fatiar(1, 2, 3)', "Método 'fatiar' espera de 0 a 2 argumento(s), mas recebeu 3."],
+        ['v.concatenar(1)', "Método 'concatenar' requer 'inteiro[]', mas recebeu 'inteiro'."],
+        ['v.concatenar(["a"])', "Método 'concatenar' requer 'inteiro[]', mas recebeu 'texto[]'."],
+        ['v.concatenar(nulo)', "Método 'concatenar' requer 'inteiro[]', mas recebeu 'nulo'."],
+        ['v.concatenar([1], [2])', "Método 'concatenar' espera 1 argumento(s), mas recebeu 2."],
+        ['v.encaixar("a")', "Método 'encaixar' requer posições inteiras, mas recebeu 'texto'."],
+        ['v.encaixar(0, 1, "a")', "Método 'encaixar' requer 'inteiro', mas recebeu 'texto'."],
+        ['["a"].somar()', "Método 'somar' suportado apenas em vetores de números, mas recebeu 'texto[]'."],
+        ['m.somar()', "Método 'somar' suportado apenas em vetores de números, mas recebeu 'inteiro[][]'."],
+        ['v.somar(1)', "Método 'somar' espera 0 argumento(s), mas recebeu 1."],
+        ['m.paraTupla()', "Método 'paraTupla' suportado apenas em vetores de tipos primitivos nesta fase do compilador, mas recebeu 'inteiro[][]'."],
+        ['v.mapear(1)', "Método 'mapear' não implementado para 'inteiro[]'."],
+        ['v.filtrarPor(1)', "Método 'filtrarPor' não implementado para 'inteiro[]'."],
     ])('Método de vetor %s falha na compilação com a linha', async (chamada, mensagem) => {
         const erro = await new CompiladorDotnet().compilar(['var v = [1]', 'var m = [[1]]', `escreva(${chamada})`]).catch((e) => e);
 

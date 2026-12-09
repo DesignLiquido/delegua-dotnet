@@ -35,6 +35,7 @@ import { EXIGIR_PRESENCA_CIL } from './inferencia-tipos';
 import { montarAuxiliaresDeIntervalo } from './intervalo-cil';
 import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
 import { AUXILIARES_DE_TEXTO_CIL } from './texto-cil';
+import { ENCAIXAR_VETOR_CIL } from './vetor-cil';
 import {
     BlocoProtegido,
     CampoClasseCompilado,
@@ -299,6 +300,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.usaNormalizacaoIndice = false;
         this.auxiliaresDeTexto = new Set();
         this.auxiliaresDeIntervalo = new Set();
+        this.usaEncaixarVetor = false;
         this.funcaoAtual = null;
         this.classeAtual = null;
         this.metodoClasseAtual = null;
@@ -484,7 +486,8 @@ ${metodo.corpo}`).join('') +
             (this.usaExigenciaPresenca ? EXIGIR_PRESENCA_CIL : '') +
             (this.usaNormalizacaoIndice ? NORMALIZAR_INDICE_CIL : '') +
             [...this.auxiliaresDeTexto].map((nome) => AUXILIARES_DE_TEXTO_CIL[nome]).join('') +
-            montarAuxiliaresDeIntervalo(this.auxiliaresDeIntervalo)
+            montarAuxiliaresDeIntervalo(this.auxiliaresDeIntervalo) +
+            (this.usaEncaixarVetor ? ENCAIXAR_VETOR_CIL : '')
         );
     }
 

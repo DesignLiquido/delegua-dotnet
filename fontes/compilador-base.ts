@@ -111,6 +111,8 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected auxiliaresDeTexto: Set<string>;
     // Coleções fatiadas por intervalo (`v[1:3]`), cada uma com o seu auxiliar.
     protected auxiliaresDeIntervalo: Set<TipoColecaoIntervalo>;
+    // `v.encaixar(...)` em uso: anexa o auxiliar `'encaixar_vetor'`.
+    protected usaEncaixarVetor: boolean;
     protected funcaoAtual: FuncaoCompilada | null;
     protected classeAtual: ClasseCompilada | null;
     protected metodoClasseAtual: MetodoClasseCompilado | null;

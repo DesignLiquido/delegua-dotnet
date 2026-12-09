@@ -57,8 +57,30 @@ export const OPERADORES_COMPOSTOS: Record<string, string> = {
 
 // Métodos de vetor compilados por `emitirMetodoVetor`, venha a chamada como `AcessoMetodo`
 // (o parser sabe que o objeto é vetor) ou como `AcessoMetodoOuPropriedade` (propriedade de
-// classe, elemento de vetor de vetores).
-export const METODOS_VETOR = new Set(['adicionar', 'inclui', 'ordenar', 'juntar', 'removerUltimo', 'removerÚltimo']);
+// classe, elemento de vetor de vetores). Os que recebem função (`mapear`, `filtrarPor`)
+// ficam de fora.
+export const METODOS_VETOR = new Set([
+    'adicionar',
+    'empilhar',
+    'inclui',
+    'contem',
+    'contém',
+    'ordenar',
+    'juntar',
+    'remover',
+    'removerPrimeiro',
+    'removerUltimo',
+    'removerÚltimo',
+    'inverter',
+    'fatiar',
+    'somar',
+    'concatenar',
+    'encaixar',
+    'paraTupla',
+]);
+
+// Métodos de vetor que removem e devolvem um elemento, que pode ser `nulo`.
+export const METODOS_VETOR_REMOVEM_ELEMENTO = new Set(['removerPrimeiro', 'removerUltimo', 'removerÚltimo']);
 
 export interface MetodoTexto {
     canonico: string;
@@ -440,7 +462,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             if (entidade instanceof AcessoMetodo || entidade instanceof AcessoMetodoOuPropriedade) {
                 const nome = entidade instanceof AcessoMetodo ? entidade.nomeMetodo : entidade.simbolo.lexema;
                 const tipoObjeto = this.resolverTipoConstruto(entidade.objeto);
-                return this.classes.has(tipoObjeto) || (tipoEhVetor(tipoObjeto) && nome.startsWith('remover'));
+                return this.classes.has(tipoObjeto) || (tipoEhVetor(tipoObjeto) && METODOS_VETOR_REMOVEM_ELEMENTO.has(nome));
             }
 
             return false;
@@ -920,14 +942,21 @@ export abstract class CompiladorInferencia extends CompiladorBase {
     protected resolverTipoMetodoVetor(nome: string, tipoVetor: string): string {
         switch (nome) {
             case 'inclui':
+            case 'contem':
+            case 'contém':
                 return 'logico';
             case 'juntar':
                 return 'texto';
+            case 'removerPrimeiro':
             case 'removerUltimo':
             case 'removerÚltimo':
+            case 'somar':
                 return obterTipoElementoVetor(tipoVetor);
+            case 'paraTupla':
+                return `${obterTipoElementoVetor(tipoVetor)}()`;
             default:
-                // `adicionar` e `ordenar` devolvem o próprio vetor.
+                // `adicionar`, `empilhar`, `ordenar`, `remover` e `inverter` devolvem o próprio
+                // vetor; `fatiar`, `concatenar` e `encaixar`, um vetor novo do mesmo tipo.
                 return tipoVetor;
         }
     }
