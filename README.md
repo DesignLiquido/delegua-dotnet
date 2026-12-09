@@ -13,6 +13,8 @@ yarn executar exemplos/classe-pessoa.delegua
 
 A CLI grava `classe-pessoa.il` ao lado do arquivo de entrada. Se a variável de ambiente `ILASM` apontar para o montador, ou se houver um `ilasm` no `PATH`, também monta `classe-pessoa.exe` e gera `classe-pessoa.runtimeconfig.json` com base no runtime .NET instalado.
 
+O runtime escolhido é o mais novo instalado; para fixar uma linha, defina `RUNTIME_DOTNET` (por exemplo, `8.0`). A CLI aceita `-s, --saida <diretório>` para gravar os arquivos em outro lugar, `--somente-il` para gerar só o `.il` e `-e, --executar` para rodar o programa depois de montar; `--help` lista as opções.
+
 Com o montador encontrado e o runtime .NET instalado, rode o executável a partir da raiz do repositório. O exemplo imprime `Ada`.
 
 ```sh
