@@ -42,7 +42,7 @@ Os intervalos retornam uma coleção nova do mesmo tipo e seguem o interpretador
 
 `escreva`, a concatenação e a interpolação convertem valores para texto como o interpretador de Delégua: lógicos aparecem como `verdadeiro` e `falso`, e números usam ponto decimal em qualquer cultura. Com a saída redirecionada para um arquivo ou outro programa, o executável escreve em UTF-8.
 
-`escreva` também mostra vetores, tuplas e dicionários como o interpretador: `[1, 'a', verdadeiro]`, `(1, a, true)` e `{"a":1}`, e em JSON os vetores e dicionários aninhados num dicionário (`{"a":[1,2]}`). Com vários argumentos, como em `escreva(1, 2)`, escreve todos numa linha, separados por espaço.
+`escreva` também mostra vetores, tuplas e dicionários como o interpretador: `[1, 'a', verdadeiro]`, `(1, a, true)` e `{"a":1}`, e em JSON os vetores e dicionários aninhados num dicionário (`{"a":[1,2]}`). Um objeto aparece como `<[ Pessoa métodos=[construtor] propriedades=[nome] ]>`. A concatenação usa os mesmos textos, e a interpolação também, sem as aspas duplas das coleções (`{a:1}`). Números muito grandes ou muito pequenos usam a notação do JavaScript, como `1e+21`. Com vários argumentos, como em `escreva(1, 2)`, escreve todos numa linha, separados por espaço.
 
 Índices de vetor, tupla e texto seguem o interpretador: um índice negativo conta do fim, e a escrita em `v[v.tamanho()]` acrescenta um elemento. Um índice fora do intervalo lança um erro com a mensagem do interpretador (por exemplo, `Índice do vetor fora do intervalo.`), que `tente ... pegue` captura.
 
@@ -57,7 +57,7 @@ Os intervalos retornam uma coleção nova do mesmo tipo e seguem o interpretador
 - Atribuição por índice não pode ser usada como valor (`var w = v[0] = 1`).
 - `++` e `--` não valem em propriedades nem em elementos de tupla.
 - `pegue (erro: Excecao)` e `pegue (erro: Objeto)` capturam qualquer erro; com outro tipo, o `pegue` nunca captura, porque `falhar` com objeto não é compilado. Num erro do próprio .NET (como `NullReferenceException`), `erro.mensagem` traz a mensagem do .NET.
-- `escreva` não mostra instâncias de classe, vetores de objetos nem dicionários com valores tupla ou objeto, e a concatenação e a interpolação só aceitam valores primitivos.
+- `escreva` não mostra vetores de objetos nem dicionários com valores tupla ou objeto, e a interpolação não aceita objetos de classes com `paraTexto()`.
 - Escrever num vetor além do fim (`v[5] = 9` num vetor de dois elementos) é erro; o interpretador preenche as posições intermediárias com `nulo`.
 - `**` e `/` sempre produzem `número`, assim como literais com ponto decimal (`7.0`). `%` dá o resto com o sinal do divisor (`-7 % 3` é `2`), como o interpretador. `%` e `\` entre inteiros com divisor zero lançam `DivideByZeroException`.
 - Numa condição, um número é falso só quando vale zero; textos, vetores e objetos são verdadeiros, mesmo vazios, e falsos só quando nulos.
