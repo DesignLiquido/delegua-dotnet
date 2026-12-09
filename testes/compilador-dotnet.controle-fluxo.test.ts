@@ -1501,6 +1501,25 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         );
     });
 
+    it('Função e método de tipo de referência terminam devolvendo nulo se a execução passar do fim', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(n: inteiro): texto { se (n > 0) { retorna "a" } }',
+            'funcao g(n: inteiro): inteiro[] {',
+            '    tente { retorna [n] } finalmente { escreva("f") }',
+            '}',
+            'classe C { m(): C { escreva("m") } }',
+        ]);
+
+        const corpoF = resultado.slice(resultado.indexOf("'funcao_f'(int32 'n')"), resultado.indexOf("'funcao_g'"));
+        expect(corpoF).toMatch(/ldnull\s+ret\s+\}/);
+        expect(corpoF).not.toContain('terminou sem retornar');
+        const corpoG = resultado.slice(resultado.indexOf("'funcao_g'(int32 'n')"));
+        expect(corpoG).toMatch(/\}\s+finally\s+\{[^}]*\}\s+IL_\d+:\s+ldnull\s+ret\s+IL_\d+:\s+ldloc \d+\s+ret\s+\}/);
+        const corpoM = resultado.slice(resultado.indexOf(' m()'));
+        expect(corpoM).toMatch(/ldnull\s+ret\s+\}/);
+        expect(resultado).not.toContain('terminou sem retornar');
+    });
+
     it('Função vazia continua terminando em ret', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar(['funcao ola(): vazio { escreva("ola") }']);

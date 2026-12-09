@@ -414,22 +414,6 @@ export abstract class CompiladorInferencia extends CompiladorBase {
     }
 
     /**
-     * Diz se o tipo é de referência no CIL (texto, vetor, tupla, dicionário ou classe) e
-     * por isso guarda `nulo` como `ldnull`. `inteiro`, `numero` e `logico` não aceitam.
-     */
-    protected tipoAceitaNulo(tipo: string): boolean {
-        return (
-            tipo === 'nulo' ||
-            tipoEhTexto(tipo) ||
-            tipoEhVetor(tipo) ||
-            tipoEhTupla(tipo) ||
-            tipoEhDicionario(tipo) ||
-            tipo === TIPO_EXCECAO ||
-            this.classes.has(tipo)
-        );
-    }
-
-    /**
      * Diz se o valor de `construto` pode ser uma referência nula em execução. Literais (fora
      * o `nulo`), operações, conversões e métodos de texto sempre produzem um valor; variáveis,
      * propriedades, elementos e chamadas de funções e métodos do usuário podem guardar `nulo`.

@@ -15,6 +15,7 @@ import {
     RotulosLaco,
     SaidaDeBloco,
     TIPO_DICIONARIO_CIL,
+    TIPO_EXCECAO,
     TIPO_LISTA_CIL,
     VariavelLocal,
     instrucaoCarregarTexto,
@@ -22,6 +23,7 @@ import {
     obterTipoElementoVetor,
     obterTiposDicionario,
     tipoEhDicionario,
+    tipoEhTexto,
     tipoEhTupla,
     tipoEhVetor,
 } from './tipos';
@@ -254,13 +256,34 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     }
 
     /**
-     * Encerra o corpo de uma função ou método. Os vazios terminam em `ret`. Os demais
-     * terminam lançando uma exceção: o CIL não admite que a execução passe do fim do
-     * método, o que acontece, por exemplo, quando o corpo termina num `se`/`senão`
-     * que retorna nos dois ramos e deixa um rótulo como última instrução.
+     * Diz se o tipo é de referência no CIL (texto, vetor, tupla, dicionário ou classe) e
+     * por isso guarda `nulo` como `ldnull`. `inteiro`, `numero` e `logico` não aceitam.
+     */
+    protected tipoAceitaNulo(tipo: string): boolean {
+        return (
+            tipo === 'nulo' ||
+            tipoEhTexto(tipo) ||
+            tipoEhVetor(tipo) ||
+            tipoEhTupla(tipo) ||
+            tipoEhDicionario(tipo) ||
+            tipo === TIPO_EXCECAO ||
+            this.classes.has(tipo)
+        );
+    }
+
+    /**
+     * Encerra o corpo de uma função ou método. Os vazios terminam em `ret`. Os de tipo de
+     * referência devolvem `nulo`, como o interpretador faz com a função que chega ao fim
+     * sem `retorna`. Os de tipo primitivo terminam lançando uma exceção: o CIL não admite
+     * que a execução passe do fim do método, o que acontece, por exemplo, quando o corpo
+     * termina num `se`/`senão` que retorna nos dois ramos e deixa um rótulo como última
+     * instrução.
      */
     protected emitirFimDeCorpo(nome: string, tipoRetornoDelegua: string): void {
         if (tipoRetornoDelegua === 'vazio') {
+            this.instrucoes.push('ret');
+        } else if (this.tipoAceitaNulo(tipoRetornoDelegua)) {
+            this.instrucoes.push('ldnull');
             this.instrucoes.push('ret');
         } else {
             this.instrucoes.push(instrucaoCarregarTexto(`'${nome}' terminou sem retornar um valor.`));
