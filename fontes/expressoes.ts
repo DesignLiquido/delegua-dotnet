@@ -24,7 +24,7 @@ import { AlargamentoDeVariavel, PresencaDeVariavel } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
 import { REGEX_INTERPOLACAO } from './escrita';
 import { MENSAGEM_INDICE_TUPLA, MENSAGEM_INDICE_VETOR } from './indice-cil';
-import { CONVERSOES, ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, METODOS_VETOR, erroNuloPrimitivo } from './inferencia-tipos';
+import { CONVERSOES, ERRO_TUPLA_IMUTAVEL, METODOS_VETOR, erroNuloPrimitivo } from './inferencia-tipos';
 import { FIM_OMITIDO, INICIO_OMITIDO } from './intervalo-cil';
 import { CompiladorMetodosNativos } from './metodos-nativos';
 import {
@@ -1005,40 +1005,9 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             return;
         }
 
+        // Como no interpretador, que recusa a escrita em execução com esta mensagem.
         if (tipoEhTupla(tipoObjeto)) {
-            const tipoElemento = obterTipoElementoTupla(tipoObjeto);
-            const tipoIndice = this.resolverTipoConstruto(expressao.indice);
-            if (!tipoEhNumerico(tipoIndice) || tipoIndice === 'numero') {
-                throw new ErroCompilador('Índice de tupla deve ser inteiro nesta fase do compilador.');
-            }
-
-            const tipoValor = this.resolverTipoParaDestino(expressao.valor, tipoElemento);
-            const tipoCompativel =
-                this.tipoAtribuivel(tipoValor, tipoElemento);
-            if (!tipoCompativel) {
-                throw new ErroCompilador(
-                    `Não pode atribuir valor do tipo '${tipoValor}' a tupla de elementos '${tipoElemento}'.`
-                );
-            }
-
-            const tipoElementoCil = this.mapearTipoElementoCil(tipoElemento);
-
-            await expressao.objeto.aceitar(this as any);
-            this.instrucoes.push('dup');
-            await expressao.indice.aceitar(this as any);
-            this.emitirNormalizacaoIndice(MENSAGEM_INDICE_TUPLA);
-            await this.emitirConstrutoExigindoValor(expressao.valor, tipoElemento);
-
-            this.instrucoes.push(
-                tipoElementoCil === 'int32' || tipoElementoCil === 'bool'
-                    ? 'stelem.i4'
-                    : tipoElementoCil === 'float64'
-                      ? 'stelem.r8'
-                      : tipoElementoCil === 'string'
-                        ? 'stelem.ref'
-                        : `stelem ${tipoElementoCil}`
-            );
-            return;
+            throw new ErroCompilador(ERRO_TUPLA_IMUTAVEL);
         }
 
         if (tipoEhDicionario(tipoObjeto)) {
@@ -1277,7 +1246,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         }
 
         if (deixarValor) {
-            throw new ErroCompilador(ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, expressao.linha);
+            throw this.erroAtribuicaoPorIndiceComoValor(expressao);
         }
         await this.emitirAtribuicaoPorIndice(expressao);
         return undefined;

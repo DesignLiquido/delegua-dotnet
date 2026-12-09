@@ -695,27 +695,19 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado.match(/WriteLine\(int32\)/g)?.length).toBeGreaterThanOrEqual(2);
     });
 
-    it('Atribuição por índice em tupla atualiza elemento', async () => {
-        const compilador = new CompiladorDotnet();
-        const resultado = await compilador.compilar([
-            'var t = (1, 2, 3)',
-            't[1] = 9',
-            'escreva(t[1])',
-        ]);
-
-        expect(resultado).toContain('stelem.i4');
-        expect(resultado).toContain('ldc.i4 9');
-    });
-
-    it('Atribuição de tipo incompatível em tupla falha na compilação', async () => {
-        const compilador = new CompiladorDotnet();
-
-        await expect(
-            compilador.compilar([
-                'var t = (1, 2, 3)',
-                't[1] = "texto"',
-            ])
-        ).rejects.toMatchObject({ name: 'ErroCompilador', linha: 2 });
+    it.each([
+        [['var t = (1, 2, 3)', 't[1] = 9'], 2],
+        [['var t = (1, 2, 3)', 't[1] = "texto"'], 2],
+        [['var t = (1, 2, 3)', 'escreva("antes")', 'se (verdadeiro) {', '    t[-1] = 0', '}'], 4],
+        [['var t = (1, 2, 3)', 'var w = t[0] = 5'], 2],
+        [['var d = {"a": (1, 2)}', 'd["a"][0] = 3'], 2],
+        [['funcao f(t) {', '    t[0] = 1', '}', 'f((1, 2))'], 2],
+    ])('Atribuição por índice em tupla em %j falha na compilação, porque a tupla é imutável', async (codigo, linha) => {
+        await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha,
+            message: 'Não é possível modificar uma tupla. As tuplas são estruturas de dados imutáveis.',
+        });
     });
 
     it('Tupla com tipos incompatíveis falha na compilação', async () => {

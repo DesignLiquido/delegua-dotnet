@@ -127,6 +127,9 @@ export const METODOS_TEXTO = new Map<string, MetodoTexto>(
 export const ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR =
     'Atribuição por índice não pode ser usada como valor nesta fase do compilador.';
 
+// A mensagem do interpretador, que recusa em execução a escrita por índice em tupla.
+export const ERRO_TUPLA_IMUTAVEL = 'Não é possível modificar uma tupla. As tuplas são estruturas de dados imutáveis.';
+
 // `nulo` em `inteiro`, `numero` e `logico` só existe em variáveis, que guardam a ausência
 // num local de presença; argumentos, retornos, propriedades e elementos não têm onde guardá-la.
 const INICIO_MENSAGEM_NULO_PRIMITIVO = "Nulo como valor do tipo '";
@@ -473,6 +476,17 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         return tipoEsquerdo === tipoDireito && ['texto', 'logico'].includes(tipoEsquerdo);
     }
 
+    /**
+     * O erro de uma atribuição por índice usada como valor: a da tupla é recusada em
+     * qualquer posição, as demais só como valor.
+     */
+    protected erroAtribuicaoPorIndiceComoValor(construto: AtribuicaoPorIndice): ErroCompilador {
+        if (tipoEhTupla(this.resolverTipoConstruto(construto.objeto))) {
+            return new ErroCompilador(ERRO_TUPLA_IMUTAVEL, construto.linha);
+        }
+        return new ErroCompilador(ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, construto.linha);
+    }
+
     protected resolverTipoConstruto(construto: any): string {
         try {
             return this.inferirTipoConstruto(construto);
@@ -483,7 +497,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
     private inferirTipoConstruto(construto: any): string {
         if (construto instanceof AtribuicaoPorIndice) {
-            throw new ErroCompilador(ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, construto.linha);
+            throw this.erroAtribuicaoPorIndiceComoValor(construto);
         }
 
         if (construto instanceof Isto) {
