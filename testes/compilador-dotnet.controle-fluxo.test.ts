@@ -3102,6 +3102,16 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado.match(/ \bbool V_\d+/g)).toHaveLength(2);
     });
 
+    it('Pós-incremento de variável com presença devolve a presença de antes, e o de variável sem presença não muda', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var k: inteiro = nulo', 'var m = k++', 'var i = 0', 'var j = i++']);
+
+        expect(resultado).toContain('.locals init (bool V_0, int32 V_1, int32 V_2, bool V_3, int32 V_4, int32 V_5, int32 V_6)');
+        expect(resultado).toMatch(
+            /ldloc 0\s+ldloc 1\s+dup\s+ldc\.i4\.1\s+add\s+stloc 1\s+ldc\.i4\.1\s+stloc 0\s+stloc 2\s+stloc 3\s+ldloc 2\s+stloc 4/
+        );
+        expect(resultado).toMatch(/ldc\.i4 0\s+stloc 5\s+ldloc 5\s+dup\s+ldc\.i4\.1\s+add\s+stloc 5\s+stloc 6\s+ret/);
+    });
+
     it('Igualdade entre primitivos com presença compara valores e presenças', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var n: inteiro = nulo', 'var m = 2', 'escreva(n == m)']);
 

@@ -1,4 +1,4 @@
-import { AcessoIndiceVariavel, Agrupamento, Variavel } from '@designliquido/delegua';
+import { AcessoIndiceVariavel, Agrupamento, Unario, Variavel } from '@designliquido/delegua';
 
 import { ErroCompilador } from './erros/erro-compilador';
 import { MENSAGEM_INDICE_TEXTO } from './indice-cil';
@@ -135,15 +135,44 @@ export abstract class CompiladorColecoes extends CompiladorInferencia {
         }
 
         return (
-            expressao instanceof AcessoIndiceVariavel &&
-            tipoEhDicionario(this.resolverTipoConstruto(expressao.entidadeChamada))
+            Boolean(this.variavelDePosIncrementoComPresenca(expressao)) ||
+            (expressao instanceof AcessoIndiceVariavel &&
+                tipoEhDicionario(this.resolverTipoConstruto(expressao.entidadeChamada)))
         );
+    }
+
+    /**
+     * Variável com presença de um `x++` ou `x--`. Como no interpretador, o valor devolvido
+     * é o de antes, que pode ser nulo: a leitura carrega a presença de antes do incremento,
+     * e a variável fica presente. `++x` e `--x` devolvem o valor de depois, nunca nulo.
+     */
+    private variavelDePosIncrementoComPresenca(expressao: any): VariavelLocal | undefined {
+        if (
+            !(expressao instanceof Unario) ||
+            !['INCREMENTAR', 'DECREMENTAR'].includes(expressao.operador.tipo) ||
+            (expressao as any).incidenciaOperador !== 'DEPOIS' ||
+            !(expressao.operando instanceof Variavel)
+        ) {
+            return undefined;
+        }
+
+        const local = this.variaveis.get(expressao.operando.simbolo.lexema);
+        return local?.presenca ? local : undefined;
     }
 
     // Deixa a presença na pilha e retorna o local que guarda o valor da leitura.
     protected async emitirLeituraOpcional(expressao: any): Promise<VariavelLocal | undefined> {
         while (expressao instanceof Agrupamento) {
             expressao = expressao.expressao;
+        }
+
+        const incrementada = this.variavelDePosIncrementoComPresenca(expressao);
+        if (incrementada) {
+            this.emitirCarregamentoVariavel(incrementada.presenca);
+            const valor = this.reservarLocalTemporario(incrementada.tipoDelegua);
+            await expressao.aceitar(this);
+            this.emitirArmazenamentoVariavel(valor);
+            return valor;
         }
 
         if (expressao instanceof Variavel) {
