@@ -17,7 +17,8 @@
     "deixar-codigo-bonito": "yarn prettier --config .prettierrc --write fontes/**/*.ts",
     "empacotar": "yarn rimraf ./dist && tsc && yarn copyfiles -V ./package.json ./README.md ./LICENSE ./dist",
     "testes-unitarios": "jest --coverage",
-    "executar": "ts-node fontes/ilc.ts"
+    "executar": "ts-node fontes/ilc.ts",
+    "verificar-tipos": "tsc --noEmit -p ."
   },
   "repository": {
     "type": "git",
