@@ -3,7 +3,8 @@ import { Escreva, FormatacaoEscrita, Isto, MicroAvaliadorSintatico, MicroLexador
 import { CompiladorColecoes } from './colecoes';
 import { ErroCompilador } from './erros/erro-compilador';
 import {
-    TEXTO_OBJETO_EXCECAO,
+    ClasseCompilada,
+    MetodoClasseCompilado,
     TIPO_EXCECAO,
     instrucaoCarregarTexto,
     obterTipoElementoTupla,
@@ -69,27 +70,18 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 if (!construto) continue;
 
                 const tipo = this.resolverTipoConstruto(construto);
-                const ehObjeto = this.classes.has(tipo);
                 if (
                     !tipoEhPrimitivoSuportado(tipo) &&
                     !tipoEhColecaoEscrita(tipo) &&
-                    !ehObjeto &&
+                    !this.classes.has(tipo) &&
                     tipo !== 'nulo' &&
                     tipo !== TIPO_EXCECAO
                 ) {
                     throw new ErroCompilador(`Interpolação de valor do tipo '${tipo}' não é suportada nesta fase do compilador.`, linha);
                 }
 
-                // O interpretador interpola um objeto de variável pelo `paraTexto()` da
-                // classe, herdado ou não, e o de chamada pelo texto de `escreva`.
-                if (ehObjeto && this.classeAparentadaDeclaraMetodo(tipo, 'paraTexto')) {
-                    throw new ErroCompilador(
-                        `Interpolação de objeto da classe '${tipo}', que tem ou pode ter o método 'paraTexto', ainda não é suportada nesta fase do compilador.`,
-                        linha
-                    );
-                }
-
-                await this.emitirOperandoComoTexto(construto, tipo, true);
+                // O interpretador interpola o valor com o mesmo texto de `escreva`.
+                await this.emitirArgumentoDeEscritaComoTexto(construto);
             }
 
             if (possuiValorNaPilha) {
@@ -103,85 +95,11 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         }
     }
 
-    // Diz se `nomeClasse`, uma base ou uma derivada dela declara o método `metodo`.
-    private classeAparentadaDeclaraMetodo(nomeClasse: string, metodo: string): boolean {
-        return [...this.classes.values()].some(
-            (classe) =>
-                classe.metodos.has(metodo) && (this.tipoAtribuivel(classe.nome, nomeClasse) || this.tipoAtribuivel(nomeClasse, classe.nome))
-        );
-    }
-
     /**
-     * Empilha o texto de um valor primitivo (ou `nulo`) numa concatenação ou interpolação,
-     * como o interpretador: `nulo` vira o texto `nulo`, também numa variável primitiva nula
-     * ou na leitura de uma chave ausente. O erro de `pegue` vira a descrição do objeto na
-     * concatenação e a mensagem na `interpolacao`.
+     * Troca o erro de `pegue` do topo da pilha pelo texto que o interpretador escreve para
+     * ele em `escreva`, na concatenação e na interpolação: a `mensagem`. Nulo, vira `nulo`.
      */
-    protected async emitirOperandoComoTexto(construto: any, tipo: string, interpolacao = false): Promise<void> {
-        const opcional = await this.emitirLeituraOpcional(construto);
-        if (opcional) {
-            const presente = this.gerarRotulo();
-            const fim = this.gerarRotulo();
-            this.instrucoes.push(`brtrue ${presente}`, 'ldstr "nulo"', `br ${fim}`);
-            this.emitirRotulo(presente);
-            this.emitirCarregamentoVariavel(opcional);
-            if (tipoEhColecaoEscrita(opcional.tipoDelegua)) {
-                this.emitirTextoDeColecaoComoOperando(opcional.tipoDelegua, interpolacao);
-            } else if (this.classes.has(opcional.tipoDelegua)) {
-                this.emitirTextoDeObjeto(true);
-            } else {
-                this.emitirConversaoParaTexto(opcional.tipoDelegua);
-                if (opcional.tipoDelegua === 'texto') this.emitirTextoOuNulo();
-            }
-            this.emitirRotulo(fim);
-            return;
-        }
-
-        await construto.aceitar(this as any);
-        if (tipoEhColecaoEscrita(tipo)) {
-            this.emitirTextoDeColecaoComoOperando(tipo, interpolacao);
-            return;
-        }
-
-        if (this.classes.has(tipo)) {
-            this.emitirTextoDeObjeto(this.podeSerNulo(construto));
-            return;
-        }
-
-        if (tipo === 'nulo') {
-            this.instrucoes.push('pop', 'ldstr "nulo"');
-            return;
-        }
-
-        if (tipo === TIPO_EXCECAO) {
-            this.emitirTextoDeExcecao(interpolacao, this.podeSerNulo(construto));
-            return;
-        }
-
-        this.emitirConversaoParaTexto(tipo);
-        if (tipo === 'texto' && this.podeSerNulo(construto)) {
-            this.emitirTextoOuNulo();
-        }
-    }
-
-    /**
-     * Troca o vetor, tupla ou dicionário do topo da pilha pelo texto que `escreva` mostra,
-     * como o interpretador faz na concatenação. Na interpolação, o interpretador tira desse
-     * texto todas as aspas duplas (`{a:1}` em vez de `{"a":1}`).
-     */
-    private emitirTextoDeColecaoComoOperando(tipo: string, interpolacao: boolean): void {
-        this.emitirConversaoParaTextoDeEscrita(tipo);
-        if (interpolacao) {
-            this.instrucoes.push('ldstr "\\""', 'ldstr ""', 'callvirt instance string [mscorlib]System.String::Replace(string, string)');
-        }
-    }
-
-    /**
-     * Troca o erro de `pegue` do topo da pilha pelo texto que o interpretador produz: a
-     * descrição do objeto `Excecao` (`TEXTO_OBJETO_EXCECAO`) em `escreva` e na concatenação,
-     * ou a `mensagem`, na interpolação, que chama `paraTexto()`. Nulo, vira `nulo`.
-     */
-    private emitirTextoDeExcecao(mensagem: boolean, podeSerNulo: boolean): void {
+    private emitirTextoDeExcecao(podeSerNulo: boolean): void {
         const fim = podeSerNulo ? this.gerarRotulo() : undefined;
         if (fim) {
             const presente = this.gerarRotulo();
@@ -189,12 +107,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
             this.emitirRotulo(presente);
         }
 
-        if (mensagem) {
-            this.instrucoes.push('callvirt instance string [mscorlib]System.Exception::get_Message()');
-        } else {
-            this.instrucoes.push('pop', instrucaoCarregarTexto(TEXTO_OBJETO_EXCECAO));
-        }
-
+        this.instrucoes.push('callvirt instance string [mscorlib]System.Exception::get_Message()');
         if (fim) this.emitirRotulo(fim);
     }
 
@@ -305,7 +218,11 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         }
     }
 
-    // Empilha o texto de um argumento de `escreva`, com `nulo` para chave ausente.
+    /**
+     * Empilha o texto que `escreva` mostra para um valor, com `nulo` para a chave ausente e
+     * a variável primitiva nula. Como no interpretador, é também o texto do valor numa
+     * concatenação, numa interpolação e na mensagem de `falhar`.
+     */
     protected async emitirArgumentoDeEscritaComoTexto(argumento: any): Promise<void> {
         const opcional = await this.emitirLeituraOpcional(argumento);
         if (!opcional) {
@@ -359,7 +276,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
         }
 
         if (tipo === TIPO_EXCECAO) {
-            this.emitirTextoDeExcecao(false, podeSerNulo);
+            this.emitirTextoDeExcecao(podeSerNulo);
             return;
         }
 
@@ -373,10 +290,9 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
     }
 
     /**
-     * Troca o objeto do topo da pilha pelo texto que o interpretador mostra para ele
-     * (`<[ P métodos=[...] propriedades=[...] ]>`), pelo `ToString()` que cada classe ganha
-     * em `montarModulo`; o texto segue a classe do objeto em execução. Com `podeSerNulo`, o
-     * objeto nulo vira `nulo`.
+     * Troca o objeto do topo da pilha pelo texto que o interpretador mostra para ele, pelo
+     * `ToString()` que cada classe ganha em `montarModulo` (`montarMetodoTextoDeObjeto`); o
+     * texto segue a classe do objeto em execução. Com `podeSerNulo`, o objeto nulo vira `nulo`.
      */
     private emitirTextoDeObjeto(podeSerNulo: boolean): void {
         this.usaTextoDeObjeto = true;
@@ -392,15 +308,90 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
     }
 
     /**
+     * O `ToString()` de uma classe, com o texto que o interpretador escreve para os objetos
+     * dela. Se a classe declara ou herda um `paraTexto()` sem parâmetros, é o valor que ele
+     * devolve, com o texto de `escreva` (`nulo`, se o método não devolve valor). Senão, é o
+     * texto padrão, `<[ Nome métodos=[...] propriedades=[...] ]>`, com os métodos declarados
+     * na própria classe (o construtor incluído), na ordem da declaração, e as propriedades de
+     * toda a cadeia de herança, da base para a derivada; o interpretador também usa esse texto
+     * quando o `paraTexto` tem parâmetros. Sobrescreve o de `System.Object`, para que o texto
+     * siga o tipo do objeto em execução.
+     */
+    protected montarMetodoTextoDeObjeto(nomeClasse: string): string {
+        const paraTexto = this.localizarMetodoClasse(nomeClasse, 'paraTexto');
+        let instrucoes: string[];
+        if (paraTexto && paraTexto.metodo.parametros.length === 0) {
+            instrucoes = this.instrucoesTextoDeParaTexto(paraTexto.classeDona, paraTexto.metodo);
+        } else {
+            const cadeia: ClasseCompilada[] = [];
+            for (let classe = this.classes.get(nomeClasse); classe; classe = this.classes.get(classe.superClasseNome)) {
+                cadeia.unshift(classe);
+            }
+
+            const metodos = [...this.classes.get(nomeClasse).metodos.keys()];
+            const propriedades = [...new Set(cadeia.flatMap((classe) => [...classe.campos.keys()]))];
+            const texto = `<[ ${nomeClasse} métodos=[${metodos.join(', ')}] propriedades=[${propriedades.join(', ')}] ]>`;
+            instrucoes = [instrucaoCarregarTexto(texto), 'ret'];
+        }
+
+        return (
+            `.method public hidebysig virtual instance string ToString() cil managed\n` +
+            `  {\n` +
+            `    .maxstack 8\n` +
+            instrucoes.map((instrucao) => `    ${instrucao}\n`).join('') +
+            `  }`
+        );
+    }
+
+    /**
+     * Instruções do `ToString()` que chama o `paraTexto()` (virtual) e troca o valor
+     * devolvido pelo texto de `escreva`. Objetos devolvidos pelo `paraTexto` são recusados:
+     * o interpretador escreve o texto padrão deles, sem chamar o `paraTexto` da classe deles.
+     */
+    private instrucoesTextoDeParaTexto(classeDona: ClasseCompilada, metodo: MetodoClasseCompilado): string[] {
+        const tipo = metodo.tipoRetornoDelegua;
+        if (tipo !== 'vazio' && !tipoEhPrimitivoSuportado(tipo) && !tipoEhColecaoEscrita(tipo)) {
+            throw new ErroCompilador(
+                `Método 'paraTexto' da classe '${classeDona.nome}' devolve '${tipo}', e escrever o objeto com ele ainda não é suportado nesta fase do compilador.`,
+                metodo.linha
+            );
+        }
+
+        const instrucoesAnteriores = this.instrucoes;
+        this.instrucoes = ['ldarg 0', `callvirt instance ${metodo.tipoRetornoCil} class ${classeDona.nome}::${metodo.nomeCil}()`];
+        try {
+            if (tipo === 'vazio') {
+                this.instrucoes.push('ldstr "nulo"');
+            } else {
+                this.emitirConversaoParaTextoDeEscrita(tipo, true);
+            }
+            this.instrucoes.push('ret');
+            return this.instrucoes;
+        } finally {
+            this.instrucoes = instrucoesAnteriores;
+        }
+    }
+
+    /**
+     * O delimitador com que `escreva` cerca um elemento de vetor ou de tupla do tipo
+     * `tipoElemento` (no interpretador, os textos entre aspas duplas, sem escape), ou
+     * `undefined` para os elementos escritos sem delimitador.
+     */
+    private delimitadorDeElementoDeColecao(tipoElemento: string): string | undefined {
+        return tipoElemento === 'texto' ? '"' : undefined;
+    }
+
+    /**
      * Gera (uma vez por tipo) o método estático que monta o texto de uma coleção como o
-     * interpretador: vetor `[1, 'a', verdadeiro]`, com textos entre aspas simples e
-     * vetores aninhados; tupla `(1, a, true)`, com textos sem aspas e lógicos como no
-     * JavaScript; dicionário em JSON (`{"a":1,"b":"verdadeiro"}`), com as chaves na ordem
-     * de `chaves()` e lógicos como texto. Valores vetor ou dicionário de um dicionário, e
-     * dicionários dentro de vetores, saem em JSON puro (`[1,2]`, `{"b":true}`), por um
-     * auxiliar próprio do tipo (`json`, que escreve a coleção nula como `null`). Os locais
-     * são fixos: 0 é o `StringBuilder`, 1 a posição e 2 as chaves do dicionário; o
-     * argumento 0 é a coleção.
+     * interpretador: vetor `[1, "a", verdadeiro]`, com textos entre aspas duplas
+     * (`delimitadorDeElementoDeColecao`) e vetores aninhados, e o elemento nulo como
+     * `null`; tupla `(1.5, "a", verdadeiro)`, com os mesmos delimitadores e o elemento nulo
+     * como `nulo`; dicionário em JSON (`{"a":1,"b":"verdadeiro"}`), com as chaves na ordem
+     * de `chaves()`, lógicos como texto e tuplas na forma de `escreva`. Valores vetor ou
+     * dicionário de um dicionário, e dicionários dentro de vetores, saem em JSON puro
+     * (`[1,2]`, `{"b":true}`), por um auxiliar próprio do tipo (`json`, que escreve a
+     * coleção nula como `null`). Os locais são fixos: 0 é o `StringBuilder`, 1 a posição e
+     * 2 as chaves do dicionário; o argumento 0 é a coleção.
      */
     private obterMetodoTextoDeColecao(tipo: string, json = false): string {
         const chave = json ? `json:${tipo}` : tipo;
@@ -423,7 +414,10 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
             tipoElemento !== undefined && (tipoEhDicionario(tipoElemento) || ((json || ehDicionario) && tipoEhVetor(tipoElemento)));
         const elementoAceito =
             tipoElemento !== undefined &&
-            (tipoEhPrimitivoSuportado(tipoElemento) || (ehVetor && tipoEhVetor(tipoElemento)) || (!ehTupla && elementoEmJson));
+            (tipoEhPrimitivoSuportado(tipoElemento) ||
+                (ehVetor && tipoEhVetor(tipoElemento)) ||
+                (!ehTupla && elementoEmJson) ||
+                (ehDicionario && tipoEhTupla(tipoElemento)));
         if (!elementoAceito) {
             throw new ErroCompilador(`Não sabe como escrever valor de tipo '${tipo}'.`);
         }
@@ -445,13 +439,13 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
             const corpoLaco = this.gerarRotulo();
             const testarPosicao = this.gerarRotulo();
             const semSeparador = this.gerarRotulo();
-            // Elemento nulo sai como `null`, como no interpretador (que usa o JavaScript). Os
+            // Elemento nulo sai como `null` (`nulo` na tupla), como no interpretador. Os
             // rótulos têm nome fixo, que vale só dentro do método, para não renumerar os demais.
             const elementoPodeSerNulo = this.tipoAceitaNulo(tipoElemento);
             const abrirTesteElementoNulo = (...carregar: string[]) => {
                 if (!elementoPodeSerNulo) return;
                 this.instrucoes.push(...carregar, 'brtrue elemento_presente');
-                acrescentar('ldstr "null"');
+                acrescentar(ehTupla ? 'ldstr "nulo"' : 'ldstr "null"');
                 this.instrucoes.push('br elemento_escrito', 'elemento_presente:');
             };
             const fecharTesteElementoNulo = () => {
@@ -473,11 +467,15 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
             this.instrucoes.push('ldloc 1', `brfalse ${semSeparador}`);
             acrescentar(instrucaoCarregarTexto(separador));
             this.emitirRotulo(semSeparador);
-            if (ehVetor) {
-                const carregarElemento = ['ldarg 0', 'ldloc 1', `callvirt instance !0 ${tipoCil}::get_Item(int32)`];
+            if (ehVetor || ehTupla) {
+                const carregarElemento = [
+                    'ldarg 0',
+                    'ldloc 1',
+                    ehVetor ? `callvirt instance !0 ${tipoCil}::get_Item(int32)` : this.instrucaoCarregarElementoTupla(tipoElemento),
+                ];
                 abrirTesteElementoNulo(...carregarElemento);
-                const entreAspasSimples = tipoElemento === 'texto' && !json;
-                if (entreAspasSimples) acrescentar(`ldstr "'"`);
+                const delimitador = json ? undefined : this.delimitadorDeElementoDeColecao(tipoElemento);
+                if (delimitador) acrescentar(instrucaoCarregarTexto(delimitador));
                 this.instrucoes.push('ldloc 0', ...carregarElemento);
                 if (json || elementoEmJson) {
                     this.emitirValorJson(tipoElemento);
@@ -488,17 +486,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                     'callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)',
                     'pop'
                 );
-                if (entreAspasSimples) acrescentar(`ldstr "'"`);
-                fecharTesteElementoNulo();
-            } else if (ehTupla) {
-                const carregarElemento = ['ldarg 0', 'ldloc 1', this.instrucaoCarregarElementoTupla(tipoElemento)];
-                abrirTesteElementoNulo(...carregarElemento);
-                this.instrucoes.push('ldloc 0', ...carregarElemento);
-                this.emitirConversaoParaTextoComoJavaScript(tipoElemento);
-                this.instrucoes.push(
-                    'callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)',
-                    'pop'
-                );
+                if (delimitador) acrescentar(instrucaoCarregarTexto(delimitador));
                 fecharTesteElementoNulo();
             } else {
                 this.usaTextoJson = true;
@@ -507,7 +495,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 const carregarElemento = ['ldarg 0', 'ldloc 2', 'ldloc 1', 'ldelem.ref', `callvirt instance !1 ${tipoCil}::get_Item(!0)`];
                 abrirTesteElementoNulo(...carregarElemento);
                 this.instrucoes.push('ldloc 0', ...carregarElemento);
-                if (json || elementoEmJson) {
+                if (json || elementoEmJson || tipoEhTupla(tipoElemento)) {
                     this.emitirValorJson(tipoElemento);
                 } else {
                     // No primeiro nível, o interpretador escreve os lógicos como texto.
@@ -554,12 +542,16 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
     /**
      * Troca o valor (não nulo) do topo da pilha pelo seu texto em JSON, como o
      * `JSON.stringify` do JavaScript: lógicos como `true`/`false`, textos entre aspas duplas
-     * e com escapes, vetores sem espaço depois da vírgula e dicionários como objetos.
+     * e com escapes, vetores sem espaço depois da vírgula e dicionários como objetos. As
+     * tuplas, como no interpretador, saem na forma de `escreva`, `(1, "a")`.
      */
     private emitirValorJson(tipo: string): void {
         if (tipo === 'texto') {
             this.usaTextoJson = true;
             this.instrucoes.push("call string 'texto_json'(string)");
+        } else if (tipoEhTupla(tipo)) {
+            const nome = this.obterMetodoTextoDeColecao(tipo);
+            this.instrucoes.push(`call string ${nome}(${this.mapearTipoCil(tipo)})`);
         } else if (tipoEhVetor(tipo) || tipoEhDicionario(tipo)) {
             const nome = this.obterMetodoTextoDeColecao(tipo, true);
             this.instrucoes.push(`call string ${nome}(${this.mapearTipoCil(tipo)})`);

@@ -549,32 +549,6 @@ ${metodo.corpo}`
         );
     }
 
-    /**
-     * O `ToString()` de uma classe, com o texto que o interpretador mostra para os objetos
-     * dela: `<[ Nome métodos=[...] propriedades=[...] ]>`, com os métodos declarados na
-     * própria classe (o construtor incluído), na ordem da declaração, e as propriedades de
-     * toda a cadeia de herança, da base para a derivada. Sobrescreve o de `System.Object`,
-     * para que o texto siga o tipo do objeto em execução.
-     */
-    private montarMetodoTextoDeObjeto(nomeClasse: string): string {
-        const cadeia: ClasseCompilada[] = [];
-        for (let classe = this.classes.get(nomeClasse); classe; classe = this.classes.get(classe.superClasseNome)) {
-            cadeia.unshift(classe);
-        }
-
-        const metodos = [...this.classes.get(nomeClasse).metodos.keys()];
-        const propriedades = [...new Set(cadeia.flatMap((classe) => [...classe.campos.keys()]))];
-        const texto = `<[ ${nomeClasse} métodos=[${metodos.join(', ')}] propriedades=[${propriedades.join(', ')}] ]>`;
-        return (
-            `.method public hidebysig virtual instance string ToString() cil managed\n` +
-            `  {\n` +
-            `    .maxstack 1\n` +
-            `    ${instrucaoCarregarTexto(texto)}\n` +
-            `    ret\n` +
-            `  }`
-        );
-    }
-
     private async emitirComparacaoIgualdadeComLocal(local: VariavelLocal, construto: any): Promise<void> {
         const tipoConstruto = this.resolverTipoConstruto(construto);
 
@@ -895,6 +869,7 @@ ${metodo.corpo}`
                 tipoRetornoCil: this.mapearTipoCil(tipoRetornoDelegua),
                 parametros,
                 eConstrutor: nomeMetodoOriginal === 'construtor',
+                linha: metodo.linha,
             });
         }
 

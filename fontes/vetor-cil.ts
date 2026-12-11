@@ -1,16 +1,15 @@
 import { TIPO_LISTA_CIL } from './tipos';
 
-// Bits do argumento `omitidos` de `encaixar_vetor`: argumentos que a chamada não informa.
-export const POSICAO_OMITIDA = 1;
-export const QUANTIDADE_OMITIDA = 2;
+// Bit do argumento `omitidos` de `encaixar_vetor`: a chamada não informa a quantidade.
+export const QUANTIDADE_OMITIDA = 1;
 
 const LISTA_GENERICA = `${TIPO_LISTA_CIL}<!!T>`;
 
 /**
  * `v.encaixar(posicao, quantidade, ...itens)`, como o `splice` do JavaScript que o
  * interpretador chama: posição negativa conta do fim, e as duas são limitadas ao vetor;
- * sem posição, começa em 0; sem quantidade, remove até o fim. Remove os elementos, insere
- * os itens no lugar deles e devolve um vetor novo com os removidos.
+ * sem quantidade, remove até o fim. Remove os elementos, insere os itens no lugar deles e
+ * devolve um vetor novo com os removidos. `encaixar()` sem argumentos não chama o auxiliar.
  */
 export const ENCAIXAR_VETOR_CIL = `
 .method assembly static ${LISTA_GENERICA} 'encaixar_vetor'<T>(${LISTA_GENERICA} colecao, int32 posicao, int32 quantidade, int32 omitidos, ${LISTA_GENERICA} itens) cil managed
@@ -20,13 +19,6 @@ export const ENCAIXAR_VETOR_CIL = `
     ldarg.0
     callvirt instance int32 ${LISTA_GENERICA}::get_Count()
     stloc.0
-    ldarg.3
-    ldc.i4.${POSICAO_OMITIDA}
-    and
-    brfalse posicao_informada
-    ldc.i4.0
-    starg.s 1
-  posicao_informada:
     ldarg.1
     ldc.i4.0
     bge posicao_nao_negativa

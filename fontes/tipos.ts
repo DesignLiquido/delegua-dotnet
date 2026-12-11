@@ -48,6 +48,8 @@ export interface MetodoClasseCompilado {
     tipoRetornoCil: string;
     parametros: ParametroCompilado[];
     eConstrutor: boolean;
+    // Linha da declaração, para os erros fora dos visitantes.
+    linha?: number;
 }
 
 export interface CampoClasseCompilado {
@@ -120,9 +122,6 @@ export interface EstadoCompilacao {
 // `Excecao`, com a propriedade `mensagem` e o método `paraTexto()`. No CIL é a própria
 // exceção capturada.
 export const TIPO_EXCECAO = 'Excecao';
-// O que o interpretador escreve para o objeto de erro em `escreva` e na concatenação. Na
-// interpolação, ele escreve a mensagem.
-export const TEXTO_OBJETO_EXCECAO = '<[ Excecao métodos=[construtor, paraTexto] propriedades=[mensagem] ]>';
 
 export const MAPA_TIPOS_CIL: Record<string, string> = {
     inteiro: 'int32',

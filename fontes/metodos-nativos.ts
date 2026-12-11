@@ -12,7 +12,7 @@ import {
     tipoEhNumerico,
     tipoEhPrimitivoSuportado,
 } from './tipos';
-import { POSICAO_OMITIDA, QUANTIDADE_OMITIDA } from './vetor-cil';
+import { QUANTIDADE_OMITIDA } from './vetor-cil';
 
 // Mensagem do interpretador para `paraTupla()` em vetor com menos de 2 elementos.
 export const MENSAGEM_PARA_TUPLA_CURTO = 'Para converter um vetor em tupla, ele precisa ter no mínimo 2 elementos.';
@@ -339,7 +339,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
      * converte os elementos como o `Array.join` do JavaScript; `removerPrimeiro()` e
      * `removerUltimo()` removem e devolvem o elemento; `fatiar(inicio, fim)` é o `slice` e
      * `concatenar(outro)` o `concat` do JavaScript, num vetor novo; `encaixar(...)` é o
-     * `splice` (ver `ENCAIXAR_VETOR_CIL`); `somar()` soma vetores numéricos a partir de 0;
+     * `splice` (ver `ENCAIXAR_VETOR_CIL`), e `encaixar()`, o próprio vetor;`somar()` soma vetores numéricos a partir de 0;
      * `paraTupla()` copia um vetor de primitivos com 2 ou mais elementos numa tupla.
      * `ordenar()` compara textos por unidade UTF-16, como o `sort()` do JavaScript.
      */
@@ -449,15 +449,17 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                     conferirElemento(item);
                 }
 
+                // Sem argumentos, como no interpretador, devolve o próprio vetor, sem alterá-lo.
                 await objeto.aceitar(this as any);
-                for (const argumento of [argumentos[0], argumentos[1]]) {
-                    if (argumento) {
-                        await this.emitirConstrutoExigindoValor(argumento, 'inteiro');
-                    } else {
-                        this.instrucoes.push('ldc.i4.0');
-                    }
+                if (argumentos.length === 0) return tipoVetor;
+
+                await this.emitirConstrutoExigindoValor(argumentos[0], 'inteiro');
+                if (argumentos[1]) {
+                    await this.emitirConstrutoExigindoValor(argumentos[1], 'inteiro');
+                } else {
+                    this.instrucoes.push('ldc.i4.0');
                 }
-                const omitidos = (argumentos[0] ? 0 : POSICAO_OMITIDA) | (argumentos[1] ? 0 : QUANTIDADE_OMITIDA);
+                const omitidos = argumentos[1] ? 0 : QUANTIDADE_OMITIDA;
                 this.instrucoes.push(`ldc.i4.${omitidos}`, `newobj instance void ${tipoLista}::.ctor()`);
                 for (const item of argumentos.slice(2)) {
                     this.instrucoes.push('dup');

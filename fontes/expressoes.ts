@@ -590,7 +590,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                     );
                 }
 
-                await this.emitirOperandoComoTexto(operando, tipo);
+                await this.emitirArgumentoDeEscritaComoTexto(operando);
             }
 
             this.instrucoes.push('call string [mscorlib]System.String::Concat(string, string)');

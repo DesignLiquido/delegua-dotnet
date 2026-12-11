@@ -561,12 +561,25 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).not.toContain("'texto_json'");
     });
 
-    it('Escrever vetor de textos põe cada texto entre aspas simples', async () => {
-        const resultado = await new CompiladorDotnet().compilar(['escreva(["a"])']);
+    it('Escrever vetor e tupla de textos põe cada texto entre aspas duplas', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['escreva(["a"])', 'escreva(("a", "b"))']);
+        const aspas =
+            '    ldloc 0\n    ldstr "\\""\n    callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)';
 
-        expect(resultado).toContain(
-            '    ldloc 0\n    ldstr "\'"\n    callvirt instance class [mscorlib]System.Text.StringBuilder [mscorlib]System.Text.StringBuilder::Append(string)'
-        );
+        expect(resultado.match(new RegExp(aspas.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))).toHaveLength(4);
+        expect(resultado).not.toContain(`ldstr "'"`);
+    });
+
+    it('Escrever tupla escreve lógicos como no interpretador e o texto nulo como nulo', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'escreva((verdadeiro, falso))',
+            'var s: texto = nulo',
+            'escreva(("a", s))',
+        ]);
+
+        expect(resultado).toContain('ldstr "verdadeiro"');
+        expect(resultado).not.toContain('ldstr "true"');
+        expect(resultado).toMatch(/brtrue elemento_presente\s+ldloc 0\s+ldstr "nulo"/);
     });
 
     it('Escrever dicionário ordena as chaves e escapa textos como JSON', async () => {
@@ -622,7 +635,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         const texto = instrucaoTexto;
         expect(resultado).toContain(
-            '.method public hidebysig virtual instance string ToString() cil managed\n  {\n    .maxstack 1\n' +
+            '.method public hidebysig virtual instance string ToString() cil managed\n  {\n    .maxstack 8\n' +
                 `    ${texto('<[ A métodos=[f] propriedades=[x] ]>')}\n    ret\n  }\n}`
         );
         expect(resultado).toContain(`    ${texto('<[ B métodos=[g, construtor] propriedades=[x, y] ]>')}\n    ret\n  }\n}`);
@@ -644,19 +657,41 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).not.toContain('ToString()');
     });
 
-    it('Interpolação de objeto de classe aparentada a uma que declara paraTexto falha na compilação com a linha', async () => {
+    it('ToString de classe que declara ou herda paraTexto chama o paraTexto virtual', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe A { }',
+            'classe B herda A { paraTexto(): texto { retorna "b" } }',
+            'classe C herda B { }',
+            'classe D { paraTexto() { retorna 1.5 } }',
+            'classe E { paraTexto() { escreva(1) } }',
+            'var a: A = C()',
+            'escreva("${a}", D(), E())',
+        ]);
+        const chamadaParaTexto =
+            "ldarg 0\n    callvirt instance string class B::paraTexto()\n    call string 'texto_ou_nulo'(string)\n    ret\n  }\n}";
+
+        expect(resultado.match(new RegExp(chamadaParaTexto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))).toHaveLength(2);
+        expect(resultado).toContain(`    ${instrucaoTexto('<[ A métodos=[] propriedades=[] ]>')}\n    ret\n  }\n}`);
+        expect(resultado).toContain(
+            "ldarg 0\n    callvirt instance float64 class D::paraTexto()\n    call string 'texto_de_numero'(float64)\n    ret"
+        );
+        expect(resultado).toContain('ldarg 0\n    callvirt instance void class E::paraTexto()\n    ldstr "nulo"\n    ret');
+    });
+
+    it('ToString de classe com paraTexto com parâmetros usa o texto padrão, como o interpretador', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['classe W { paraTexto(x: texto): texto { retorna x } }', 'escreva(W())']);
+
+        expect(resultado).toContain(`    ${instrucaoTexto('<[ W métodos=[paraTexto] propriedades=[] ]>')}\n    ret\n  }\n}`);
+    });
+
+    it('Escrever objeto de classe cujo paraTexto devolve objeto falha na compilação com a linha', async () => {
         await expect(
-            new CompiladorDotnet().compilar([
-                'classe A { }',
-                'classe B herda A { paraTexto(): texto { retorna "b" } }',
-                'var a = A()',
-                'escreva("${a}")',
-            ])
+            new CompiladorDotnet().compilar(['classe P { }', 'classe Z {', '    paraTexto(): P { retorna P() }', '}', 'escreva(Z())'])
         ).rejects.toMatchObject({
             name: 'ErroCompilador',
-            linha: 4,
+            linha: 3,
             message:
-                "Interpolação de objeto da classe 'A', que tem ou pode ter o método 'paraTexto', ainda não é suportada nesta fase do compilador.",
+                "Método 'paraTexto' da classe 'Z' devolve 'P', e escrever o objeto com ele ainda não é suportado nesta fase do compilador.",
         });
     });
 
@@ -827,7 +862,6 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     });
 
     it.each([
-        ['escreva({"t": (1, 2)})', "Não sabe como escrever valor de tipo 'dicionario<texto,inteiro()>'."],
         ['escreva({"a": [1], "b": 2})', 'dicionário com tipos incompatíveis não é suportado nesta fase do compilador.'],
         ['funcao f(x: dicionario) { }', "Tipo 'dicionário' sem os tipos da chave e do valor não é suportado nesta fase do compilador."],
         ['classe C { d: dicionário }', "Tipo 'dicionário' sem os tipos da chave e do valor não é suportado nesta fase do compilador."],
@@ -1047,7 +1081,14 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         );
     });
 
-    it('Concatenação e interpolação de coleção usam o texto de escreva, sem aspas duplas na interpolação', async () => {
+    it('Escrever dicionário de tuplas escreve as tuplas na forma de escreva', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['escreva({"t": (1, 2)})', 'escreva({"d": {"t": (1, 2)}})']);
+
+        expect(resultado.match(/call string 'texto_de_colecao_1'\(int32\[\]\)/g)).toHaveLength(2);
+        expect(resultado).toMatch(/brtrue elemento_presente\s+ldloc 0\s+ldstr "null"/);
+    });
+
+    it('Concatenação e interpolação de coleção usam o texto de escreva, com as aspas duplas', async () => {
         const resultado = await new CompiladorDotnet().compilar([
             'var v = [1]',
             'var d = {"a": 1}',
@@ -1064,9 +1105,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toMatch(
             /ldloc 1\s+call string 'texto_de_colecao_1'\([^)]*\)\s+ldstr "b"\s+call string \[mscorlib\]System\.String::Concat\(string, string\)/
         );
-        expect(resultado).toMatch(
-            /ldloc 1\s+call string 'texto_de_colecao_1'\([^)]*\)\s+ldstr "\\""\s+ldstr ""\s+callvirt instance string \[mscorlib\]System\.String::Replace\(string, string\)/
-        );
+        expect(resultado).not.toMatch(/ldstr "\\""\s+ldstr ""/);
     });
 
     it.each([
@@ -1445,17 +1484,19 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado.match(/get_Message\(\)/g)).toHaveLength(2);
     });
 
-    it('Erro de pegue escreve o objeto em escreva e na concatenação e a mensagem na interpolação', async () => {
+    it('Erro de pegue escreve a mensagem em escreva, na concatenação e na interpolação', async () => {
         const resultado = await new CompiladorDotnet().compilar([
             'tente { falhar "a" } pegue erro {',
             '    escreva("c" + erro)',
             '    escreva("${erro}")',
+            '    escreva(erro)',
             '}',
         ]);
-        const objeto = instrucaoTexto('<[ Excecao métodos=[construtor, paraTexto] propriedades=[mensagem] ]>');
 
-        expect(resultado).toContain(
-            `IL_0002:\n    pop\n    ${objeto}\n    IL_0001:\n    call string [mscorlib]System.String::Concat(string, string)`
+        expect(resultado).not.toContain('<[ Excecao');
+        expect(resultado.match(/get_Message\(\)/g)).toHaveLength(3);
+        expect(resultado).toMatch(
+            /ldloc 0\s+dup\s+brtrue IL_0002\s+pop\s+ldstr "nulo"\s+br IL_0001\s+IL_0002:\s+callvirt instance string \[mscorlib\]System\.Exception::get_Message\(\)\s+IL_0001:\s+call string \[mscorlib\]System\.String::Concat\(string, string\)/
         );
         expect(resultado).toMatch(
             /ldloc 0\s+dup\s+brtrue IL_0004\s+pop\s+ldstr "nulo"\s+br IL_0003\s+IL_0004:\s+callvirt instance string \[mscorlib\]System\.Exception::get_Message\(\)\s+IL_0003:/
@@ -3129,7 +3170,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         );
     });
 
-    it('Encaixar passa os itens numa lista ao auxiliar, anexado só quando usado', async () => {
+    it('Encaixar passa os itens numa lista ao auxiliar, anexado só quando usado, e sem argumentos não o chama', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var v = [1.5, 2]', 'var r = v.encaixar(0, 1, 3)', 'v.encaixar()']);
         const semEncaixar = await new CompiladorDotnet().compilar(['var v = [1, 2]', 'v.inverter()']);
         const lista = 'class [mscorlib]System.Collections.Generic.List`1<!!0>';
@@ -3140,7 +3181,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 '    dup\n    ldc.i4 3\n    conv.r8\n    callvirt instance void class [mscorlib]System.Collections.Generic.List`1<float64>::Add(!0)\n' +
                 `    call ${lista} 'encaixar_vetor'<float64>(${lista}, int32, int32, int32, ${lista})\n    stloc 1`
         );
-        expect(resultado).toContain('ldloc 0\n    ldc.i4.0\n    ldc.i4.0\n    ldc.i4.3\n');
+        // Sem argumentos, devolve o próprio vetor, sem chamar o auxiliar.
+        expect(resultado).toContain('stloc 1\n    ldloc 0\n    pop\n');
         expect(resultado.match(/\.method assembly static .* 'encaixar_vetor'/g)).toHaveLength(1);
         expect(semEncaixar).not.toContain('encaixar_vetor');
     });
