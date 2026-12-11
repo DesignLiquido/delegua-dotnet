@@ -3602,4 +3602,98 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             message: mensagem,
         });
     });
+
+    it('Literal caractere e índice de texto são caracteres, escritos em vetor com aspas simples', async () => {
+        const resultado = await new CompiladorDotnet().compilar(["var c = 'a'", 'var s = "olá"', 'escreva([c, s[0]])']);
+
+        expect(resultado).toContain('ldstr "a"');
+        expect(resultado).toContain(`ldstr "'"`);
+        expect(resultado).not.toContain('ldstr "\\""');
+        expect(resultado).toContain('class [mscorlib]System.Collections.Generic.List`1<string>');
+    });
+
+    it('Vetor e tupla de caracteres anotados são escritos com aspas simples, e os de texto com aspas duplas', async () => {
+        const caracteres = await new CompiladorDotnet().compilar(["var v: caractere[] = ['a', 'b']", "escreva(v, ('x', 'y'))"]);
+        expect(caracteres).toContain(`ldstr "'"`);
+        expect(caracteres).not.toContain('ldstr "\\""');
+
+        const textos = await new CompiladorDotnet().compilar(['escreva(["ab"], ("ab", "cd"))']);
+        expect(textos).toContain('ldstr "\\""');
+        expect(textos).not.toContain(`ldstr "'"`);
+    });
+
+    it('Vetor com caractere e texto é um vetor de textos, escrito com aspas duplas', async () => {
+        const resultado = await new CompiladorDotnet().compilar([`escreva(['a', "bc"])`]);
+
+        expect(resultado).toContain('ldstr "\\""');
+        expect(resultado).not.toContain(`ldstr "'"`);
+    });
+
+    it('Caractere é comparado com texto como texto, inclusive em escolha', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var s = "abc"',
+            `escreva(s[0] == 'a', 'a' == "a", 'a' < s[1])`,
+            'escolha (s[0]) { caso "a": escreva(1) padrao: escreva(2) }',
+        ]);
+
+        expect(resultado).toContain('call bool [mscorlib]System.String::op_Equality(string, string)');
+        expect(resultado).toContain('call int32 [mscorlib]System.String::CompareOrdinal(string, string)');
+    });
+
+    it('Concatenação e += de texto com caractere compilam como concatenação', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var s = "abc"',
+            'var x = ""',
+            'para (var i = 0; i < s.tamanho(); i++) { x += s[i] }',
+            "escreva(x + 'z')",
+        ]);
+
+        expect(resultado).toContain('call string [mscorlib]System.String::Concat(string, string)');
+    });
+
+    it('Para cada sobre texto dá caracteres, escritos em vetor com aspas simples', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['para cada c em "ab" { escreva([c]) }']);
+
+        expect(resultado).toContain('callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
+        expect(resultado).toContain(`ldstr "'"`);
+    });
+
+    it('Variável inferida caractere que recebe texto é alargada para texto', async () => {
+        const resultado = await new CompiladorDotnet().compilar(["var c = 'a'", 'c = "xyz"', 'escreva([c])']);
+
+        expect(resultado).toContain('ldstr "\\""');
+        expect(resultado).not.toContain(`ldstr "'"`);
+    });
+
+    it('Variável anotada caractere aceita texto literal de uma letra e nulo', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var c: caractere = "q"',
+            "c = 'r'",
+            'var n: caractere = nulo',
+            'escreva([c], n)',
+        ]);
+
+        expect(resultado).toContain('ldstr "q"');
+        expect(resultado).toContain('ldnull');
+        expect(resultado).toContain(`ldstr "'"`);
+    });
+
+    it('Conversão caractere() confere em execução que o texto tem uma letra só', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['escreva([caractere(5)])']);
+
+        expect(resultado).toContain('callvirt instance int32 [mscorlib]System.String::get_Length()');
+        expect(resultado).toContain(instrucaoTexto("Não é possível converter o texto '"));
+    });
+
+    it.each([
+        [["var c: caractere = 'a'", 'c = "xyz"'], 2, "Não pode atribuir valor do tipo 'texto' à variável 'c' do tipo 'caractere'."],
+        [['var c: caractere = "xyz"'], 1, "Variável 'c' é 'caractere', mas recebeu 'texto'."],
+        [["var v = ['a']", 'var t = "bc"', 'v.adicionar(t)'], 3, "Método 'adicionar' requer 'caractere', mas recebeu 'texto'."],
+    ])('Texto em lugar de caractere em %j falha na compilação com a linha', async (codigo, linha, mensagem) => {
+        await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha,
+            message: mensagem,
+        });
+    });
 });

@@ -128,6 +128,8 @@ export const MAPA_TIPOS_CIL: Record<string, string> = {
     numero: 'float64',
     logico: 'bool',
     texto: 'string',
+    // Um caractere é um texto de uma letra no CIL (`'a'`, `s[0]`).
+    caractere: 'string',
     vazio: 'void',
     [TIPO_EXCECAO]: 'class [mscorlib]System.Exception',
 };
@@ -155,7 +157,7 @@ export function tipoEhDicionario(tipo: string): boolean {
 }
 
 export function tipoEhPrimitivoSuportado(tipo: string): boolean {
-    return ['inteiro', 'numero', 'logico', 'texto'].includes(tipo);
+    return ['inteiro', 'numero', 'logico', 'texto', 'caractere'].includes(tipo);
 }
 
 // `inteiro`, `numero` e `logico` são tipos de valor no CIL: uma variável desses tipos guarda
@@ -169,8 +171,10 @@ export function instrucaoValorPadrao(tipoCil: string): string {
     return tipoCil === 'int32' || tipoCil === 'bool' ? 'ldc.i4.0' : tipoCil === 'float64' ? 'ldc.r8 0.0' : 'ldnull';
 }
 
+// Texto ou caractere: o caractere (`'a'`, `s[0]`) é um texto de uma letra, com os mesmos
+// métodos, índices, comparações e concatenação; os dois são `string` no CIL.
 export function tipoEhTexto(tipo: string): boolean {
-    return tipo === 'texto';
+    return tipo === 'texto' || tipo === 'caractere';
 }
 
 export function tipoEhTupla(tipo: string): boolean {
@@ -242,7 +246,7 @@ export function tipoEhColecaoEscrita(tipo: string): boolean {
 }
 
 export function ehConcatenacaoDeTexto(operador: string, tipoEsquerdo: string, tipoDireito: string): boolean {
-    return operador === 'ADICAO' && (tipoEsquerdo === 'texto' || tipoDireito === 'texto');
+    return operador === 'ADICAO' && (tipoEhTexto(tipoEsquerdo) || tipoEhTexto(tipoDireito));
 }
 
 export function formatarDouble(valor: number): string {

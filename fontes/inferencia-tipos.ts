@@ -38,6 +38,7 @@ import {
     obterTiposDicionario,
     tipoEhDicionario,
     tipoEhNumerico,
+    tipoGuardaNuloEmPresenca,
     tipoEhPrimitivoSuportado,
     tipoEhTexto,
     tipoEhTupla,
@@ -166,6 +167,8 @@ export const CONVERSOES: Record<string, string> = {
     número: 'numero',
     // O parser também insere `real(...)` sozinho no retorno de funções `real`.
     real: 'numero',
+    // O valor, como texto, precisa ter uma letra só (`emitirTextoDeUmCaractere`).
+    caractere: 'caractere',
 };
 
 /**
@@ -192,14 +195,15 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         }
 
         for (const tipoAtual of tiposNaoNulos.slice(1)) {
-            const tiposCompativeis = tipoAtual === tipo || (tipoEhNumerico(tipo) && tipoEhNumerico(tipoAtual));
+            const tiposCompativeis =
+                tipoAtual === tipo || (tipoEhNumerico(tipo) && tipoEhNumerico(tipoAtual)) || (tipoEhTexto(tipo) && tipoEhTexto(tipoAtual));
 
             if (!tiposCompativeis) {
                 throw new ErroCompilador(`${contexto} com tipos incompatíveis não é suportado nesta fase do compilador.`);
             }
 
-            if (tipoAtual === 'numero') {
-                tipo = 'numero';
+            if (tipoAtual === 'numero' || (tipoAtual === 'texto' && tipo === 'caractere')) {
+                tipo = tipoAtual;
             }
         }
 
@@ -211,6 +215,8 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
     /**
      * Tipo comum dos elementos de um vetor ou tupla: `inteiro` com `numero` dá `numero`,
+     * `caractere` com `texto` dá `texto` (`['a', "bc"]` é `texto[]`, e todos os elementos são
+     * escritos com aspas duplas; o interpretador escreve o caractere com aspas simples),
      * subclasse com a base dá a base (como nos ramos do ternário), e `nulo` assume o tipo
      * dos demais elementos, se ele aceitar nulo. Devolve `nulo` quando todos os elementos
      * são `nulo`.
@@ -226,6 +232,11 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         for (const tipoAtual of tiposNaoNulos.slice(1)) {
             const tiposCompativeis = tipoAtual === tipoElemento || (tipoEhNumerico(tipoElemento) && tipoEhNumerico(tipoAtual));
             if (tiposCompativeis) {
+                continue;
+            }
+
+            if (tipoEhTexto(tipoAtual) && tipoEhTexto(tipoElemento)) {
+                tipoElemento = 'texto';
                 continue;
             }
 
@@ -254,6 +265,15 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         return construto instanceof Vetor && construto.elementos.every((elemento: any) => this.resolverTipoConstruto(elemento) === 'nulo');
     }
 
+    // Literal de texto com uma letra só (`"a"`). Os pares substitutos (como os emojis) contam
+    // como duas letras, como no `string` do CIL.
+    private ehTextoLiteralDeUmaLetra(construto: any): boolean {
+        while (construto instanceof Agrupamento) {
+            construto = (construto as any).expressao;
+        }
+        return construto instanceof Literal && typeof construto.valor === 'string' && construto.valor.length === 1;
+    }
+
     // Dicionário vazio (`{}`), sem tipo próprio.
     private ehDicionarioVazio(construto: any): boolean {
         return construto instanceof Dicionario && !construto.chaves.length;
@@ -263,9 +283,14 @@ export abstract class CompiladorInferencia extends CompiladorBase {
      * Tipo de um valor que vai ocupar um lugar do tipo `destino`. Igual a
      * `resolverTipoConstruto`, exceto pelo vetor vazio (`[]`), pelo vetor só com `nulo` e
      * pelo dicionário vazio (`{}`), que não têm tipo próprio e assumem o do destino quando
-     * ele é um vetor (ou um dicionário).
+     * ele é um vetor (ou um dicionário), e pelo literal de texto de uma letra (`"a"`), que
+     * ocupa um lugar `caractere`, como no interpretador.
      */
     protected resolverTipoParaDestino(construto: any, destino: string): string {
+        if (destino === 'caractere' && this.ehTextoLiteralDeUmaLetra(construto)) {
+            return 'caractere';
+        }
+
         if (this.ehVetorSemTipo(construto) && tipoEhVetor(destino)) {
             if (construto.elementos.length) {
                 this.tipoAtribuivel('nulo', obterTipoElementoVetor(destino));
@@ -354,7 +379,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
     protected resolverTipoIndiceDicionario(indice: any, tipoChave: string): string {
         const tipoIndice = this.resolverTipoConstruto(indice);
-        if (tipoIndice === 'texto') {
+        if (tipoEhTexto(tipoIndice)) {
             return 'texto';
         }
         if (this.tipoAtribuivel(tipoIndice, tipoChave)) {
@@ -366,11 +391,19 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
     /**
      * Diz se um valor do tipo `origem` pode ocupar um lugar do tipo `destino`: mesmo tipo,
-     * `inteiro` onde se espera `numero` (com `conv.r8` na emissão) ou instância de uma
-     * subclasse onde se espera a classe base.
+     * `inteiro` onde se espera `numero` (com `conv.r8` na emissão), `caractere` onde se
+     * espera `texto` (os dois são `string` no CIL) ou instância de uma subclasse onde se
+     * espera a classe base. O `texto` não ocupa um lugar `caractere`, exceto o literal de uma
+     * letra (`resolverTipoParaDestino`). Pela mesma razão, uma coleção de caracteres ocupa o
+     * lugar da coleção de textos (`caractere[]` onde se espera `texto[]`), sem conversão.
      */
     protected tipoAtribuivel(origem: string, destino: string): boolean {
-        if (origem === destino || (destino === 'numero' && origem === 'inteiro')) {
+        if (origem === destino || (destino === 'numero' && origem === 'inteiro') || (destino === 'texto' && origem === 'caractere')) {
+            return true;
+        }
+
+        const origemComTextos = origem.replace(/\bcaractere\b/g, 'texto');
+        if (origemComTextos !== origem && origemComTextos === destino) {
             return true;
         }
 
@@ -378,7 +411,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         // `inteiro`, `numero` e `logico`, só variáveis o aceitam, e quem as atribui
         // confere antes de chegar aqui.
         if (origem === 'nulo') {
-            if (tipoEhPrimitivoSuportado(destino) && destino !== 'texto') {
+            if (tipoGuardaNuloEmPresenca(destino)) {
                 throw erroNuloPrimitivo(destino);
             }
 
@@ -460,7 +493,12 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             return true;
         }
 
-        return tipoEsquerdo === tipoDireito && ['texto', 'logico'].includes(tipoEsquerdo);
+        // `'a' == "a"` é verdadeiro, como no interpretador.
+        if (tipoEhTexto(tipoEsquerdo) && tipoEhTexto(tipoDireito)) {
+            return true;
+        }
+
+        return tipoEsquerdo === 'logico' && tipoDireito === 'logico';
     }
 
     /**
@@ -514,7 +552,8 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             // mesmo quando o valor é um inteiro (ex.: `123`). Por isso o valor
             // real decide inteiro-vs-numero aqui, e não `construto.tipo`.
             if (typeof construto.valor === 'boolean') return 'logico';
-            if (typeof construto.valor === 'string') return 'texto';
+            // `'a'`: o parser marca como `caractere` o literal de uma letra entre aspas simples.
+            if (typeof construto.valor === 'string') return construto.tipo === 'caractere' ? 'caractere' : 'texto';
             if (typeof construto.valor === 'number') {
                 // `7.0` é `numero`: o valor é `7`, mas o parser marca como `real` todo
                 // literal escrito com ponto decimal.
@@ -691,8 +730,9 @@ export abstract class CompiladorInferencia extends CompiladorBase {
                 return obterTiposDicionario(tipoEntidade).valor;
             }
 
+            // O elemento de um texto é um caractere, como no interpretador.
             if (tipoEhTexto(tipoEntidade)) {
-                return 'texto';
+                return 'caractere';
             }
 
             throw new ErroCompilador(
@@ -706,7 +746,8 @@ export abstract class CompiladorInferencia extends CompiladorBase {
                     `Acesso por intervalo suportado apenas em vetores, tuplas e textos, mas recebeu '${tipoColecao}'.`
                 );
             }
-            return tipoColecao;
+            // O intervalo de um caractere é um texto (`c[0:1]`).
+            return tipoEhTexto(tipoColecao) ? 'texto' : tipoColecao;
         }
         if (construto instanceof AcessoMetodo) {
             const tipoObjeto = this.resolverTipoConstruto(construto.objeto);
@@ -835,7 +876,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         if (operadorBase) {
             const tipoAlvo = this.resolverTipoConstruto(valor.esquerda);
             const tipoDireito = this.resolverTipoConstruto(valor.direita);
-            if (tipoAlvo === 'texto' && (operadorBase !== 'ADICAO' || tipoDireito !== 'texto')) {
+            if (tipoEhTexto(tipoAlvo) && (operadorBase !== 'ADICAO' || !tipoEhTexto(tipoDireito))) {
                 throw new ErroCompilador(
                     operadorBase === 'ADICAO'
                         ? `Operador '+=' não pode concatenar texto com '${tipoDireito}'. Use conversão explícita.`

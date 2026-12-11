@@ -203,7 +203,8 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             }
         }
 
-        if ((tipoComparacao === 'IGUAL_IGUAL' || tipoComparacao === 'DIFERENTE') && tipoEsquerdo === 'texto' && tipoDireito === 'texto') {
+        // Texto e caractere se comparam como textos: `'a' == "a"` é verdadeiro.
+        if ((tipoComparacao === 'IGUAL_IGUAL' || tipoComparacao === 'DIFERENTE') && tipoEhTexto(tipoEsquerdo) && tipoEhTexto(tipoDireito)) {
             await expressao.esquerda.aceitar(this as any);
             await expressao.direita.aceitar(this as any);
             this.instrucoes.push('call bool [mscorlib]System.String::op_Equality(string, string)');
@@ -218,8 +219,8 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         // unidade UTF-16, que é o que `String.CompareOrdinal` faz.
         if (
             ['MAIOR', 'MAIOR_IGUAL', 'MENOR', 'MENOR_IGUAL'].includes(tipoComparacao) &&
-            tipoEsquerdo === 'texto' &&
-            tipoDireito === 'texto'
+            tipoEhTexto(tipoEsquerdo) &&
+            tipoEhTexto(tipoDireito)
         ) {
             await expressao.esquerda.aceitar(this as any);
             await expressao.direita.aceitar(this as any);
@@ -342,6 +343,9 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                 break;
             case 'nulo':
                 this.instrucoes.push('ldnull');
+                break;
+            case 'caractere':
+                this.instrucoes.push(instrucaoCarregarTexto(expressao.valor as string));
                 break;
             case 'texto':
                 if (REGEX_INTERPOLACAO.test(expressao.valor as string)) {
@@ -493,7 +497,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
         if (tipoEhTexto(tipoEntidade)) {
             await this.emitirCaractereDeTexto(expressao);
-            return 'texto';
+            return 'caractere';
         }
 
         throw new ErroCompilador('Acesso por índice suportado apenas para vetores, tuplas, dicionários e textos nesta fase do compilador.');
@@ -555,7 +559,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             const tipoElemento = this.mapearTipoElementoCil(obterTipoElementoVetor(tipoColecao));
             this.instrucoes.push(`call ${TIPO_LISTA_CIL}<!!0> 'fatiar_vetor'<${tipoElemento}>(${TIPO_LISTA_CIL}<!!0>, ${argumentos})`);
         }
-        return tipoColecao;
+        return tipoAuxiliar === 'texto' ? 'texto' : tipoColecao;
     }
 
     async visitarExpressaoAgrupamento(expressao: Agrupamento): Promise<string> {
@@ -914,6 +918,16 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         // numa `var` sem tipo, alarga a variável para `numero` e recomeça a compilação.
         const truncar = local.tipoDelegua === 'inteiro' && tipoValor === 'numero' && local.truncaNumero;
         if (local.tipoDelegua === 'inteiro' && tipoValor === 'numero' && !truncar && local.declaracao) {
+            throw new AlargamentoDeVariavel(local.declaracao, local.armazenamento === 'global');
+        }
+        // `texto` (mesmo de uma letra) numa `var` sem tipo inferida `caractere` (`var c = 'a'`): o
+        // interpretador passa a guardar o texto, e a variável é alargada para `texto`.
+        if (
+            local.tipoDelegua === 'caractere' &&
+            !local.tipoExplicito &&
+            local.declaracao &&
+            this.resolverTipoConstruto(expressao.valor) === 'texto'
+        ) {
             throw new AlargamentoDeVariavel(local.declaracao, local.armazenamento === 'global');
         }
 

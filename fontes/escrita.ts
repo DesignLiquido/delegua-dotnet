@@ -14,6 +14,7 @@ import {
     tipoEhDicionario,
     tipoEhNumerico,
     tipoEhPrimitivoSuportado,
+    tipoEhTexto,
     tipoEhTupla,
     tipoEhVetor,
 } from './tipos';
@@ -247,6 +248,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(int32)');
                 break;
             case 'texto':
+            case 'caractere':
                 if (podeSerNulo) this.emitirTextoOuNulo();
                 this.instrucoes.push('call void [mscorlib]System.Console::WriteLine(string)');
                 break;
@@ -271,7 +273,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
 
         if (tipoEhPrimitivoSuportado(tipo)) {
             this.emitirConversaoParaTexto(tipo);
-            if (tipo === 'texto' && podeSerNulo) this.emitirTextoOuNulo();
+            if (tipoEhTexto(tipo) && podeSerNulo) this.emitirTextoOuNulo();
             return;
         }
 
@@ -374,11 +376,11 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
 
     /**
      * O delimitador com que `escreva` cerca um elemento de vetor ou de tupla do tipo
-     * `tipoElemento` (no interpretador, os textos entre aspas duplas, sem escape), ou
-     * `undefined` para os elementos escritos sem delimitador.
+     * `tipoElemento` (no interpretador, os textos entre aspas duplas e os caracteres entre
+     * aspas simples, sem escape), ou `undefined` para os elementos escritos sem delimitador.
      */
     private delimitadorDeElementoDeColecao(tipoElemento: string): string | undefined {
-        return tipoElemento === 'texto' ? '"' : undefined;
+        return tipoElemento === 'texto' ? '"' : tipoElemento === 'caractere' ? "'" : undefined;
     }
 
     /**
@@ -500,7 +502,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
                 } else {
                     // No primeiro nível, o interpretador escreve os lógicos como texto.
                     this.emitirConversaoParaTexto(tipoElemento);
-                    if (tipoElemento === 'texto' || tipoElemento === 'logico') {
+                    if (tipoEhTexto(tipoElemento) || tipoElemento === 'logico') {
                         this.instrucoes.push("call string 'texto_json'(string)");
                     }
                 }
@@ -546,7 +548,7 @@ export abstract class CompiladorEscrita extends CompiladorColecoes {
      * tuplas, como no interpretador, saem na forma de `escreva`, `(1, "a")`.
      */
     private emitirValorJson(tipo: string): void {
-        if (tipo === 'texto') {
+        if (tipoEhTexto(tipo)) {
             this.usaTextoJson = true;
             this.instrucoes.push("call string 'texto_json'(string)");
         } else if (tipoEhTupla(tipo)) {

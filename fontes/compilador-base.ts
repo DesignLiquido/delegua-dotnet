@@ -222,6 +222,7 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected emitirConversaoParaTexto(tipoDelegua: string): void {
         switch (tipoDelegua) {
             case 'texto':
+            case 'caractere':
                 return;
             case 'logico': {
                 const falso = this.gerarRotulo();

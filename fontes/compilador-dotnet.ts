@@ -599,7 +599,7 @@ ${metodo.corpo}`
         this.instrucoes.push(`ldloc ${local.indice}`);
         await construto.aceitar(this as any);
 
-        if (local.tipoDelegua === 'texto') {
+        if (tipoEhTexto(local.tipoDelegua)) {
             this.instrucoes.push('call bool [mscorlib]System.String::op_Equality(string, string)');
             return;
         }
@@ -907,6 +907,9 @@ ${metodo.corpo}`
         if (tipoDelegua === 'inteiro' && this.ehDeclaracaoAlargada(declaracao)) {
             tipoDelegua = 'numero';
         }
+        if (tipoDelegua === 'caractere' && !declaracao.tipoExplicito && this.ehDeclaracaoAlargada(declaracao)) {
+            tipoDelegua = 'texto';
+        }
         if (tipoDelegua === 'nulo') {
             throw new ErroCompilador(
                 `Variável '${declaracao.simbolo.lexema}' declarada com nulo requer tipo explícito nesta fase do compilador, ` +
@@ -1023,8 +1026,9 @@ ${metodo.corpo}`
         return normalizarTipo(declaracao.tipo || 'qualquer') === 'inteiro';
     }
 
-    // `var` alargada para `numero` numa tentativa anterior de `compilar()`. As redeclarações
-    // de uma global compartilham o campo, e por isso são alargadas juntas.
+    // `var` alargada para `numero` (ou de `caractere` para `texto`) numa tentativa anterior de
+    // `compilar()`. As redeclarações de uma global compartilham o campo, e por isso são
+    // alargadas juntas.
     private ehDeclaracaoAlargada(declaracao: Var | Const): boolean {
         return (
             !this.declaracaoTruncaNumero(declaracao) &&
@@ -1375,7 +1379,7 @@ ${metodo.corpo}`
 
     async visitarDeclaracaoEscolha(declaracao: Escolha): Promise<any> {
         const tipoEscolha = this.resolverTipoConstruto(declaracao.identificadorOuLiteral);
-        if (!['inteiro', 'numero', 'texto', 'logico'].includes(tipoEscolha)) {
+        if (!['inteiro', 'numero', 'texto', 'caractere', 'logico'].includes(tipoEscolha)) {
             throw new ErroCompilador(`Tipo '${tipoEscolha}' não suportado em 'escolha'.`);
         }
 
@@ -1714,7 +1718,8 @@ ${metodo.corpo}`
         if (tipoEhVetor(tipoColecao)) {
             tipoElemento = obterTipoElementoVetor(tipoColecao);
         } else if (tipoEhTexto(tipoColecao)) {
-            tipoElemento = 'texto';
+            // Cada elemento de um texto é um caractere, como no interpretador.
+            tipoElemento = 'caractere';
         } else if (tipoEhDicionario(tipoColecao)) {
             // O interpretador dá a cada volta uma dupla `("chave", valor)`, que não se indexa e
             // é escrita com aspas; as tuplas do compilador não têm essa forma.

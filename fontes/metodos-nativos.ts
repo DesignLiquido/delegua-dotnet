@@ -11,11 +11,16 @@ import {
     obterTipoElementoVetor,
     tipoEhNumerico,
     tipoEhPrimitivoSuportado,
+    tipoEhTexto,
 } from './tipos';
 import { QUANTIDADE_OMITIDA } from './vetor-cil';
 
 // Mensagem do interpretador para `paraTupla()` em vetor com menos de 2 elementos.
 export const MENSAGEM_PARA_TUPLA_CURTO = 'Para converter um vetor em tupla, ele precisa ter no mínimo 2 elementos.';
+
+// Mensagem do interpretador para `caractere(x)` cujo texto não tem uma letra só, em volta do texto.
+const INICIO_MENSAGEM_CARACTERE = "Não é possível converter o texto '";
+const FIM_MENSAGEM_CARACTERE = "' para caractere: o texto deve ter exatamente um caractere.";
 
 // Estilos de `Double.Parse` aceitos nas conversões de texto: sinal à esquerda e ponto
 // decimal (`AllowLeadingSign | AllowDecimalPoint`). Espaços, expoente e separador de
@@ -46,7 +51,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
             if (argumentos.length !== 1) {
                 throw new ErroCompilador(`Método '${nome}' espera 1 argumento.`);
             }
-            if (this.resolverTipoConstruto(argumentos[0]) !== 'texto') {
+            if (!tipoEhTexto(this.resolverTipoConstruto(argumentos[0]))) {
                 throw new ErroCompilador(`Método '${nome}' requer argumento de texto.`);
             }
         };
@@ -63,7 +68,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 if (argumentos.length < 1) {
                     throw new ErroCompilador(`Método '${nome}' espera ao menos 1 argumento.`);
                 }
-                if (argumentos.some((argumento: any) => this.resolverTipoConstruto(argumento) !== 'texto')) {
+                if (argumentos.some((argumento: any) => !tipoEhTexto(this.resolverTipoConstruto(argumento)))) {
                     throw new ErroCompilador(`Método '${nome}' requer argumentos de texto.`);
                 }
 
@@ -169,7 +174,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 if (argumentos.length < 1 || argumentos.length > 2) {
                     throw new ErroCompilador(`Método '${nome}' espera 1 ou 2 argumentos.`);
                 }
-                if (this.resolverTipoConstruto(argumentos[0]) !== 'texto') {
+                if (!tipoEhTexto(this.resolverTipoConstruto(argumentos[0]))) {
                     throw new ErroCompilador(`Método '${nome}' requer subtexto de tipo texto.`);
                 }
                 if (argumentos[1]) {
@@ -194,7 +199,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 if (argumentos.length !== 2) {
                     throw new ErroCompilador(`Método '${nome}' espera 2 argumento(s).`);
                 }
-                if (this.resolverTipoConstruto(argumentos[0]) !== 'texto' || this.resolverTipoConstruto(argumentos[1]) !== 'texto') {
+                if (!tipoEhTexto(this.resolverTipoConstruto(argumentos[0])) || !tipoEhTexto(this.resolverTipoConstruto(argumentos[1]))) {
                     throw new ErroCompilador(`Método '${nome}' requer argumentos de texto.`);
                 }
 
@@ -209,7 +214,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 if (argumentos.length < 1 || argumentos.length > 2) {
                     throw new ErroCompilador(`Método '${nome}' espera 1 ou 2 argumentos.`);
                 }
-                if (this.resolverTipoConstruto(argumentos[0]) !== 'texto') {
+                if (!tipoEhTexto(this.resolverTipoConstruto(argumentos[0]))) {
                     throw new ErroCompilador(`Método '${nome}' requer argumento de texto.`);
                 }
                 if (argumentos[1]) {
@@ -540,7 +545,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
 
                 await objeto.aceitar(this as any);
                 this.instrucoes.push('dup');
-                if (tipoElemento === 'texto') {
+                if (tipoEhTexto(tipoElemento)) {
                     this.instrucoes.push('call class [mscorlib]System.StringComparer [mscorlib]System.StringComparer::get_Ordinal()');
                     this.instrucoes.push(
                         `callvirt instance void ${tipoLista}::Sort(class [mscorlib]System.Collections.Generic.IComparer\`1<!0>)`
@@ -552,7 +557,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
             case 'juntar': {
                 exigirArgumentos(0, 1);
                 exigirElementoPrimitivo();
-                if (argumentos[0] && this.resolverTipoConstruto(argumentos[0]) !== 'texto') {
+                if (argumentos[0] && !tipoEhTexto(this.resolverTipoConstruto(argumentos[0]))) {
                     throw new ErroCompilador("Método 'juntar' requer separador de texto.", expressao.linha);
                 }
 
@@ -647,8 +652,9 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
 
         const argumento = expressao.argumentos[0];
         const tipoOrigem = this.resolverTipoConstruto(argumento);
-        const conversivel =
-            tipoDestino === 'texto' ? tipoEhPrimitivoSuportado(tipoOrigem) : tipoEhNumerico(tipoOrigem) || tipoOrigem === 'texto';
+        const conversivel = ['texto', 'caractere'].includes(tipoDestino)
+            ? tipoEhPrimitivoSuportado(tipoOrigem)
+            : tipoEhNumerico(tipoOrigem) || tipoEhTexto(tipoOrigem);
         if (!conversivel) {
             throw new ErroCompilador(`Não é possível converter '${tipoOrigem}' com '${nome}()'.`, expressao.linha);
         }
@@ -659,7 +665,12 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
             return 'texto';
         }
 
-        if (tipoOrigem === 'texto') {
+        if (tipoDestino === 'caractere') {
+            if (tipoOrigem !== 'caractere') this.emitirTextoDeUmCaractere(tipoOrigem);
+            return 'caractere';
+        }
+
+        if (tipoEhTexto(tipoOrigem)) {
             this.instrucoes.push(`ldc.i4 ${ESTILO_NUMERO_CONVERSAO}`);
             this.instrucoes.push(
                 'call class [mscorlib]System.Globalization.CultureInfo [mscorlib]System.Globalization.CultureInfo::get_InvariantCulture()'
@@ -669,7 +680,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
             );
         }
 
-        const tipoNumerico = tipoOrigem === 'texto' ? 'numero' : tipoOrigem;
+        const tipoNumerico = tipoEhTexto(tipoOrigem) ? 'numero' : tipoOrigem;
         if (tipoDestino === 'inteiro' && tipoNumerico === 'numero') {
             this.instrucoes.push('conv.ovf.i4');
         } else if (tipoDestino === 'numero' && tipoNumerico === 'inteiro') {
@@ -677,5 +688,31 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
         }
 
         return tipoDestino;
+    }
+
+    /**
+     * `caractere(x)` com o valor de `x` na pilha: troca-o pelo texto que o interpretador dá a
+     * ele (o de `escreva`) e lança a mensagem do interpretador quando o texto não tem uma
+     * letra só. Um texto nulo passa como `nulo`, como no interpretador.
+     */
+    private emitirTextoDeUmCaractere(tipoOrigem: string): void {
+        this.emitirConversaoParaTexto(tipoOrigem);
+        const texto = this.reservarLocalTemporario('texto');
+        const valido = this.gerarRotulo();
+        this.emitirArmazenamentoVariavel(texto);
+        this.emitirCarregamentoVariavel(texto);
+        this.instrucoes.push(`brfalse ${valido}`);
+        this.emitirCarregamentoVariavel(texto);
+        this.instrucoes.push('callvirt instance int32 [mscorlib]System.String::get_Length()', 'ldc.i4.1', `beq ${valido}`);
+        this.instrucoes.push(instrucaoCarregarTexto(INICIO_MENSAGEM_CARACTERE));
+        this.emitirCarregamentoVariavel(texto);
+        this.instrucoes.push(
+            instrucaoCarregarTexto(FIM_MENSAGEM_CARACTERE),
+            'call string [mscorlib]System.String::Concat(string, string, string)',
+            'newobj instance void [mscorlib]System.Exception::.ctor(string)',
+            'throw'
+        );
+        this.emitirRotulo(valido);
+        this.emitirCarregamentoVariavel(texto);
     }
 }
