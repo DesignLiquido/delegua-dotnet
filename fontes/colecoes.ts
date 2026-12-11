@@ -1,11 +1,9 @@
-import { AcessoIndiceVariavel, AcessoMetodoOuPropriedade, Agrupamento, Unario, Variavel } from '@designliquido/delegua';
+import { AcessoIndiceVariavel, Agrupamento, Unario, Variavel } from '@designliquido/delegua';
 
 import { ErroCompilador } from './erros/erro-compilador';
 import { MENSAGEM_INDICE_TEXTO } from './indice-cil';
 import { CompiladorInferencia } from './inferencia-tipos';
 import {
-    CampoClasseCompilado,
-    ClasseCompilada,
     TIPO_DICIONARIO_CIL,
     VariavelLocal,
     instrucaoCarregarTexto,
@@ -134,17 +132,8 @@ export abstract class CompiladorColecoes extends CompiladorInferencia {
 
         return (
             Boolean(this.variavelDePosIncrementoComPresenca(expressao)) ||
-            Boolean(this.propriedadeComPresenca(expressao)) ||
             (expressao instanceof AcessoIndiceVariavel && tipoEhDicionario(this.resolverTipoConstruto(expressao.entidadeChamada)))
         );
-    }
-
-    // Propriedade de classe lida por `p.n` que tem campo de presença (`CampoClasseCompilado.presenca`).
-    private propriedadeComPresenca(expressao: any): { classeDona: ClasseCompilada; campo: CampoClasseCompilado } | undefined {
-        if (!(expressao instanceof AcessoMetodoOuPropriedade)) return undefined;
-        const classe = this.classes.get(this.resolverTipoConstruto(expressao.objeto));
-        const localizacao = classe && this.localizarCampoClasse(classe.nome, expressao.simbolo.lexema);
-        return localizacao?.campo.presenca ? localizacao : undefined;
     }
 
     /**
@@ -189,18 +178,6 @@ export abstract class CompiladorColecoes extends CompiladorInferencia {
             }
         }
 
-        // O objeto é avaliado uma vez só; o valor vai para um temporário.
-        const propriedade = this.propriedadeComPresenca(expressao);
-        if (propriedade) {
-            const campoCil = `class ${propriedade.classeDona.nome}::`;
-            const valor = this.reservarLocalTemporario(propriedade.campo.tipoDelegua);
-            await expressao.objeto.aceitar(this);
-            this.instrucoes.push('dup', `ldfld ${propriedade.campo.tipoCil} ${campoCil}${propriedade.campo.nome}`);
-            this.emitirArmazenamentoVariavel(valor);
-            this.instrucoes.push(`ldfld bool ${campoCil}${propriedade.campo.presenca}`);
-            return valor;
-        }
-
         if (expressao instanceof AcessoIndiceVariavel) {
             const tipoEntidade = this.resolverTipoConstruto(expressao.entidadeChamada);
             if (tipoEhDicionario(tipoEntidade)) {
@@ -219,9 +196,17 @@ export abstract class CompiladorColecoes extends CompiladorInferencia {
      * valor primitivo (argumento, retorno, propriedade, elemento de coleção, ramo de
      * ternário). Uma leitura opcional primitiva (variável com presença ou chave de
      * dicionário) que esteja nula lança em execução o erro de `erroNuloPrimitivo`, em vez
-     * de entregar zero ou falso. As demais leituras emitem o mesmo CIL de antes.
+     * de entregar zero ou falso. As demais leituras emitem o mesmo CIL de antes. Com
+     * `truncar`, o valor é um `numero` entregue a um parâmetro ou retorno anotado `inteiro`,
+     * que o interpretador trunca (`parseInt`): sai como `numero` e passa por `conv.ovf.i4`.
      */
-    protected async emitirConstrutoExigindoValor(construto: any, tipoEsperado: string): Promise<void> {
+    protected async emitirConstrutoExigindoValor(construto: any, tipoEsperado: string, truncar = false): Promise<void> {
+        if (truncar) {
+            await this.emitirConstrutoExigindoValor(construto, 'numero');
+            this.instrucoes.push('conv.ovf.i4');
+            return;
+        }
+
         if (!this.ehLeituraOpcionalPrimitiva(construto)) {
             await this.emitirConstrutoParaTipoEsperado(construto, tipoEsperado);
             return;
@@ -252,15 +237,12 @@ export abstract class CompiladorColecoes extends CompiladorInferencia {
     /**
      * Troca a coleção (vetor ou tupla) e o índice do topo da pilha pelo índice que o
      * interpretador usaria: negativo conta do fim, e fora do intervalo lança uma exceção
-     * com a mensagem dele, que `pegue` captura. Com `acrescimo` 1, aceita o índice igual
-     * ao tamanho (escrita em vetor, que acrescenta um elemento).
+     * com a mensagem dele, que `pegue` captura.
      */
-    protected emitirNormalizacaoIndice(mensagem: string, acrescimo = 0): void {
+    protected emitirNormalizacaoIndice(mensagem: string): void {
         this.usaNormalizacaoIndice = true;
-        this.instrucoes.push(`ldc.i4.${acrescimo}`, instrucaoCarregarTexto(mensagem));
-        this.instrucoes.push(
-            "call int32 'normalizar_indice_colecao'(class [mscorlib]System.Collections.ICollection, int32, int32, string)"
-        );
+        this.instrucoes.push(instrucaoCarregarTexto(mensagem));
+        this.instrucoes.push("call int32 'normalizar_indice_colecao'(class [mscorlib]System.Collections.ICollection, int32, string)");
     }
 
     /**
@@ -278,8 +260,8 @@ export abstract class CompiladorColecoes extends CompiladorInferencia {
         await expressao.entidadeChamada.aceitar(this as any);
         this.instrucoes.push('dup', 'callvirt instance int32 [mscorlib]System.String::get_Length()');
         await expressao.indice.aceitar(this as any);
-        this.instrucoes.push('ldc.i4.0', instrucaoCarregarTexto(MENSAGEM_INDICE_TEXTO));
-        this.instrucoes.push("call int32 'normalizar_indice'(int32, int32, int32, string)");
+        this.instrucoes.push(instrucaoCarregarTexto(MENSAGEM_INDICE_TEXTO));
+        this.instrucoes.push("call int32 'normalizar_indice'(int32, int32, string)");
         this.instrucoes.push('ldc.i4.1', 'callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
     }
 }

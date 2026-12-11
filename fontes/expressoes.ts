@@ -46,6 +46,7 @@ import {
     tipoEhTupla,
     tipoEhVetor,
     tipoGuardaNuloEmPresenca,
+    parametroTruncaNumero,
 } from './tipos';
 
 /**
@@ -996,13 +997,12 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             }
 
             // Como no interpretador, o vetor, o índice e o valor são avaliados antes de conferir
-            // o índice; o índice igual ao tamanho acrescenta o valor ao fim do vetor.
+            // o índice; fora do vetor (inclusive no índice igual ao tamanho), a escrita lança
+            // o erro da leitura.
             const tipoVetorCil = this.mapearTipoVetorCil(tipoElemento);
             const vetor = this.reservarLocalTemporario(tipoObjeto);
             const indice = this.reservarLocalTemporario('inteiro');
             const valor = this.reservarLocalTemporario(tipoElemento);
-            const acrescentar = this.gerarRotulo();
-            const fim = this.gerarRotulo();
 
             await expressao.objeto.aceitar(this as any);
             this.emitirArmazenamentoVariavel(vetor);
@@ -1012,21 +1012,13 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             this.emitirArmazenamentoVariavel(valor);
             this.emitirCarregamentoVariavel(vetor);
             this.emitirCarregamentoVariavel(indice);
-            this.emitirNormalizacaoIndice(MENSAGEM_INDICE_VETOR, 1);
+            this.emitirNormalizacaoIndice(MENSAGEM_INDICE_VETOR);
             this.emitirArmazenamentoVariavel(indice);
 
-            this.emitirCarregamentoVariavel(indice);
-            this.emitirCarregamentoVariavel(vetor);
-            this.instrucoes.push(`callvirt instance int32 ${tipoVetorCil}::get_Count()`, `beq ${acrescentar}`);
             this.emitirCarregamentoVariavel(vetor);
             this.emitirCarregamentoVariavel(indice);
             this.emitirCarregamentoVariavel(valor);
-            this.instrucoes.push(`callvirt instance void ${tipoVetorCil}::set_Item(int32, !0)`, `br ${fim}`);
-            this.emitirRotulo(acrescentar);
-            this.emitirCarregamentoVariavel(vetor);
-            this.emitirCarregamentoVariavel(valor);
-            this.instrucoes.push(`callvirt instance void ${tipoVetorCil}::Add(!0)`);
-            this.emitirRotulo(fim);
+            this.instrucoes.push(`callvirt instance void ${tipoVetorCil}::set_Item(int32, !0)`);
             return;
         }
 
@@ -1098,14 +1090,15 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                     const argumento = expressao.argumentos[indice];
                     const parametro = metodoClasse.parametros[indice];
                     const tipoArgumento = this.resolverTipoParaDestino(argumento, parametro.tipoDelegua);
-                    const compativel = this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
+                    const truncar = parametroTruncaNumero(parametro) && tipoArgumento === 'numero';
+                    const compativel = truncar || this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
                     if (!compativel) {
                         throw new ErroCompilador(
                             `Argumento ${indice + 1} do método '${classe.nome}.${metodoClasse.nome}' deve ser '${parametro.tipoDelegua}', mas recebeu '${tipoArgumento}'.`
                         );
                     }
 
-                    await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua);
+                    await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua, truncar);
                 }
 
                 // Métodos de classe são virtuais. Pela `super`, a chamada precisa ser não
@@ -1171,7 +1164,8 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             const argumento = expressao.argumentos[indice];
             const parametro = funcao.parametros[indice];
             const tipoArgumento = this.resolverTipoParaDestino(argumento, parametro.tipoDelegua);
-            const tipoCompativel = this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
+            const truncar = parametroTruncaNumero(parametro) && tipoArgumento === 'numero';
+            const tipoCompativel = truncar || this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
 
             if (!tipoCompativel) {
                 throw new ErroCompilador(
@@ -1179,7 +1173,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                 );
             }
 
-            await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua);
+            await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua, truncar);
         }
 
         this.instrucoes.push(`call ${funcao.tipoRetornoCil} ${funcao.nomeCil}(${funcao.parametros.map((p) => p.tipoCil).join(', ')})`);
@@ -1208,13 +1202,14 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             const argumento = argumentos[indice];
             const parametro = parametros[indice];
             const tipoArgumento = this.resolverTipoParaDestino(argumento, parametro.tipoDelegua);
-            if (!this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua)) {
+            const truncar = parametroTruncaNumero(parametro) && tipoArgumento === 'numero';
+            if (!truncar && !this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua)) {
                 throw new ErroCompilador(
                     `Argumento ${indice + 1} do construtor '${nomeClasse}' deve ser '${parametro.tipoDelegua}', mas recebeu '${tipoArgumento}'.`
                 );
             }
 
-            await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua);
+            await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua, truncar);
         }
 
         this.instrucoes.push(
@@ -1349,9 +1344,6 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         }
 
         await expressao.objeto.aceitar(this as any);
-        // Com campo de presença, o objeto fica na pilha para ligá-la depois de gravar o valor.
-        // Como em toda propriedade, o valor nulo é recusado em execução (`'exigir_presenca'`).
-        if (campo.presenca) this.instrucoes.push('dup');
         await this.emitirConstrutoExigindoValor(expressao.valor, campo.tipoDelegua);
         // `stfld` consome o objeto e o valor; o valor devolvido sai de um temporário.
         const copia = deixarValor ? this.reservarLocalTemporario(campo.tipoDelegua) : undefined;
@@ -1360,9 +1352,6 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             this.emitirArmazenamentoVariavel(copia);
         }
         this.instrucoes.push(`stfld ${campo.tipoCil} class ${classeDonaCampo.nome}::${nomeCampo}`);
-        if (campo.presenca) {
-            this.instrucoes.push('ldc.i4.1', `stfld bool class ${classeDonaCampo.nome}::${campo.presenca}`);
-        }
         if (copia) this.emitirCarregamentoVariavel(copia);
         return campo.tipoDelegua;
     }

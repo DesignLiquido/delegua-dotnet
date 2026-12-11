@@ -15,9 +15,9 @@ export interface VariavelLocal {
     tipoExplicito?: boolean;
     // A `var` ou `const` que declarou a variável (a mais recente, numa global redeclarada).
     declaracao?: any;
-    // Variável `inteiro` que, como no interpretador, trunca o `numero` que recebe: a
-    // declarada `inteiro` ou cujo tipo o parser deduziu `inteiro` (`var c = inteiro("3")`).
-    // As demais `var` inferidas `inteiro` são alargadas para `numero` (`AlargamentoDeVariavel`).
+    // Variável ou parâmetro anotado `inteiro`, que, como no interpretador, trunca o `numero`
+    // que recebe. As `var` sem anotação inferidas `inteiro`, mesmo as que o parser deduz
+    // (`var c = inteiro("3")`), são alargadas para `numero` (`AlargamentoDeVariavel`).
     truncaNumero?: boolean;
 }
 
@@ -33,12 +33,20 @@ export interface ParametroCompilado {
     semTipo?: { no: object; dono: string; linha: number };
 }
 
+// Parâmetro anotado `inteiro`: como no interpretador, trunca o `numero` que recebe, como
+// argumento ou numa atribuição no corpo.
+export function parametroTruncaNumero(parametro: ParametroCompilado): boolean {
+    return !parametro.semTipo && parametro.tipoDelegua === 'inteiro';
+}
+
 export interface FuncaoCompilada {
     nome: string;
     nomeCil: string;
     tipoRetornoDelegua: string;
     tipoRetornoCil: string;
     parametros: ParametroCompilado[];
+    // Retorno anotado `inteiro`: como no interpretador, o `numero` devolvido é truncado.
+    retornoTruncaNumero?: boolean;
 }
 
 export interface MetodoClasseCompilado {
@@ -48,6 +56,8 @@ export interface MetodoClasseCompilado {
     tipoRetornoCil: string;
     parametros: ParametroCompilado[];
     eConstrutor: boolean;
+    // Retorno anotado `inteiro`: como no interpretador, o `numero` devolvido é truncado.
+    retornoTruncaNumero?: boolean;
     // Linha da declaração, para os erros fora dos visitantes.
     linha?: number;
 }
@@ -58,9 +68,6 @@ export interface CampoClasseCompilado {
     tipoCil: string;
     // Declarada no corpo da classe (`nome: texto`), e não criada por uma atribuição.
     declarado?: boolean;
-    // Nome no CIL do campo `bool` que diz se a propriedade tem valor, nas primitivas que o
-    // interpretador deixa sem valor até a primeira atribuição (`marcarPropriedadesSemValorInicial`).
-    presenca?: string;
 }
 
 export interface ClasseCompilada {

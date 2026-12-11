@@ -4,7 +4,7 @@ import { CompiladorDotnet } from '../fontes/compilador-dotnet';
 import { ErroCompilador } from '../fontes/erros/erro-compilador';
 
 const CHAMADA_NORMALIZAR_INDICE_COLECAO =
-    "    call int32 'normalizar_indice_colecao'(class [mscorlib]System.Collections.ICollection, int32, int32, string)";
+    "    call int32 'normalizar_indice_colecao'(class [mscorlib]System.Collections.ICollection, int32, string)";
 
 // `ldstr` de um texto com acento, como `instrucaoCarregarTexto` emite (UTF-16LE).
 function instrucaoTexto(texto: string): string {
@@ -2268,7 +2268,7 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     it('Incremento pós-fixo em elemento de vetor guarda o valor antigo e grava o novo', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var v = [1]', 'v[0]++']);
 
-        expect(resultado).toContain('    ldloc 0\n    stloc 1\n    ldloc 1\n    ldc.i4 0\n    ldc.i4.0\n');
+        expect(resultado).toContain('    ldloc 0\n    stloc 1\n    ldloc 1\n    ldc.i4 0\n    ldstr');
         expect(resultado).toContain(`${CHAMADA_NORMALIZAR_INDICE_COLECAO}\n    stloc 2\n`);
         expect(resultado).toContain(
             '    stloc 2\n    ldloc 1\n    ldloc 2\n    ldloc 1\n    ldloc 2\n' +
@@ -2427,47 +2427,16 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).not.toMatch(/^\s+pop$/m);
     });
 
-    it('Propriedade inteiro sem valor no construtor ganha campo de presença, lido em escreva', async () => {
+    it('Propriedade primitiva sem valor inicial começa com o valor padrão do .NET e é lida direto do campo', async () => {
         const resultado = await new CompiladorDotnet().compilar(['classe P { n: inteiro }', 'var p = P()', 'escreva(p.n)']);
 
-        expect(resultado).toContain(".field public int32 n\n  .field public bool 'n$presente'");
-        expect(resultado).toMatch(/ldloc 0\s+dup\s+ldfld int32 class P::n\s+stloc 1\s+ldfld bool class P::'n\$presente'\s+brtrue/);
-    });
-
-    it.each([
-        [
-            'numero e logico sem acento, que o interpretador inicia com 0 e falso',
-            ['classe P {', '    z: numero', '    b: logico', '}', 'escreva(P().z)'],
-        ],
-        [
-            'propriedades que o construtor inicia antes de qualquer leitura',
-            [
-                'classe A {',
-                '    a: inteiro',
-                '    construtor(a: inteiro) {',
-                '        escreva("A", a)',
-                '        isto.a = a * 2',
-                '    }',
-                '}',
-                'classe B herda A {',
-                '    b: real',
-                '    construtor() {',
-                '        isto.b = 1.5',
-                '        super(3)',
-                '    }',
-                '}',
-                'classe C herda B { }',
-                'escreva(C().a, C().b)',
-            ],
-        ],
-    ])('Propriedade primitiva sem campo de presença: %s', async (_nome, codigo) => {
-        const resultado = await new CompiladorDotnet().compilar(codigo);
-
+        expect(resultado).toContain('.field public int32 n\n');
+        expect(resultado).toContain('    ldloc 0\n    ldfld int32 class P::n\n    call void [mscorlib]System.Console::WriteLine(int32)');
         expect(resultado).not.toContain('$presente');
     });
 
     it.each([
-        ['classe sem construtor', ['classe A { a: inteiro }', 'escreva(A().a)'], ['A::a']],
+        ['classe sem construtor', ['classe A { a: inteiro', 'r: real', 'l: lógico }', 'escreva(A().a, A().r, A().l)']],
         [
             'derivada cujo construtor não chama super',
             [
@@ -2480,7 +2449,6 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 '}',
                 'escreva(B().a)',
             ],
-            ['A::a'],
         ],
         [
             'construtor que lê o objeto antes de dar valor',
@@ -2494,22 +2462,6 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 '}',
                 'escreva(A().a)',
             ],
-            ['A::a'],
-        ],
-        [
-            'valor que cita o objeto',
-            [
-                'classe A {',
-                '    a: inteiro',
-                '    b: inteiro',
-                '    construtor() {',
-                '        isto.a = isto.b',
-                '        isto.b = 1',
-                '    }',
-                '}',
-                'escreva(A().a)',
-            ],
-            ['A::a', 'A::b'],
         ],
         [
             'construtor que pode sair antes',
@@ -2523,24 +2475,17 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
                 '}',
                 'escreva(A(1).a)',
             ],
-            ['A::a'],
         ],
-    ])('Propriedade inteiro ganha campo de presença em %s', async (_nome, codigo, campos) => {
+    ])('Propriedade primitiva sem campo de presença em %s', async (_nome, codigo) => {
         const resultado = await new CompiladorDotnet().compilar(codigo);
 
-        for (const campo of campos) {
-            const [classe, nome] = campo.split('::');
-            expect(resultado).toContain(`ldfld bool class ${classe}::'${nome}$presente'`);
-        }
+        expect(resultado).not.toContain('$presente');
     });
 
     it('Propriedade atribuída como valor sai de um temporário', async () => {
         const resultado = await new CompiladorDotnet().compilar(['classe P { n: inteiro }', 'var p = P()', 'var q = p.n = 4']);
 
-        // `n` não recebe valor no construtor: a escrita também liga o campo de presença.
-        expect(resultado).toMatch(
-            /ldloc 0\s+dup\s+ldc\.i4 4\s+dup\s+stloc 1\s+stfld int32 class P::n\s+ldc\.i4\.1\s+stfld bool class P::'n\$presente'\s+ldloc 1\s+stloc 2/
-        );
+        expect(resultado).toMatch(/ldloc 0\s+ldc\.i4 4\s+dup\s+stloc 1\s+stfld int32 class P::n\s+ldloc 1\s+stloc 2/);
     });
 
     it('Atribuição por índice usada como valor falha na compilação com a linha', async () => {
@@ -2605,7 +2550,6 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
     it.each([
         ['tipo declarado', ['var y: inteiro = 1', 'y = 2.7']],
-        ['tipo deduzido inteiro pelo parser', ['var y = inteiro("1")', 'y = 2.7']],
         ['atribuição composta', ['var y: inteiro = 7', 'y /= 2']],
         ['tipo declarado, já no valor inicial', ['var y: inteiro = 2.7']],
     ])('Variável inteira por %s trunca o numero recebido', async (_caso, codigo) => {
@@ -2614,8 +2558,40 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).not.toContain('float64 V_0');
     });
 
-    it('Parâmetro inteiro não recebe numero', async () => {
-        await expect(new CompiladorDotnet().compilar(['funcao f(a: inteiro) {', '    a = 2.5', '}'])).rejects.toMatchObject({
+    it.each([
+        ['conversão inteiro()', ['var y = inteiro("1")', 'y = 2.7']],
+        ['tamanho de texto', ['var y = "abc".tamanho()', 'y = 2.7']],
+        ['função de retorno inteiro', ['funcao h(): inteiro { retorna 1 }', 'var y = h()', 'y = 2.7']],
+    ])('Variável de tipo deduzido inteiro pelo parser (%s) é alargada para numero, sem truncar', async (_caso, codigo) => {
+        const resultado = await new CompiladorDotnet().compilar(codigo);
+        expect(resultado).toContain('.locals init (float64 V_0)');
+        expect(resultado).not.toMatch(/conv\.ovf\.i4\s+stloc 0/);
+    });
+
+    it('Parâmetro inteiro trunca o numero que recebe no corpo', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['funcao f(a: inteiro) {', '    a = 2.5', '}']);
+
+        expect(resultado).toContain('    ldc.r8 2.5\n    conv.ovf.i4\n    starg 0');
+    });
+
+    it.each([
+        ['função', ['funcao f(a: inteiro) { }', 'f(2.5)'], "call void 'funcao_f'(int32)"],
+        ['método', ['classe A { m(a: inteiro) { } }', 'A().m(2.5)'], 'callvirt instance void class A::m(int32)'],
+        ['construtor', ['classe A { construtor(a: inteiro) { } }', 'A(2.5)'], "call instance void class A::'construtor'(int32)"],
+    ])('Argumento numero para parâmetro inteiro de %s é truncado', async (_caso, codigo, chamada) => {
+        const resultado = await new CompiladorDotnet().compilar(codigo);
+
+        expect(resultado).toContain(`    ldc.r8 2.5\n    conv.ovf.i4\n    ${chamada}`);
+    });
+
+    it('Retorno anotado inteiro trunca o numero devolvido', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['funcao h(x: numero): inteiro { retorna x * 2 }', 'escreva(h(1.3))']);
+
+        expect(resultado).toMatch(/mul\s+conv\.ovf\.i4\s+ret/);
+    });
+
+    it('Parâmetro sem tipo inferido inteiro não recebe numero', async () => {
+        await expect(new CompiladorDotnet().compilar(['funcao f(a) {', '    a = 2.5', '}', 'f(1)'])).rejects.toMatchObject({
             name: 'ErroCompilador',
             linha: 2,
             message: "Não pode atribuir valor do tipo 'numero' à variável 'a' do tipo 'inteiro'.",
@@ -2960,22 +2936,20 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
 
         expect(resultado).toContain('.locals init (string V_0)');
         expect(resultado).toContain(
-            '    ldloc 0\n    dup\n    callvirt instance int32 [mscorlib]System.String::get_Length()\n    ldc.i4 1\n    neg\n    ldc.i4.0\n'
+            '    ldloc 0\n    dup\n    callvirt instance int32 [mscorlib]System.String::get_Length()\n    ldc.i4 1\n    neg\n    ldstr'
         );
         expect(resultado).toContain(
-            "    call int32 'normalizar_indice'(int32, int32, int32, string)\n    ldc.i4.1\n" +
+            "    call int32 'normalizar_indice'(int32, int32, string)\n    ldc.i4.1\n" +
                 '    callvirt instance string [mscorlib]System.String::Substring(int32, int32)'
         );
-        expect(resultado).toContain(
-            ".method assembly static int32 'normalizar_indice'(int32 tamanho, int32 indice, int32 acrescimo, string mensagem)"
-        );
+        expect(resultado).toContain(".method assembly static int32 'normalizar_indice'(int32 tamanho, int32 indice, string mensagem)");
     });
 
     it('Leitura de vetor e de tupla normaliza o índice antes de acessar o elemento', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var v = [1]', 'var t = (1, 2)', 'escreva(v[-1] + t[-1])']);
 
         expect(resultado).toContain(
-            `    ldloc 0\n    dup\n    ldc.i4 1\n    neg\n    ldc.i4.0\n    ${instrucaoTexto('Índice do vetor fora do intervalo.')}\n` +
+            `    ldloc 0\n    dup\n    ldc.i4 1\n    neg\n    ${instrucaoTexto('Índice do vetor fora do intervalo.')}\n` +
                 `${CHAMADA_NORMALIZAR_INDICE_COLECAO}\n` +
                 '    callvirt instance !0 class [mscorlib]System.Collections.Generic.List`1<int32>::get_Item(int32)'
         );
@@ -2984,15 +2958,15 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         );
     });
 
-    it('Escrita em vetor aceita o índice igual ao tamanho e acrescenta o elemento', async () => {
+    it('Escrita em vetor normaliza o índice como a leitura e grava com set_Item, sem acrescentar', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var v = [1]', 'v[1] = 2']);
 
         expect(resultado).toContain(
-            `    ldloc 1\n    ldloc 2\n    ldc.i4.1\n    ${instrucaoTexto('Índice do vetor fora do intervalo.')}\n`
+            `    ldloc 1\n    ldloc 2\n    ${instrucaoTexto('Índice do vetor fora do intervalo.')}\n${CHAMADA_NORMALIZAR_INDICE_COLECAO}\n` +
+                '    stloc 2\n    ldloc 1\n    ldloc 2\n    ldloc 3\n' +
+                '    callvirt instance void class [mscorlib]System.Collections.Generic.List`1<int32>::set_Item(int32, !0)'
         );
-        expect(resultado).toMatch(
-            /stloc 2\n {4}ldloc 2\n {4}ldloc 1\n {4}callvirt instance int32 class \[mscorlib\]System\.Collections\.Generic\.List`1<int32>::get_Count\(\)\n {4}beq (IL_\d{4})\n[\s\S]*set_Item\(int32, !0\)\n {4}br (IL_\d{4})\n {4}\1:\n {4}ldloc 1\n {4}ldloc 3\n {4}callvirt instance void class \[mscorlib\]System\.Collections\.Generic\.List`1<int32>::Add\(!0\)\n {4}\2:/
-        );
+        expect(resultado).not.toContain('List`1<int32>::get_Count()');
     });
 
     it('Programa sem acesso por índice não recebe os métodos de normalização', async () => {
