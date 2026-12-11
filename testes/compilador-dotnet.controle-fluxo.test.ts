@@ -2279,13 +2279,13 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         );
     });
 
-    it('Decremento prefixo em elemento de dicionário lê com TryGetValue e deixa o valor novo', async () => {
+    it('Decremento prefixo em elemento de dicionário lê com TryGetValue, exige a chave e deixa o valor novo', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var d = {"a": 1.5}', 'escreva(--d["a"])']);
 
         expect(resultado).toContain(
             '    ldloca 3\n' +
                 '    callvirt instance bool class [mscorlib]System.Collections.Generic.Dictionary`2<string, float64>::TryGetValue(!0, !1&)\n' +
-                '    pop\n    ldloc 3\n    ldc.r8 1.0\n    sub\n    dup\n    stloc 3\n' +
+                '    ldstr "--"\n    ldc.i4.0\n    call void \'exigir_operando\'(bool, string, bool)\n    ldloc 3\n    ldc.r8 1.0\n    sub\n    dup\n    stloc 3\n' +
                 '    callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<string, float64>::set_Item(!0, !1)\n' +
                 '    ldloc 3'
         );
@@ -2368,7 +2368,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'c.n = c.n \\ 2',
         ]);
 
-        expect(composta).toBe(simples);
+        // Só muda o lexema do operador na mensagem de operando nulo da leitura do dicionário.
+        expect(composta).toBe(simples.replace('ldstr "/"', 'ldstr "/="'));
     });
 
     it.each([
@@ -3335,14 +3336,50 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado.match(/ \bbool V_\d+/g)).toHaveLength(2);
     });
 
-    it('Pós-incremento de variável com presença devolve a presença de antes, e o de variável sem presença não muda', async () => {
+    it('Pós-incremento de variável com presença exige a presença antes da conta, e o de variável sem presença não muda', async () => {
         const resultado = await new CompiladorDotnet().compilar(['var k: inteiro = nulo', 'var m = k++', 'var i = 0', 'var j = i++']);
 
-        expect(resultado).toContain('.locals init (bool V_0, int32 V_1, int32 V_2, bool V_3, int32 V_4, int32 V_5, int32 V_6)');
+        expect(resultado).toContain('.locals init (bool V_0, int32 V_1, int32 V_2, int32 V_3, int32 V_4)');
         expect(resultado).toMatch(
-            /ldloc 0\s+ldloc 1\s+dup\s+ldc\.i4\.1\s+add\s+stloc 1\s+ldc\.i4\.1\s+stloc 0\s+stloc 2\s+stloc 3\s+ldloc 2\s+stloc 4/
+            /ldloc 0\s+ldstr "\+\+"\s+ldc\.i4\.0\s+call void 'exigir_operando'\(bool, string, bool\)\s+ldloc 1\s+dup\s+ldc\.i4\.1\s+add\s+stloc 1\s+stloc 2\s/
         );
-        expect(resultado).toMatch(/ldc\.i4 0\s+stloc 5\s+ldloc 5\s+dup\s+ldc\.i4\.1\s+add\s+stloc 5\s+stloc 6\s+ret/);
+        expect(resultado).toMatch(/ldc\.i4 0\s+stloc 3\s+ldloc 3\s+dup\s+ldc\.i4\.1\s+add\s+stloc 3\s+stloc 4\s+ret/);
+        expect(resultado).toContain(".method assembly static void 'exigir_operando'(bool presente, string operador, bool comparacao)");
+    });
+
+    it('Conta e comparação de ordem com operando que pode ser nulo exigem o operando', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(): inteiro { retorna 1 }',
+            'var n: inteiro = nulo',
+            'var t: texto = nulo',
+            'escreva(n + 1)',
+            'escreva(n * f())',
+            'escreva(t < "a")',
+        ]);
+
+        // Com a direita sem efeitos, o teste vem logo depois da esquerda.
+        expect(resultado).toMatch(
+            /ldloc 0\s+ldstr "\+"\s+ldc\.i4\.0\s+call void 'exigir_operando'\(bool, string, bool\)\s+ldloc 1\s+ldc\.i4 1\s+add/
+        );
+        // Com uma chamada à direita, a presença da esquerda espera num temporário.
+        expect(resultado).toMatch(
+            /ldloc 0\s+stloc 3\s+ldloc 1\s+call int32 'funcao_f'\(\)\s+ldloc 3\s+ldstr "\*"\s+ldc\.i4\.0\s+call void 'exigir_operando'\(bool, string, bool\)\s+mul/
+        );
+        // Texto que pode ser nulo: o teste é a referência.
+        expect(resultado).toMatch(
+            /ldloc 2\s+dup\s+ldnull\s+cgt\.un\s+ldstr "<"\s+ldc\.i4\.1\s+call void 'exigir_operando'\(bool, string, bool\)\s+ldstr "a"/
+        );
+    });
+
+    it('Conta sem operando que possa ser nulo não usa o auxiliar de operando nulo', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var n = 2',
+            'var t = "b"',
+            'escreva(n + 1, n < 3, -n, t.maiusculo() < "a")',
+            'n++',
+        ]);
+
+        expect(resultado).not.toContain('exigir_operando');
     });
 
     it('Igualdade entre primitivos com presença compara valores e presenças', async () => {
@@ -3517,7 +3554,12 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         [['var d = {"a": nulo}'], 1, 'Não foi possível deduzir o tipo de dicionário só com nulo.'],
         [['var n: inteiro = 3', 'n = nulo'], 2, "Variável 'n' é do tipo 'inteiro' e não pode receber um valor do tipo 'nulo'."],
         [['var n = 1', 'var m = n = nulo'], 2, "Nulo como valor do tipo 'inteiro' só é suportado em variáveis nesta fase do compilador."],
-        [['escreva(nulo + 1)'], 1, "Operador '+' requer operandos numéricos, mas recebeu 'nulo' e 'inteiro'."],
+        [['escreva(nulo + 1)'], 1, "Operando nulo em operação aritmética '+'."],
+        [['var n = 2', 'escreva(n * nulo)'], 2, "Operando nulo em operação aritmética '*'."],
+        [['var n = 2', 'n += nulo'], 2, "Operando nulo em operação aritmética '+='."],
+        [['escreva(-nulo)'], 1, "Operando nulo em operação aritmética '-'."],
+        [['var n = 2', 'escreva(n < nulo)'], 2, "Operando nulo em comparação '<'."],
+        [['var t = "a"', 'escreva(nulo >= t)'], 2, "Operando nulo em comparação '>='."],
         [
             ['escreva(1)', 'var x = nulo', 'escreva(x)'],
             2,

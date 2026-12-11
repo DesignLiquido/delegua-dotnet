@@ -33,7 +33,7 @@ import { TEXTO_OU_NULO_CIL } from './escrita';
 import { CompiladorExpressoes } from './expressoes';
 import { NORMALIZAR_INDICE_CIL } from './indice-cil';
 import { TEXTO_DE_NUMERO_CIL } from './numero-cil';
-import { EXIGIR_PRESENCA_CIL } from './inferencia-tipos';
+import { EXIGIR_OPERANDO_CIL, EXIGIR_PRESENCA_CIL } from './inferencia-tipos';
 import { montarAuxiliaresDeIntervalo } from './intervalo-cil';
 import { ORDENAR_CHAVES_CIL } from './ordenacao-chaves-cil';
 import { AUXILIARES_DE_TEXTO_CIL } from './texto-cil';
@@ -346,6 +346,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.usaTextoJson = false;
         this.usaTextoOuNulo = false;
         this.usaExigenciaPresenca = false;
+        this.usaExigenciaOperando = false;
         this.usaNormalizacaoIndice = false;
         this.usaTextoDeNumero = false;
         this.auxiliaresDeTexto = new Set();
@@ -535,6 +536,7 @@ ${metodo.corpo}`
             (this.usaTextoJson ? this.montarMetodoTextoJson() : '') +
             (this.usaTextoOuNulo ? TEXTO_OU_NULO_CIL : '') +
             (this.usaExigenciaPresenca ? EXIGIR_PRESENCA_CIL : '') +
+            (this.usaExigenciaOperando ? EXIGIR_OPERANDO_CIL : '') +
             (this.usaNormalizacaoIndice ? NORMALIZAR_INDICE_CIL : '') +
             (this.usaTextoDeNumero ? TEXTO_DE_NUMERO_CIL : '') +
             [...this.auxiliaresDeTexto].map((nome) => AUXILIARES_DE_TEXTO_CIL[nome]).join('') +

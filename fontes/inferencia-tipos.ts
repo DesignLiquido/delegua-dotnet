@@ -159,6 +159,38 @@ presente:
 }
 `;
 
+// Desde a 1.30, o interpretador recusa em execução um operando nulo numa conta (`n + 1`,
+// `-n`, `n++`, `n += 1`) ou numa comparação de ordem (`n < 1`, `t < "a"`), com esta
+// mensagem e o lexema do operador.
+export function mensagemOperandoNulo(operador: string, comparacao: boolean): string {
+    return `Operando nulo em ${comparacao ? 'comparação' : 'operação aritmética'} '${operador}'.`;
+}
+
+// O mesmo erro em execução: recebe a presença do operando, o lexema do operador e se é uma
+// comparação de ordem. Anexado ao módulo só quando usado (`usaExigenciaOperando`).
+export const EXIGIR_OPERANDO_CIL = `
+.method assembly static void 'exigir_operando'(bool presente, string operador, bool comparacao) cil managed
+{
+    .maxstack 3
+    ldarg 0
+    brtrue presente
+    ldarg 2
+    brtrue de_comparacao
+    ${instrucaoCarregarTexto("Operando nulo em operação aritmética '")}
+    br com_prefixo
+de_comparacao:
+    ${instrucaoCarregarTexto("Operando nulo em comparação '")}
+com_prefixo:
+    ldarg 1
+    ldstr "'."
+    call string [mscorlib]System.String::Concat(string, string, string)
+    newobj instance void [mscorlib]System.Exception::.ctor(string)
+    throw
+presente:
+    ret
+}
+`;
+
 // Funções de conversão da biblioteca global e o tipo que cada uma devolve.
 export const CONVERSOES: Record<string, string> = {
     texto: 'texto',

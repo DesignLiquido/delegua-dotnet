@@ -24,7 +24,7 @@ import { AlargamentoDeVariavel, PresencaDeVariavel } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
 import { REGEX_INTERPOLACAO } from './escrita';
 import { MENSAGEM_INDICE_TUPLA, MENSAGEM_INDICE_VETOR } from './indice-cil';
-import { CONVERSOES, ERRO_TUPLA_IMUTAVEL, METODOS_VETOR, erroNuloPrimitivo } from './inferencia-tipos';
+import { CONVERSOES, ERRO_TUPLA_IMUTAVEL, METODOS_VETOR, erroNuloPrimitivo, mensagemOperandoNulo } from './inferencia-tipos';
 import { FIM_OMITIDO, INICIO_OMITIDO } from './intervalo-cil';
 import { CompiladorMetodosNativos } from './metodos-nativos';
 import {
@@ -167,14 +167,24 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             return;
         }
 
+        const ordem = ['MAIOR', 'MAIOR_IGUAL', 'MENOR', 'MENOR_IGUAL'].includes(tipoComparacao);
+        // O literal `nulo` numa comparação de ordem sempre falha no interpretador.
+        if (ordem && (tipoEsquerdo === 'nulo' || tipoDireito === 'nulo')) {
+            throw new ErroCompilador(mensagemOperandoNulo(expressao.operador.lexema, true), expressao.linha);
+        }
+
         if (tipoEhNumerico(tipoEsquerdo) && tipoEhNumerico(tipoDireito)) {
             const tipoPrevalente = tipoEsquerdo === 'numero' || tipoDireito === 'numero' ? 'numero' : 'inteiro';
 
-            await expressao.esquerda.aceitar(this as any);
-            if (tipoEsquerdo !== tipoPrevalente) this.instrucoes.push('conv.r8');
+            if (ordem) {
+                await this.emitirOperandosExigindoValor(expressao, tipoPrevalente, true);
+            } else {
+                await expressao.esquerda.aceitar(this as any);
+                if (tipoEsquerdo !== tipoPrevalente) this.instrucoes.push('conv.r8');
 
-            await expressao.direita.aceitar(this as any);
-            if (tipoDireito !== tipoPrevalente) this.instrucoes.push('conv.r8');
+                await expressao.direita.aceitar(this as any);
+                if (tipoDireito !== tipoPrevalente) this.instrucoes.push('conv.r8');
+            }
 
             switch (tipoComparacao) {
                 case 'MAIOR':
@@ -218,13 +228,8 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
         // Ordem entre textos: o interpretador compara como o JavaScript, unidade UTF-16 a
         // unidade UTF-16, que é o que `String.CompareOrdinal` faz.
-        if (
-            ['MAIOR', 'MAIOR_IGUAL', 'MENOR', 'MENOR_IGUAL'].includes(tipoComparacao) &&
-            tipoEhTexto(tipoEsquerdo) &&
-            tipoEhTexto(tipoDireito)
-        ) {
-            await expressao.esquerda.aceitar(this as any);
-            await expressao.direita.aceitar(this as any);
+        if (ordem && tipoEhTexto(tipoEsquerdo) && tipoEhTexto(tipoDireito)) {
+            await this.emitirOperandosExigindoValor(expressao, undefined, true);
             this.instrucoes.push('call int32 [mscorlib]System.String::CompareOrdinal(string, string)', 'ldc.i4.0');
             switch (tipoComparacao) {
                 case 'MAIOR':
@@ -300,6 +305,71 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         if (diferente) {
             this.instrucoes.push('ldc.i4.0', 'ceq');
         }
+    }
+
+    /**
+     * Emite os dois operandos de uma conta ou de uma comparação de ordem, convertidos para
+     * `tipoComum` quando dado. Desde a 1.30, o interpretador avalia os dois e lança
+     * `Operando nulo em operação aritmética '+'.` (ou `em comparação '<'.`) se algum for
+     * nulo. Só os que podem ser nulos pagam o teste: a leitura opcional primitiva (variável
+     * com presença ou chave de dicionário, pela presença) e o texto que `podeSerNulo` (pela
+     * referência). A presença da esquerda vai para um temporário quando a direita pode ter
+     * efeitos, para o erro sair depois de avaliá-la, como no interpretador.
+     */
+    private async emitirOperandosExigindoValor(expressao: Binario, tipoComum: string | undefined, comparacao: boolean): Promise<void> {
+        let presencaEsquerda: VariavelLocal | undefined;
+        for (const [lado, ehDireita] of [
+            [expressao.esquerda, false],
+            [expressao.direita, true],
+        ] as [any, boolean][]) {
+            const tipo = this.resolverTipoConstruto(lado);
+            let valor: VariavelLocal | undefined;
+            let verificar = false;
+            if (tipoGuardaNuloEmPresenca(tipo) && this.ehLeituraOpcional(lado)) {
+                // A presença fica na pilha, e o valor, no local devolvido.
+                valor = await this.emitirLeituraOpcional(lado);
+                verificar = true;
+            } else {
+                await lado.aceitar(this as any);
+                if (!tipoGuardaNuloEmPresenca(tipo) && this.podeSerNulo(lado)) {
+                    this.instrucoes.push('dup', 'ldnull', 'cgt.un');
+                    verificar = true;
+                }
+            }
+
+            if (verificar && !ehDireita && !this.semEfeitos(expressao.direita)) {
+                presencaEsquerda = this.reservarLocalTemporario('logico');
+                this.emitirArmazenamentoVariavel(presencaEsquerda);
+            } else if (verificar || presencaEsquerda) {
+                if (presencaEsquerda) {
+                    this.emitirCarregamentoVariavel(presencaEsquerda);
+                    if (verificar) this.instrucoes.push('and');
+                }
+                this.emitirExigenciaOperando(expressao.operador.lexema, comparacao);
+            }
+
+            if (valor) this.emitirCarregamentoVariavel(valor);
+            if (tipoComum && tipo !== tipoComum) this.instrucoes.push('conv.r8');
+        }
+    }
+
+    // Construto cuja avaliação não tem efeitos nem pode lançar: literal ou variável.
+    private semEfeitos(construto: any): boolean {
+        while (construto instanceof Agrupamento) {
+            construto = (construto as any).expressao;
+        }
+
+        return construto instanceof Literal || construto instanceof Variavel;
+    }
+
+    // Consome a presença do topo da pilha e lança o erro do operando nulo se estiver desligada.
+    private emitirExigenciaOperando(operador: string, comparacao: boolean): void {
+        this.usaExigenciaOperando = true;
+        this.instrucoes.push(
+            instrucaoCarregarTexto(operador),
+            comparacao ? 'ldc.i4.1' : 'ldc.i4.0',
+            "call void 'exigir_operando'(bool, string, bool)"
+        );
     }
 
     async visitarExpressaoSeTernario(expressao: SeTernario): Promise<string> {
@@ -602,6 +672,11 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             return 'texto';
         }
 
+        // O literal `nulo` numa conta sempre falha no interpretador.
+        if (tipoEsquerdo === 'nulo' || tipoDireito === 'nulo') {
+            throw new ErroCompilador(mensagemOperandoNulo(expressao.operador.lexema, false), expressao.linha);
+        }
+
         if (!tipoEhNumerico(tipoEsquerdo) || !tipoEhNumerico(tipoDireito)) {
             throw new ErroCompilador(
                 `Operador '${expressao.operador.lexema}' requer operandos numéricos, mas recebeu '${tipoEsquerdo}' e '${tipoDireito}'.`,
@@ -610,13 +685,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         }
 
         const tipoPrevalente = this.resolverTipoAritmetico(expressao.operador.tipo, tipoEsquerdo, tipoDireito);
-
-        await expressao.esquerda.aceitar(this as any);
-        if (tipoEsquerdo !== tipoPrevalente) this.instrucoes.push('conv.r8');
-
-        await expressao.direita.aceitar(this as any);
-        if (tipoDireito !== tipoPrevalente) this.instrucoes.push('conv.r8');
-
+        await this.emitirOperandosExigindoValor(expressao, tipoPrevalente, false);
         this.emitirInstrucaoAritmetica(expressao.operador, tipoPrevalente, expressao.linha);
         return tipoPrevalente;
     }
@@ -740,19 +809,23 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
         switch (expressao.operador.tipo) {
             case 'ADICAO':
-                if (!tipoEhNumerico(tipoOperando)) {
-                    throw new ErroCompilador(`Operador '${expressao.operador.lexema}' requer operando numérico.`);
-                }
-
-                await expressao.operando.aceitar(this as any);
-                return tipoOperando;
             case 'SUBTRACAO':
+                if (tipoOperando === 'nulo') {
+                    throw new ErroCompilador(mensagemOperandoNulo(expressao.operador.lexema, false));
+                }
                 if (!tipoEhNumerico(tipoOperando)) {
                     throw new ErroCompilador(`Operador '${expressao.operador.lexema}' requer operando numérico.`);
                 }
 
-                await expressao.operando.aceitar(this as any);
-                this.instrucoes.push('neg');
+                // Operando nulo é erro no interpretador desde a 1.30, como nas contas binárias.
+                if (this.ehLeituraOpcional(expressao.operando)) {
+                    const valor = await this.emitirLeituraOpcional(expressao.operando);
+                    this.emitirExigenciaOperando(expressao.operador.lexema, false);
+                    this.emitirCarregamentoVariavel(valor);
+                } else {
+                    await expressao.operando.aceitar(this as any);
+                }
+                if (expressao.operador.tipo === 'SUBTRACAO') this.instrucoes.push('neg');
                 return tipoOperando;
             case 'NEGACAO':
             case 'NAO':
@@ -794,24 +867,24 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         }
 
         const posFixo = (expressao as any).incidenciaOperador === 'DEPOIS';
+        // Variável nula: erro do interpretador desde a 1.30.
+        if (local.presenca) {
+            this.emitirCarregamentoVariavel(local.presenca);
+            this.emitirExigenciaOperando(lexema, false);
+        }
         this.emitirCarregamentoVariavel(local);
         if (posFixo) this.instrucoes.push('dup');
         this.instrucoes.push(tipoOperando === 'numero' ? 'ldc.r8 1.0' : 'ldc.i4.1');
         this.instrucoes.push(expressao.operador.tipo === 'INCREMENTAR' ? 'add' : 'sub');
         if (!posFixo) this.instrucoes.push('dup');
         this.emitirArmazenamentoVariavel(local);
-        if (local.presenca) {
-            this.instrucoes.push('ldc.i4.1');
-            this.emitirArmazenamentoVariavel(local.presenca);
-        }
-
         return tipoOperando;
     }
 
     /**
      * `v[i]++`, `--d[c]` etc. A coleção e o índice (ou a chave, já convertida para texto)
      * são avaliados uma vez só e guardados em temporários; o interpretador os avalia duas
-     * vezes (ver `desdobrarAtribuicao`). Chave ausente de dicionário conta como zero.
+     * vezes (ver `desdobrarAtribuicao`). Chave ausente de dicionário é erro, como no interpretador.
      */
     private async emitirIncrementoPorIndice(expressao: Unario, alvo: AcessoIndiceVariavel, tipoElemento: string): Promise<string> {
         const lexema = expressao.operador.lexema;
@@ -852,11 +925,12 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             this.emitirCarregamentoVariavel(indice);
             this.instrucoes.push(`callvirt instance !0 ${tipoCil}::get_Item(int32)`);
         } else {
-            // `TryGetValue` deixa o valor padrão (zero) no temporário quando a chave falta.
+            // Chave ausente: erro do interpretador desde a 1.30.
             this.emitirCarregamentoVariavel(colecao);
             this.emitirCarregamentoVariavel(indice);
             this.instrucoes.push(`ldloca ${resultado.indice}`);
-            this.instrucoes.push(`callvirt instance bool ${tipoCil}::TryGetValue(!0, !1&)`, 'pop');
+            this.instrucoes.push(`callvirt instance bool ${tipoCil}::TryGetValue(!0, !1&)`);
+            this.emitirExigenciaOperando(lexema, false);
             this.emitirCarregamentoVariavel(resultado);
         }
 
@@ -900,8 +974,8 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                 `Variável '${expressao.alvo.simbolo.lexema}' é do tipo '${local.tipoDelegua}' e não pode receber um valor do tipo 'nulo'.`
             );
         }
-        // `n = nulo` numa variável primitiva: valor padrão (zero nas contas, como no
-        // interpretador) e presença desligada.
+        // `n = nulo` numa variável primitiva: valor padrão e presença desligada (contas e
+        // comparações de ordem com ela lançam o erro do interpretador).
         if (tipoValor === 'nulo' && tipoGuardaNuloEmPresenca(local.tipoDelegua)) {
             if (!local.presenca || deixarValor) {
                 throw erroNuloPrimitivo(local.tipoDelegua);

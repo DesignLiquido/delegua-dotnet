@@ -134,6 +134,8 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     protected usaTextoJson: boolean;
     protected usaTextoOuNulo: boolean;
     protected usaExigenciaPresenca: boolean;
+    // Operando nulo em conta ou comparação de ordem, pelo auxiliar `'exigir_operando'`.
+    protected usaExigenciaOperando: boolean;
     protected usaNormalizacaoIndice: boolean;
     // Conversão de `numero` para texto, pelo auxiliar `'texto_de_numero'`.
     protected usaTextoDeNumero: boolean;
