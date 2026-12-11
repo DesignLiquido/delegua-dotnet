@@ -9,7 +9,6 @@ import {
     TIPO_LISTA_CIL,
     instrucaoCarregarTexto,
     obterTipoElementoVetor,
-    tipoEhDicionario,
     tipoEhNumerico,
     tipoEhPrimitivoSuportado,
 } from './tipos';
@@ -144,11 +143,10 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 break;
             }
             case 'contem':
-            case 'iniciaCom':
             case 'terminaCom': {
                 exigirUmArgumentoDeTexto();
 
-                const metodoCil = { contem: 'Contains', iniciaCom: 'StartsWith', terminaCom: 'EndsWith' }[metodoTexto.canonico];
+                const metodoCil = { contem: 'Contains', terminaCom: 'EndsWith' }[metodoTexto.canonico];
                 await objeto.aceitar(this as any);
                 await this.emitirConstrutoParaTipoEsperado(argumentos[0], 'texto');
                 this.instrucoes.push(`callvirt instance bool [mscorlib]System.String::${metodoCil}(string)`);
@@ -207,7 +205,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 this.auxiliaresDeTexto.add('substituir_primeira');
                 this.instrucoes.push("call string 'substituir_primeira'(string, string, string)");
                 break;
-            case 'divida':
+            case 'dividir':
                 if (argumentos.length < 1 || argumentos.length > 2) {
                     throw new ErroCompilador(`Método '${nome}' espera 1 ou 2 argumentos.`);
                 }
@@ -260,8 +258,7 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
             this.emitirCarregamentoTamanhoColecao(tipoObjeto);
         } else if (nome === 'chaves') {
             this.emitirConstrucaoListaDeChavesDicionario(tipoObjeto);
-        } else if (tipoEhDicionario(tipoObjeto)) {
-            // `valores` de um vetor é o próprio vetor.
+        } else {
             this.emitirConstrucaoListaDeValoresDicionario(tipoObjeto);
         }
     }

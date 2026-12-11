@@ -293,24 +293,21 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({ name: 'ErroCompilador', linha, message });
     });
 
-    it('Variável declarada no padrão de escolha falha na compilação com a linha', async () => {
-        // O parser entrega a `var` do `padrão` dentro de uma lista; antes, `TypeError`.
-        await expect(
-            new CompiladorDotnet().compilar([
-                'escolha (2) {',
-                '    caso 1:',
-                '        escreva("a")',
-                '    padrao:',
-                '        var z = 3',
-                '        escreva(z)',
-                '}',
-            ])
-        ).rejects.toMatchObject({
-            name: 'ErroCompilador',
-            linha: 5,
-            message:
-                "Declaração de variável no bloco 'padrão' de 'escolha' não é suportada: o parser de Delégua a entrega num formato que nem o interpretador executa.",
-        });
+    it('Variável declarada no padrão de escolha compila num local do escopo do padrão', async () => {
+        // Até o Delégua 1.29.1, o parser entregava a `var` do `padrão` dentro de uma lista.
+        const resultado = await new CompiladorDotnet().compilar([
+            'escolha (2) {',
+            '    caso 1:',
+            '        escreva("a")',
+            '    padrao:',
+            '        var z = 3',
+            '        escreva(z)',
+            '}',
+            'var z = "fora"',
+        ]);
+
+        expect(resultado).toContain('.locals init (int32 V_0, int32 V_1, string V_2)');
+        expect(resultado).toMatch(/ldc\.i4 3\s+stloc 1\s+ldloc 1\s+call void \[mscorlib\]System\.Console::WriteLine\(int32\)/);
     });
 
     it('Retorna sem valor em função não-vazia falha na compilação', async () => {
@@ -514,11 +511,18 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toContain('dup');
     });
 
-    it('Valores de vetor retornam a própria coleção', async () => {
-        const compilador = new CompiladorDotnet();
-        const resultado = await compilador.compilar(['var v = [1, 2]', 'escreva(v.valores().tamanho())']);
-
-        expect(resultado).toContain('List`1<int32>::get_Count()');
+    it.each([
+        ['var v = [1, 2]', 'escreva(v.valores().tamanho())', "Primitiva 'valores' não existe."],
+        ['funcao g(): inteiro[] { retorna [1] }', 'escreva(g().valores())', "Método 'valores' não implementado para 'inteiro[]'."],
+        ['classe P { v: inteiro[] }', 'var w = P().v.valores()', "Método 'valores' não implementado para 'inteiro[]'."],
+        ['funcao g(): inteiro[] { retorna [1] }', 'escreva(g().valores)', "Acesso 'valores' não implementado para 'inteiro[]'."],
+    ])('Valores de vetor, que o interpretador não tem, falha na compilação: %s e %s', async (declaracao, acesso, message) => {
+        // O parser recusa quando sabe que o objeto é vetor; o compilador, nos demais casos.
+        await expect(new CompiladorDotnet().compilar([declaracao, acesso])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message,
+        });
     });
 
     it('Dicionário literal compila para Dictionary com leitura por chave', async () => {
@@ -856,9 +860,9 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).not.toContain('String::Replace(string, string)');
     });
 
-    it('Texto divida usa o auxiliar dividir_texto e retorna vetor de texto', async () => {
+    it('Texto dividir usa o auxiliar dividir_texto e retorna vetor de texto', async () => {
         const compilador = new CompiladorDotnet();
-        const resultado = await compilador.compilar(['var t = "a,b,c"', 'escreva(t.divida(",")[1])', 'var v = t.dividir("--")']);
+        const resultado = await compilador.compilar(['var t = "a,b,c"', 'escreva(t.dividir(",")[1])', 'var v = t.dividir("--")']);
         const lista = 'class [mscorlib]System.Collections.Generic.List`1<string>';
 
         expect(resultado).toContain(`ldstr ","\n    ldc.i4.0\n    call ${lista} 'dividir_texto'(string, string, int32)`);
@@ -912,19 +916,34 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado.match(/WriteLine\(int32\)/g)?.length).toBeGreaterThanOrEqual(2);
     });
 
-    it('Texto contem/iniciaCom/terminaCom compilam para bool', async () => {
+    it('Texto contem/contém/terminaCom compilam para bool', async () => {
         const compilador = new CompiladorDotnet();
         const resultado = await compilador.compilar([
             'var t = "Delegua"',
             'escreva(t.contem("leg"))',
-            'escreva(t.iniciaCom("De"))',
+            'escreva(t.contém("De"))',
             'escreva(t.terminaCom("gua"))',
         ]);
 
-        expect(resultado).toContain('callvirt instance bool [mscorlib]System.String::Contains(string)');
-        expect(resultado).toContain('callvirt instance bool [mscorlib]System.String::StartsWith(string)');
+        expect(resultado.match(/callvirt instance bool \[mscorlib\]System\.String::Contains\(string\)/g)).toHaveLength(2);
         expect(resultado).toContain('callvirt instance bool [mscorlib]System.String::EndsWith(string)');
         expect(resultado.match(/ldstr "verdadeiro"/g)?.length).toBeGreaterThanOrEqual(3);
+    });
+
+    it.each([
+        ['t.divida(",")', "Primitiva 'divida' não existe."],
+        ['t.iniciaCom("De")', "Primitiva 'iniciaCom' não existe."],
+        ['p.t.iniciaCom("De")', "Primitiva 'iniciaCom' não existe."],
+        ['h().divida(",")', "Método 'divida' não implementado para 'texto'."],
+        ['h().iniciaCom("De")', "Método 'iniciaCom' não implementado para 'texto'."],
+    ])('Texto %s, que o interpretador não tem, falha na compilação com a linha', async (chamada, message) => {
+        // O parser recusa quando sabe que o objeto é texto; o compilador, nos demais casos.
+        const inicio = ['var t = "Delegua"', 'funcao h(): texto { retorna "a" }', 'classe P { t: texto }', 'var p = P()'];
+        await expect(new CompiladorDotnet().compilar([...inicio, `escreva(${chamada})`])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 5,
+            message,
+        });
     });
 
     it('Texto inclui compila como alias de Contains', async () => {
@@ -1139,21 +1158,33 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     });
 
     it.each([
-        ['s.tamanho()', "Método 'tamanho' não implementado para 'inteiro'."],
+        // Desde o Delégua 1.30, o parser recusa a primitiva inexistente quando conhece o
+        // tipo do objeto; a chamada de função esconde o tipo e exercita a mensagem do compilador.
+        ['s.tamanho()', "Primitiva 'tamanho' não existe."],
         ['f().tamanho()', "Método 'tamanho' não implementado para 'inteiro'."],
-        ['s.chaves()', "Método 'chaves' não implementado para 'inteiro'."],
-        ['v.chaves()', "Método 'chaves' não implementado para 'inteiro[]'."],
+        ['s.chaves()', "Primitiva 'chaves' não existe."],
+        ['v.chaves()', "Primitiva 'chaves' não existe."],
         ['f().chaves()', "Método 'chaves' não implementado para 'inteiro'."],
-        ['x.valores()', "Método 'valores' não implementado para 'texto'."],
+        ['g().chaves()', "Método 'chaves' não implementado para 'inteiro[]'."],
+        ['x.valores()', "Primitiva 'valores' não existe."],
         ['f().valores()', "Método 'valores' não implementado para 'inteiro'."],
-        ['s.tamanho(1)', "Método 'tamanho' não implementado para 'inteiro'."],
+        ['h().valores()', "Método 'valores' não implementado para 'texto'."],
+        ['s.tamanho(1)', "Primitiva 'tamanho' não existe."],
+        ['f().tamanho(1)', "Método 'tamanho' não implementado para 'inteiro'."],
         ['v.tamanho(1)', "Método 'tamanho' não aceita argumentos nesta fase do compilador."],
         ['s.tamanho', "Acesso 'tamanho' não implementado para 'inteiro'."],
         ['s.chaves', "Acesso 'chaves' não implementado para 'inteiro'."],
         ['x.valores', "Acesso 'valores' não implementado para 'texto'."],
     ])('%s dá o mesmo erro em declaração, em var e em escreva', async (acesso, message) => {
-        const inicio = ['var s = 1', 'var v = [1]', 'var x = "ab"', 'funcao f(): inteiro { retorna 1 }'];
-        const erro = { name: 'ErroCompilador', linha: 5, message };
+        const inicio = [
+            'var s = 1',
+            'var v = [1]',
+            'var x = "ab"',
+            'funcao f(): inteiro { retorna 1 }',
+            'funcao g(): inteiro[] { retorna [1] }',
+            'funcao h(): texto { retorna "a" }',
+        ];
+        const erro = { name: 'ErroCompilador', linha: 7, message };
 
         await expect(new CompiladorDotnet().compilar([...inicio, acesso])).rejects.toMatchObject(erro);
         await expect(new CompiladorDotnet().compilar([...inicio, `var r = ${acesso}`])).rejects.toMatchObject(erro);
@@ -2234,13 +2265,22 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     });
 
     it.each([
-        ['elemento de tupla', ['var t = (1, 2)', 't[0]++']],
-        ['propriedade', ['classe P { n: inteiro }', 'var p = P()', '++p.n']],
-    ])('Incremento em %s falha na compilação com a linha', async (_nome, codigo) => {
+        // Desde o Delégua 1.30, o parser recusa o incremento em elemento de tupla.
+        [
+            'elemento de tupla',
+            ['var t = (1, 2)', 't[0]++'],
+            'Não é possível modificar uma tupla. As tuplas são estruturas de dados imutáveis.',
+        ],
+        [
+            'propriedade',
+            ['classe P { n: inteiro }', 'var p = P()', '++p.n'],
+            "Operador '++' suportado apenas em variáveis e elementos de vetor ou dicionário.",
+        ],
+    ])('Incremento em %s falha na compilação com a linha', async (_nome, codigo, message) => {
         await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
             name: 'ErroCompilador',
             linha: codigo.length,
-            message: "Operador '++' suportado apenas em variáveis e elementos de vetor ou dicionário.",
+            message,
         });
     });
 

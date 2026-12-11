@@ -29,7 +29,7 @@
     "registry": "https://registry.npmjs.org"
   },
   "dependencies": {
-    "@designliquido/delegua": "^1.29.1",
+    "@designliquido/delegua": "^1.30.0",
     "commander": "^12.1.0"
   },
   "devDependencies": {

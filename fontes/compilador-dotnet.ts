@@ -1441,15 +1441,6 @@ ${metodo.corpo}`
         }
 
         if (declaracao.caminhoPadrao?.declaracoes) {
-            // O parser de Delégua 1.29.1 entrega `var` e `const` do `padrão` como uma lista
-            // dentro da lista de declarações, que o interpretador também não executa.
-            const lista: any = declaracao.caminhoPadrao.declaracoes.find((item: any) => Array.isArray(item));
-            if (lista) {
-                throw new ErroCompilador(
-                    "Declaração de variável no bloco 'padrão' de 'escolha' não é suportada: o parser de Delégua a entrega num formato que nem o interpretador executa.",
-                    lista[0]?.linha
-                );
-            }
             await this.emitirDeclaracoesEmNovoEscopo(declaracao.caminhoPadrao.declaracoes);
         }
 

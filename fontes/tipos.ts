@@ -230,10 +230,6 @@ export function mapearTipoColecaoChaves(tipoColecao: string): string {
 }
 
 export function mapearTipoColecaoValores(tipoColecao: string): string {
-    if (tipoEhVetor(tipoColecao)) {
-        return tipoColecao;
-    }
-
     if (tipoEhDicionario(tipoColecao)) {
         return `${obterTiposDicionario(tipoColecao).valor}[]`;
     }

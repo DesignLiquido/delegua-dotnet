@@ -89,7 +89,8 @@ export interface MetodoTexto {
 
 // Métodos nativos de texto compilados por `emitirMetodoNativo`, venha a chamada como
 // `AcessoMetodo` ou como `AcessoMetodoOuPropriedade`: cada grafia aceita (com e sem
-// acento, `dividir`) dá o nome canônico e o tipo devolvido.
+// acento, e os sinônimos `contem` e `contém` de `inclui`) dá o nome canônico e o tipo
+// devolvido. Só entram as primitivas de texto do interpretador.
 export const METODOS_TEXTO = new Map<string, MetodoTexto>(
     (
         [
@@ -107,16 +108,15 @@ export const METODOS_TEXTO = new Map<string, MetodoTexto>(
             ['minúsculo', 'minusculo', 'texto'],
             ['substituir', 'substituir', 'texto'],
             ['contem', 'contem', 'logico'],
+            ['contém', 'contem', 'logico'],
             ['inclui', 'contem', 'logico'],
-            ['iniciaCom', 'iniciaCom', 'logico'],
             ['terminaCom', 'terminaCom', 'logico'],
             ['tudoMaiusculo', 'tudoMaiusculo', 'logico'],
             ['tudoMaiúsculo', 'tudoMaiusculo', 'logico'],
             ['tudoMinusculo', 'tudoMinusculo', 'logico'],
             ['tudoMinúsculo', 'tudoMinusculo', 'logico'],
             ['encontrar', 'encontrar', 'inteiro'],
-            ['divida', 'divida', 'texto[]'],
-            ['dividir', 'divida', 'texto[]'],
+            ['dividir', 'dividir', 'texto[]'],
             ['particao', 'particao', 'texto()'],
             ['partição', 'particao', 'texto()'],
         ] as [string, string, string][]
@@ -905,7 +905,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
      * A regra única de `tamanho`, `chaves` e `valores`, com e sem parênteses: o tipo
      * devolvido, ou `undefined` quando o compilador não os implementa para `tipoObjeto`.
      * `tamanho` vale em textos, vetores, tuplas e dicionários; `chaves`, em dicionários;
-     * `valores`, em vetores (o próprio vetor) e dicionários.
+     * `valores`, em dicionários.
      */
     private tipoMembroNativoDeColecao(nome: string, tipoObjeto: string): string | undefined {
         switch (nome) {
@@ -916,7 +916,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             case 'chaves':
                 return tipoEhDicionario(tipoObjeto) ? mapearTipoColecaoChaves(tipoObjeto) : undefined;
             case 'valores':
-                return tipoEhVetor(tipoObjeto) || tipoEhDicionario(tipoObjeto) ? mapearTipoColecaoValores(tipoObjeto) : undefined;
+                return tipoEhDicionario(tipoObjeto) ? mapearTipoColecaoValores(tipoObjeto) : undefined;
             default:
                 return undefined;
         }

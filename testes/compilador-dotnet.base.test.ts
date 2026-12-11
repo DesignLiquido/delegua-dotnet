@@ -25,21 +25,19 @@ describe('CompiladorDotnet - Base', () => {
         await expect(resultado).rejects.toMatchObject({ linha: 2, message: mensagem });
     });
 
+    // Uma chave de dicionário que cita variável não declarada faz a pilha de escopos do
+    // parser lançar um `Error` comum, sem linha, guardado em `erros`.
     it.each([
-        ['no topo', ['var d = {"a": [1]}', 'escreva(1)', 'd["a"][0] += 1'], 3],
-        ['em elemento de tupla', ['var t = (1, 2)', 't[0] += 5'], 2],
-        ['dentro de bloco', ['se (1 > 0) {', '    var d = {"a": [1]}', '    d["a"][0] += 1', '}'], 3],
-        [
-            'dentro de método de classe',
-            ['classe A {', '    m() {', '        var d = {"a": [1]}', '        d["a"][0] += 1', '    }', '}'],
-            4,
-        ],
+        ['no topo', ['escreva(1)', 'var d = {k: 1}'], 2],
+        ['em dicionário de várias linhas', ['var d = {', '    "a": 1,', '    k: 2', '}'], 3],
+        ['dentro de bloco', ['se (1 > 0) {', '    var d = {k: 1}', '}'], 2],
+        ['dentro de método de classe', ['classe A {', '    m() {', '        var d = {k: 1}', '    }', '}'], 3],
     ])('Reporta com a linha o erro comum que o parser lança durante a análise, %s', async (_caso, codigo, linha) => {
         const compilador = new CompiladorDotnet();
         await expect(compilador.compilar(codigo as string[])).rejects.toMatchObject({
             name: 'ErroCompilador',
             linha,
-            message: '`indice` só pode ser informado quando o alvo for uma variável de vetor ou dicionário.',
+            message: "Variável não definida: 'k'.",
         });
     });
 
