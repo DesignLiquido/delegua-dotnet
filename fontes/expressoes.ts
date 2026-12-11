@@ -3,6 +3,7 @@ import {
     AcessoMetodoOuPropriedade,
     AcessoIndiceVariavel,
     AcessoIntervaloVariavel,
+    AtribuicaoMultipla,
     AtribuicaoPorIndice,
     Agrupamento,
     Atribuir,
@@ -10,6 +11,7 @@ import {
     Chamada,
     DefinirValor,
     Dicionario,
+    Isto,
     Literal,
     Logico,
     SeTernario,
@@ -24,7 +26,14 @@ import { AlargamentoDeVariavel, PresencaDeVariavel } from './compilador-base';
 import { ErroCompilador } from './erros/erro-compilador';
 import { REGEX_INTERPOLACAO } from './escrita';
 import { MENSAGEM_INDICE_TUPLA, MENSAGEM_INDICE_VETOR } from './indice-cil';
-import { CONVERSOES, ERRO_TUPLA_IMUTAVEL, METODOS_VETOR, erroNuloPrimitivo, mensagemOperandoNulo } from './inferencia-tipos';
+import {
+    CONVERSOES,
+    ERRO_ATRIBUICAO_POR_INDICE_SEM_COLECAO,
+    ERRO_TUPLA_IMUTAVEL,
+    METODOS_VETOR,
+    erroNuloPrimitivo,
+    mensagemOperandoNulo,
+} from './inferencia-tipos';
 import { FIM_OMITIDO, INICIO_OMITIDO } from './intervalo-cil';
 import { CompiladorMetodosNativos } from './metodos-nativos';
 import {
@@ -61,7 +70,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
      * `emitirConstrutoComoDeclaracao`, que as emite sem valor.
      */
     private construtoDeixaValorNaPilha(construto: any): boolean {
-        if (construto instanceof AtribuicaoPorIndice) {
+        if (construto instanceof AtribuicaoMultipla) {
             return false;
         }
 
@@ -843,10 +852,10 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
     }
 
     /**
-     * `x++`, `x--`, `++x` e `--x`. Atualiza a variável ou o elemento de vetor ou dicionário
-     * e deixa na pilha o valor de antes (forma pós-fixa) ou o de depois (prefixa); numa
-     * declaração de expressão esse valor é descartado com `pop`. Propriedades e elementos
-     * de tupla são recusados: o interpretador devolve o valor sem alterá-los.
+     * `x++`, `x--`, `++x` e `--x`. Atualiza a variável, a propriedade ou o elemento de vetor
+     * ou dicionário e deixa na pilha o valor de antes (forma pós-fixa) ou o de depois
+     * (prefixa); numa declaração de expressão esse valor é descartado com `pop`. Elementos
+     * de tupla são recusados, como no interpretador.
      */
     private async emitirIncremento(expressao: Unario, tipoOperando: string): Promise<string> {
         const lexema = expressao.operador.lexema;
@@ -854,8 +863,14 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             return this.emitirIncrementoPorIndice(expressao, expressao.operando, tipoOperando);
         }
 
+        if (expressao.operando instanceof AcessoMetodoOuPropriedade) {
+            return this.emitirIncrementoPropriedade(expressao, expressao.operando, tipoOperando);
+        }
+
         if (!(expressao.operando instanceof Variavel)) {
-            throw new ErroCompilador(`Operador '${lexema}' suportado apenas em variáveis e elementos de vetor ou dicionário.`);
+            throw new ErroCompilador(
+                `Operador '${lexema}' suportado apenas em variáveis, propriedades e elementos de vetor ou dicionário.`
+            );
         }
 
         const nome = expressao.operando.simbolo.lexema;
@@ -882,9 +897,56 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
     }
 
     /**
+     * `p.n++`, `--isto.n` etc. em propriedade numérica de objeto de classe. O objeto é
+     * avaliado uma vez só (`dup`), e o valor devolvido sai de um temporário, porque o `stfld`
+     * consome o objeto e o valor novo.
+     */
+    private async emitirIncrementoPropriedade(
+        expressao: Unario,
+        alvo: AcessoMetodoOuPropriedade,
+        tipoPropriedade: string
+    ): Promise<string> {
+        const lexema = expressao.operador.lexema;
+        const classe = this.classes.get(this.resolverTipoConstruto(alvo.objeto));
+        if (!classe) {
+            throw new ErroCompilador(
+                `Operador '${lexema}' suportado apenas em variáveis, propriedades e elementos de vetor ou dicionário.`
+            );
+        }
+        const nome = alvo.simbolo.lexema;
+        const localizacao = this.localizarCampoClasse(classe.nome, nome);
+        if (!localizacao) {
+            throw new ErroCompilador(`Propriedade '${nome}' não definida na classe '${classe.nome}'.`);
+        }
+        if (!tipoEhNumerico(tipoPropriedade)) {
+            throw new ErroCompilador(`Operador '${lexema}' requer propriedade numérica, mas '${nome}' é '${tipoPropriedade}'.`);
+        }
+
+        const campo = `${localizacao.campo.tipoCil} class ${localizacao.classeDona.nome}::${localizacao.campo.nome}`;
+        const resultado = this.reservarLocalTemporario(tipoPropriedade);
+        const posFixo = (expressao as any).incidenciaOperador === 'DEPOIS';
+        await alvo.objeto.aceitar(this as any);
+        this.instrucoes.push('dup', `ldfld ${campo}`);
+        if (posFixo) {
+            this.instrucoes.push('dup');
+            this.emitirArmazenamentoVariavel(resultado);
+        }
+        this.instrucoes.push(tipoPropriedade === 'numero' ? 'ldc.r8 1.0' : 'ldc.i4.1');
+        this.instrucoes.push(expressao.operador.tipo === 'INCREMENTAR' ? 'add' : 'sub');
+        if (!posFixo) {
+            this.instrucoes.push('dup');
+            this.emitirArmazenamentoVariavel(resultado);
+        }
+        this.instrucoes.push(`stfld ${campo}`);
+        this.emitirCarregamentoVariavel(resultado);
+        return tipoPropriedade;
+    }
+
+    /**
      * `v[i]++`, `--d[c]` etc. A coleção e o índice (ou a chave, já convertida para texto)
-     * são avaliados uma vez só e guardados em temporários; o interpretador os avalia duas
-     * vezes (ver `desdobrarAtribuicao`). Chave ausente de dicionário é erro, como no interpretador.
+     * são avaliados uma vez só e guardados em temporários, como no interpretador. A coleção
+     * pode ser ela mesma um elemento ou uma propriedade (`m[0][1]++`, `p.v[0]++`). Chave
+     * ausente de dicionário é erro, como no interpretador.
      */
     private async emitirIncrementoPorIndice(expressao: Unario, alvo: AcessoIndiceVariavel, tipoElemento: string): Promise<string> {
         const lexema = expressao.operador.lexema;
@@ -967,13 +1029,6 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         this.verificarAtribuivel(expressao.alvo.simbolo.lexema, local, expressao.linha);
 
         const tipoValor = this.resolverTipoParaDestino(expressao.valor, local.tipoDelegua);
-        // O interpretador recusa em execução, com esta mensagem, `nulo` atribuído a uma
-        // variável declarada com tipo (`var t: texto = "a"` e depois `t = nulo`).
-        if (tipoValor === 'nulo' && local.tipoExplicito) {
-            throw new ErroCompilador(
-                `Variável '${expressao.alvo.simbolo.lexema}' é do tipo '${local.tipoDelegua}' e não pode receber um valor do tipo 'nulo'.`
-            );
-        }
         // `n = nulo` numa variável primitiva: valor padrão e presença desligada (contas e
         // comparações de ordem com ela lançam o erro do interpretador).
         if (tipoValor === 'nulo' && tipoGuardaNuloEmPresenca(local.tipoDelegua)) {
@@ -1055,7 +1110,11 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         return this.emitirAtribuicao(expressao, true);
     }
 
-    private async emitirAtribuicaoPorIndice(expressao: AtribuicaoPorIndice): Promise<void> {
+    /**
+     * Atribuição por índice em vetor ou dicionário. Com `deixarValor`, o valor atribuído (já
+     * no tipo do elemento) fica na pilha, como o interpretador devolve em `var w = v[0] = 9`.
+     */
+    private async emitirAtribuicaoPorIndice(expressao: AtribuicaoPorIndice, deixarValor: boolean): Promise<string> {
         const tipoObjeto = this.resolverTipoConstruto(expressao.objeto);
         if (tipoEhVetor(tipoObjeto)) {
             const tipoElemento = obterTipoElementoVetor(tipoObjeto);
@@ -1093,7 +1152,8 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             this.emitirCarregamentoVariavel(indice);
             this.emitirCarregamentoVariavel(valor);
             this.instrucoes.push(`callvirt instance void ${tipoVetorCil}::set_Item(int32, !0)`);
-            return;
+            if (deixarValor) this.emitirCarregamentoVariavel(valor);
+            return tipoElemento;
         }
 
         // Como no interpretador, que recusa a escrita em execução com esta mensagem.
@@ -1116,12 +1176,19 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             await expressao.objeto.aceitar(this as any);
             await this.emitirChaveDicionario(expressao.indice, tipoIndice);
             await this.emitirConstrutoExigindoValor(expressao.valor, tipos.valor);
+            // `set_Item` consome o valor; o valor devolvido sai de um temporário.
+            const copia = deixarValor ? this.reservarLocalTemporario(tipos.valor) : undefined;
+            if (copia) {
+                this.instrucoes.push('dup');
+                this.emitirArmazenamentoVariavel(copia);
+            }
 
             this.instrucoes.push(`callvirt instance void ${tipoDicionarioCil}::set_Item(!0, !1)`);
-            return;
+            if (copia) this.emitirCarregamentoVariavel(copia);
+            return tipos.valor;
         }
 
-        throw new ErroCompilador('Atribuição por índice suportada apenas para vetores, tuplas e dicionários nesta fase do compilador.');
+        throw new ErroCompilador(ERRO_ATRIBUICAO_POR_INDICE_SEM_COLECAO);
     }
 
     async visitarExpressaoDeChamada(expressao: Chamada): Promise<string> {
@@ -1304,6 +1371,11 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             return;
         }
 
+        if (construto instanceof AtribuicaoMultipla) {
+            await this.emitirAtribuicaoMultipla(construto);
+            return;
+        }
+
         await construto.aceitar(this as any);
         if (this.construtoDeixaValorNaPilha(construto)) {
             this.instrucoes.push('pop');
@@ -1313,18 +1385,21 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
     /**
      * Emite uma atribuição a variável, índice ou propriedade. Com `deixarValor`, o valor
      * atribuído (já convertido para o tipo do destino) fica na pilha, como o interpretador
-     * devolve em `var y = x = 1`. Atribuição por índice não devolve valor: o interpretador
-     * dá `nulo` nesse caso.
+     * devolve em `var y = x = 1` e em `var w = v[0] = 9`. As compostas são desdobradas
+     * (`desdobrarAtribuicao`), com as partes do alvo avaliadas uma vez só (`fixarAlvoComposto`).
      */
     private async emitirAtribuicao(
         expressao: Atribuir | AtribuicaoPorIndice | DefinirValor,
         deixarValor: boolean
     ): Promise<string | undefined> {
-        if (expressao instanceof Atribuir) {
+        if (expressao instanceof Atribuir || expressao instanceof AtribuicaoPorIndice) {
             const desdobrada = this.desdobrarAtribuicao(expressao);
             if (desdobrada !== expressao) {
-                return this.emitirAtribuicao(desdobrada, deixarValor);
+                return this.emitirAtribuicao(await this.fixarAlvoComposto(desdobrada), deixarValor);
             }
+        }
+
+        if (expressao instanceof Atribuir) {
             return this.emitirAtribuicaoVariavel(expressao, deixarValor);
         }
 
@@ -1332,11 +1407,112 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             return this.emitirDefinirValor(expressao, deixarValor);
         }
 
-        if (deixarValor) {
-            throw this.erroAtribuicaoPorIndiceComoValor(expressao);
+        return this.emitirAtribuicaoPorIndice(expressao, deixarValor);
+    }
+
+    /**
+     * Recebe uma atribuição composta já desdobrada (`v[i] = v[i] + x`, `p.n = p.n + x`), em
+     * que o alvo aparece duas vezes, e emite as partes dele que podem ter efeito (a coleção e
+     * o índice, ou o objeto) para temporários (`guardarEmTemporario`), devolvendo a mesma
+     * atribuição sobre eles. Assim a coleção, o índice e o objeto são avaliados uma vez só,
+     * antes da leitura do elemento e do lado direito, como no interpretador
+     * (`v[p()] += 10` chama `p` uma vez). A atribuição a variável volta como está.
+     */
+    private async fixarAlvoComposto(expressao: any): Promise<any> {
+        const valor: any = expressao.valor;
+        if (
+            expressao instanceof AtribuicaoPorIndice &&
+            valor instanceof Binario &&
+            valor.esquerda instanceof AcessoIndiceVariavel &&
+            valor.esquerda.entidadeChamada === expressao.objeto &&
+            valor.esquerda.indice === expressao.indice
+        ) {
+            const objeto = await this.guardarEmTemporario(expressao.objeto, valor.direita);
+            const indice = await this.guardarEmTemporario(expressao.indice, valor.direita);
+            const leitura = new AcessoIndiceVariavel(valor.hashArquivo, objeto, indice, valor.esquerda.simboloFechamento);
+            const novoValor = new Binario(valor.hashArquivo, leitura, valor.operador, valor.direita);
+            return new AtribuicaoPorIndice(expressao.hashArquivo, expressao.linha, objeto, indice, novoValor);
         }
-        await this.emitirAtribuicaoPorIndice(expressao);
-        return undefined;
+
+        if (
+            expressao instanceof DefinirValor &&
+            valor instanceof Binario &&
+            valor.esquerda instanceof AcessoMetodoOuPropriedade &&
+            valor.esquerda.objeto === expressao.objeto
+        ) {
+            const objeto = await this.guardarEmTemporario(expressao.objeto, valor.direita);
+            const leitura = new AcessoMetodoOuPropriedade(valor.hashArquivo, objeto, valor.esquerda.simbolo);
+            const novoValor = new Binario(valor.hashArquivo, leitura, valor.operador, valor.direita);
+            return new DefinirValor(expressao.hashArquivo, expressao.linha, objeto, expressao.nome, novoValor);
+        }
+
+        return expressao;
+    }
+
+    /**
+     * Avalia o construto uma vez e o troca por uma variável interna que guarda o valor: um
+     * temporário visível em `variaveis` com um nome que não é identificador de Delégua
+     * (`$temporario_N`), para os visitantes de sempre o lerem quantas vezes for preciso. Uma
+     * leitura opcional primitiva (chave de dicionário, variável com presença) leva a
+     * presença junto. Literais e `isto` voltam como estão, e também, quando há um lado
+     * direito `depois` (o de uma atribuição composta), as variáveis locais que ele não altera.
+     */
+    private async guardarEmTemporario(construto: any, depois?: any): Promise<any> {
+        if (construto instanceof Literal || construto instanceof Isto) {
+            return construto;
+        }
+        if (
+            depois &&
+            construto instanceof Variavel &&
+            this.variaveis.get(construto.simbolo.lexema)?.armazenamento !== 'global' &&
+            !contemEscritaEmVariavel(depois, construto.simbolo.lexema)
+        ) {
+            return construto;
+        }
+
+        const tipo = this.resolverTipoConstruto(construto);
+        const local = this.reservarLocalTemporario(tipo);
+        if (this.ehLeituraOpcionalPrimitiva(construto)) {
+            local.presenca = this.reservarLocalTemporario('logico');
+            const valor = await this.emitirLeituraOpcional(construto);
+            this.emitirArmazenamentoVariavel(local.presenca);
+            this.emitirCarregamentoVariavel(valor);
+        } else {
+            await construto.aceitar(this as any);
+        }
+        this.emitirArmazenamentoVariavel(local);
+
+        const nome = `$temporario_${local.indice}`;
+        this.variaveis.set(nome, local);
+        return new Variavel(construto.hashArquivo, { tipo: 'IDENTIFICADOR', lexema: nome, literal: null, linha: construto.linha } as any);
+    }
+
+    /**
+     * `a, b = 10, 20`. Como no interpretador, todos os valores são avaliados (da esquerda
+     * para a direita) antes de qualquer variável recebê-los, e `a, b = b, a` troca os
+     * valores. Cada valor vai para um temporário (`guardarEmTemporario`), e cada variável o
+     * recebe como numa atribuição simples, com as mesmas regras de tipo, alargamento e
+     * nulo. Literais e coleções sem tipo próprio (`[]`, `{}`) ficam para a atribuição.
+     * O parser só a aceita como declaração e confere as quantidades.
+     */
+    private async emitirAtribuicaoMultipla(expressao: AtribuicaoMultipla): Promise<void> {
+        const valores: any[] = [];
+        for (const valor of expressao.valores) {
+            const semTipoProprio =
+                valor instanceof Literal ||
+                this.ehVetorSemTipo(valor) ||
+                this.ehDicionarioVazio(valor) ||
+                this.resolverTipoConstruto(valor) === 'nulo';
+            valores.push(semTipoProprio ? valor : await this.guardarEmTemporario(valor));
+        }
+
+        for (const [posicao, alvo] of expressao.alvos.entries()) {
+            await this.emitirAtribuicao(new Atribuir(expressao.hashArquivo, alvo, valores[posicao]), false);
+        }
+    }
+
+    async visitarExpressaoAtribuicaoMultipla(): Promise<string> {
+        throw new ErroCompilador('Atribuição múltipla só pode ser usada como declaração.');
     }
 
     async visitarExpressaoAcessoMetodoOuPropriedade(expressao: AcessoMetodoOuPropriedade): Promise<string> {
@@ -1429,4 +1605,25 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
         if (copia) this.emitirCarregamentoVariavel(copia);
         return campo.tipoDelegua;
     }
+}
+
+// Diz se o construto atribui à variável `nome` (`(i = 2)`, `i++`, `i += 1`) em algum ponto.
+function contemEscritaEmVariavel(construto: any, nome: string, visitados = new Set<any>()): boolean {
+    if (!construto || typeof construto !== 'object' || visitados.has(construto)) return false;
+    visitados.add(construto);
+    if (construto instanceof Atribuir && construto.alvo instanceof Variavel && construto.alvo.simbolo.lexema === nome) {
+        return true;
+    }
+    if (construto instanceof AtribuicaoMultipla && construto.alvos.some((alvo) => alvo.simbolo.lexema === nome)) {
+        return true;
+    }
+    if (
+        construto instanceof Unario &&
+        ['INCREMENTAR', 'DECREMENTAR'].includes(construto.operador.tipo) &&
+        construto.operando instanceof Variavel &&
+        construto.operando.simbolo.lexema === nome
+    ) {
+        return true;
+    }
+    return Object.values(construto).some((valor) => contemEscritaEmVariavel(valor, nome, visitados));
 }

@@ -1,5 +1,6 @@
 import {
     Agrupamento,
+    AtribuicaoMultipla,
     Atribuir,
     AvaliadorSintatico,
     Bloco,
@@ -1048,6 +1049,9 @@ ${metodo.corpo}`
             if (no instanceof Atribuir && no.alvo instanceof Variavel && !no.indice) {
                 atribuicoes.push({ nome: no.alvo.simbolo.lexema, valor: no.valor });
             }
+            if (no instanceof AtribuicaoMultipla) {
+                no.alvos.forEach((alvo, posicao) => atribuicoes.push({ nome: alvo.simbolo.lexema, valor: no.valores[posicao] }));
+            }
             for (const valor of Object.values(no)) {
                 coletar(valor);
             }
@@ -1108,6 +1112,13 @@ ${metodo.corpo}`
                 !this.ehLiteralNulo(no.valor)
             ) {
                 return no;
+            }
+            // `x, y = 1, 2`: a parte de `x`, como atribuição simples.
+            if (no instanceof AtribuicaoMultipla) {
+                const posicao = no.alvos.findIndex((alvo) => alvo.simbolo.lexema === nome);
+                if (posicao >= 0 && !this.ehLiteralNulo(no.valores[posicao])) {
+                    return new Atribuir(no.hashArquivo, no.alvos[posicao], no.valores[posicao]);
+                }
             }
             if (no instanceof FuncaoDeclaracao && no.funcao.parametros.some((parametro: any) => parametro.nome.lexema === nome)) {
                 return undefined;

@@ -100,11 +100,22 @@ export class VisitanteBaseNaoImplementado implements VisitanteDeleguaInterface {
     visitarExpressaoArgumentoReferenciaFuncao(expressao?: any): any {
         return naoImplementado('argumento por referência');
     }
+    // Opcional na interface: sem ele, `AtribuicaoMultipla.aceitar` lança um `Error` comum.
+    visitarExpressaoAtribuicaoMultipla(expressao?: any): any {
+        return naoImplementado('atribuição múltipla');
+    }
     visitarExpressaoAtribuicaoPorIndice(expressao?: any): any {
         return naoImplementado('atribuição por índice');
     }
     visitarExpressaoAtribuicaoPorIndicesMatriz(expressao?: any): any {
         return naoImplementado('atribuição por índices de matriz');
+    }
+    // Construtos de outros dialetos (Pituguês), fora da interface de Delégua.
+    visitarExpressaoBote(expressao?: any): any {
+        return naoImplementado('bote');
+    }
+    visitarExpressaoMorsa(expressao?: any): any {
+        return naoImplementado('morsa');
     }
     visitarExpressaoBinaria(expressao?: any): any {
         return naoImplementado('operador binário');

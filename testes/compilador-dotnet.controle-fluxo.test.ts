@@ -1,7 +1,8 @@
 /// <reference types="jest" />
-import { FormatacaoEscrita, Literal } from '@designliquido/delegua';
+import { AtribuicaoMultipla, FormatacaoEscrita, Literal, Variavel } from '@designliquido/delegua';
 import { CompiladorDotnet } from '../fontes/compilador-dotnet';
 import { ErroCompilador } from '../fontes/erros/erro-compilador';
+import { VisitanteBaseNaoImplementado } from '../fontes/visitante-base-nao-implementado';
 
 const CHAMADA_NORMALIZAR_INDICE_COLECAO =
     "    call int32 'normalizar_indice_colecao'(class [mscorlib]System.Collections.ICollection, int32, string)";
@@ -2313,9 +2314,9 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             'Não é possível modificar uma tupla. As tuplas são estruturas de dados imutáveis.',
         ],
         [
-            'propriedade',
-            ['classe P { n: inteiro }', 'var p = P()', '++p.n'],
-            "Operador '++' suportado apenas em variáveis e elementos de vetor ou dicionário.",
+            'propriedade de texto',
+            ['classe P { s: texto }', 'var p = P()', '++p.s'],
+            "Operador '++' requer propriedade numérica, mas 's' é 'texto'.",
         ],
     ])('Incremento em %s falha na compilação com a linha', async (_nome, codigo, message) => {
         await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
@@ -2489,12 +2490,190 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         expect(resultado).toMatch(/ldloc 0\s+ldc\.i4 4\s+dup\s+stloc 1\s+stfld int32 class P::n\s+ldloc 1\s+stloc 2/);
     });
 
-    it('Atribuição por índice usada como valor falha na compilação com a linha', async () => {
-        await expect(new CompiladorDotnet().compilar(['var v = [1, 2]', 'var w = v[0] = 3'])).rejects.toMatchObject({
+    it('Atribuição por índice em vetor usada como valor deixa o valor guardado no temporário', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1, 2]', 'var w = v[0] = 9']);
+
+        expect(resultado).toContain(
+            '    ldloc 1\n    ldloc 2\n    ldloc 3\n' +
+                '    callvirt instance void class [mscorlib]System.Collections.Generic.List`1<int32>::set_Item(int32, !0)\n' +
+                '    ldloc 3\n    stloc 4\n'
+        );
+    });
+
+    it('Atribuição por índice em dicionário usada como valor sai de um temporário', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var d = {"a": 1}', 'var w = d["b"] = 5']);
+
+        expect(resultado).toContain(
+            '    ldloc 0\n    ldstr "b"\n    ldc.i4 5\n    dup\n    stloc 1\n' +
+                '    callvirt instance void class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>::set_Item(!0, !1)\n' +
+                '    ldloc 1\n    stloc 2\n'
+        );
+    });
+
+    it('Atribuição por índice como valor tem o tipo do elemento e aceita a forma composta', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var v = [1.5, 2.5]',
+            'var w = v[0] = 3',
+            'var m = [[1, 2]]',
+            'var z = m[0][1] += 1',
+            'var d = {"a": 1}',
+            'var x = (d["a"] *= 3) + 1',
+        ]);
+
+        expect(resultado).toMatch(/\.locals init \([^)]*float64 V_\d+[^)]*\)/);
+        expect(resultado).toContain('    ldc.i4 3\n    conv.r8\n');
+        expect(resultado.match(/Dictionary`2<string, int32>::set_Item\(!0, !1\)\n\s+ldloc \d+\n\s+ldc\.i4 1\n\s+add/g)).toHaveLength(1);
+    });
+
+    it('Atribuição por índice em tupla usada como valor falha na compilação com a linha', async () => {
+        await expect(new CompiladorDotnet().compilar(['var t = (1, 2)', 'var w = t[0] = 3'])).rejects.toMatchObject({
             name: 'ErroCompilador',
             linha: 2,
-            message: 'Atribuição por índice não pode ser usada como valor nesta fase do compilador.',
+            message: 'Não é possível modificar uma tupla. As tuplas são estruturas de dados imutáveis.',
         });
+    });
+
+    it('Atribuição composta com potência usa Math::Pow, alarga a variável inferida e trunca a anotada inteiro', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var x = 2', 'x **= 3', 'var y: inteiro = 2', 'y **= 0.5']);
+
+        expect(resultado).toContain('.locals init (float64 V_0, int32 V_1)');
+        expect(resultado).toContain(
+            '    ldloc 0\n    ldc.i4 3\n    conv.r8\n    call float64 [mscorlib]System.Math::Pow(float64, float64)\n    stloc 0'
+        );
+        expect(resultado).toContain(
+            '    ldloc 1\n    conv.r8\n    ldc.r8 0.5\n    call float64 [mscorlib]System.Math::Pow(float64, float64)\n    conv.ovf.i4\n    stloc 1'
+        );
+    });
+
+    it('Atribuição composta com potência compila em elemento, propriedade e como valor', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe P { x: numero }',
+            'var p = P()',
+            'p.x **= 2',
+            'var v = [1.5]',
+            'v[0] **= 2',
+            'var d = {"a": 2.5}',
+            'd["a"] **= 2',
+            'var z = 1.5',
+            'var q = (z **= 2)',
+        ]);
+
+        expect(resultado.match(/call float64 \[mscorlib\]System\.Math::Pow\(float64, float64\)/g)).toHaveLength(4);
+    });
+
+    it.each([
+        [['var t = "a"', 't **= 2'], 2, "Operador '**=' não pode ser aplicado a um texto."],
+        [['var v = [1, 2]', 'v[0] **= 2'], 2, "Não pode atribuir valor do tipo 'numero' a vetor de elementos 'inteiro'."],
+        [['classe P { n: inteiro }', 'var p = P()', 'p.n **= 2'], 3, "Propriedade 'P.n' é 'inteiro', mas recebeu 'numero'."],
+    ])('Potência composta inválida em %j falha na compilação com a linha', async (codigo, linha, message) => {
+        await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({ name: 'ErroCompilador', linha, message });
+    });
+
+    it('Incremento em propriedade avalia o objeto uma vez e devolve o valor de antes ou o de depois', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['classe P { n: inteiro }', 'var p = P()', 'p.n++', 'var a = ++p.n']);
+
+        expect(resultado).toContain(
+            '    ldloc 0\n    dup\n    ldfld int32 class P::n\n    dup\n    stloc 1\n    ldc.i4.1\n    add\n' +
+                '    stfld int32 class P::n\n    ldloc 1\n    pop\n'
+        );
+        expect(resultado).toContain(
+            '    ldloc 0\n    dup\n    ldfld int32 class P::n\n    ldc.i4.1\n    add\n    dup\n    stloc 2\n' +
+                '    stfld int32 class P::n\n    ldloc 2\n    stloc 3\n'
+        );
+    });
+
+    it('Decremento em propriedade numero de isto subtrai 1.0', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['classe P {', '    x: numero', '    m() { isto.x-- }', '}']);
+
+        expect(resultado).toContain('    ldarg 0\n    dup\n    ldfld float64 class P::x\n    dup\n    stloc 0\n    ldc.r8 1.0\n    sub\n');
+    });
+
+    it('Atribuição composta e incremento em elemento de elemento avaliam cada parte uma vez', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(): inteiro { retorna 0 }',
+            'funcao g(): inteiro { retorna 1 }',
+            'var m = [[1, 2], [3, 4]]',
+            'm[f()][g()] += 5',
+            'm[f()][g()]++',
+            'var d = {"a": [1, 2]}',
+            'd["a"][0] += 1',
+            'classe P { v: inteiro[] }',
+            'var p = P()',
+            'p.v[0] += 1',
+        ]);
+
+        expect(resultado.match(/call int32 'funcao_f'\(\)/g)).toHaveLength(2);
+        expect(resultado.match(/call int32 'funcao_g'\(\)/g)).toHaveLength(2);
+    });
+
+    it('Atribuição composta em elemento e em propriedade avalia o índice e o objeto uma vez', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var v = [1, 2]',
+            'funcao p(): inteiro { retorna 1 }',
+            'v[p()] += 10',
+            'classe Q { n: inteiro }',
+            'var q = Q()',
+            'funcao g(): Q { retorna q }',
+            'g().n += 1',
+        ]);
+
+        expect(resultado.match(/call int32 'funcao_p'\(\)/g)).toHaveLength(1);
+        expect(resultado.match(/call class Q 'funcao_g'\(\)/g)).toHaveLength(1);
+    });
+
+    it('Índice local alterado pelo lado direito da atribuição composta é guardado antes', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1, 2, 3]', 'var i = 0', 'v[i] += (i = 2)']);
+
+        expect(resultado).toContain('    ldloc 1\n    stloc 2\n');
+    });
+
+    it('Atribuição múltipla avalia todos os valores antes de atribuir', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var a = 1', 'var b = 2', 'a, b = b, a', 'a, b = 10, 20']);
+
+        expect(resultado).toContain(
+            '    ldloc 1\n    stloc 2\n    ldloc 0\n    stloc 3\n    ldloc 2\n    stloc 0\n    ldloc 3\n    stloc 1\n' +
+                '    ldc.i4 10\n    stloc 0\n    ldc.i4 20\n    stloc 1\n'
+        );
+    });
+
+    it('Atribuição múltipla com chave de dicionário leva a presença para a variável', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var d = {"a": 1}',
+            'var a = 0',
+            'var b = 0',
+            'a, b = d["z"], 2',
+            'escreva(a)',
+        ]);
+
+        // O valor e a presença da leitura vão para temporários (4 e 5), e deles para `a` (2 e 1).
+        expect(resultado).toContain('    stloc 5\n    ldloc 6\n    stloc 4\n    ldloc 5\n    stloc 1\n    ldloc 4\n    stloc 2\n');
+        expect(resultado).toContain('    ldloc 1\n    brtrue IL_0000\n    ldstr "nulo"');
+    });
+
+    it('Atribuição múltipla visitada como valor lança ErroCompilador, também no visitante base', async () => {
+        const simbolo: any = { tipo: 'IDENTIFICADOR', lexema: 'a', literal: null, linha: 1, hashArquivo: -1 };
+        const no = new AtribuicaoMultipla(-1, [new Variavel(-1, simbolo)], [new Literal(-1, 1, 1)], simbolo);
+
+        await expect(Promise.resolve().then(() => no.aceitar(new CompiladorDotnet() as any))).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            message: 'Atribuição múltipla só pode ser usada como declaração.',
+        });
+        expect(() => no.aceitar(new VisitanteBaseNaoImplementado() as any)).toThrow(ErroCompilador);
+    });
+
+    it('Atribuição múltipla com tipo incompatível falha na compilação com a linha', async () => {
+        await expect(new CompiladorDotnet().compilar(['var a = 1', 'var s = "x"', 'a, s = "y", 2'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 3,
+            message: "Não pode atribuir valor do tipo 'texto' à variável 'a' do tipo 'inteiro'.",
+        });
+    });
+
+    it('Variável com tipo explícito recebe nulo depois da declaração', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var t: texto = "a"', 't = nulo', 'var n: inteiro = 3', 'n = nulo']);
+
+        expect(resultado).toContain('    ldstr "a"\n    stloc 0\n    ldnull\n    stloc 0\n');
+        expect(resultado).toContain('    ldc.i4.0\n    stloc 1\n    ldc.i4.0\n    stloc 2\n');
     });
 
     it('Atribuição composta de texto concatena', async () => {
@@ -3521,7 +3700,6 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     });
 
     it.each([
-        [['var t: texto = "a"', 't = nulo'], 2, "Variável 't' é do tipo 'texto' e não pode receber um valor do tipo 'nulo'."],
         [
             ['funcao f(n: inteiro) { escreva(n) }', 'f(nulo)'],
             2,
@@ -3552,7 +3730,6 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ],
         [['var t = (nulo, nulo)'], 1, 'Não foi possível deduzir o tipo de uma tupla só com nulo.'],
         [['var d = {"a": nulo}'], 1, 'Não foi possível deduzir o tipo de dicionário só com nulo.'],
-        [['var n: inteiro = 3', 'n = nulo'], 2, "Variável 'n' é do tipo 'inteiro' e não pode receber um valor do tipo 'nulo'."],
         [['var n = 1', 'var m = n = nulo'], 2, "Nulo como valor do tipo 'inteiro' só é suportado em variáveis nesta fase do compilador."],
         [['escreva(nulo + 1)'], 1, "Operando nulo em operação aritmética '+'."],
         [['var n = 2', 'escreva(n * nulo)'], 2, "Operando nulo em operação aritmética '*'."],

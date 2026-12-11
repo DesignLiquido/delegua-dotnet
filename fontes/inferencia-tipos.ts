@@ -46,7 +46,6 @@ import {
 } from './tipos';
 
 // Operador aritmético de cada atribuição composta (`x += 1` equivale a `x = x + 1`).
-// `**=` não existe: o parser de Delégua recusa.
 export const OPERADORES_COMPOSTOS: Record<string, string> = {
     MAIS_IGUAL: 'ADICAO',
     MENOS_IGUAL: 'SUBTRACAO',
@@ -54,6 +53,7 @@ export const OPERADORES_COMPOSTOS: Record<string, string> = {
     DIVISAO_IGUAL: 'DIVISAO',
     MODULO_IGUAL: 'MODULO',
     DIVISAO_INTEIRA_IGUAL: 'DIVISAO_INTEIRA',
+    EXPONENCIACAO_IGUAL: 'EXPONENCIACAO',
 };
 
 // Métodos de vetor compilados por `emitirMetodoVetor`, venha a chamada como `AcessoMetodo`
@@ -124,8 +124,8 @@ export const METODOS_TEXTO = new Map<string, MetodoTexto>(
     ).map(([nome, canonico, retorno]) => [nome, { canonico, retorno }])
 );
 
-// O interpretador dá `nulo` para `var w = v[0] = 1`; o compilador recusa.
-export const ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR = 'Atribuição por índice não pode ser usada como valor nesta fase do compilador.';
+export const ERRO_ATRIBUICAO_POR_INDICE_SEM_COLECAO =
+    'Atribuição por índice suportada apenas para vetores, tuplas e dicionários nesta fase do compilador.';
 
 // A mensagem do interpretador, que recusa em execução a escrita por índice em tupla.
 export const ERRO_TUPLA_IMUTAVEL = 'Não é possível modificar uma tupla. As tuplas são estruturas de dados imutáveis.';
@@ -293,7 +293,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
     }
 
     // Vetor sem tipo próprio: vazio (`[]`) ou só com `nulo` (`[nulo]`).
-    private ehVetorSemTipo(construto: any): boolean {
+    protected ehVetorSemTipo(construto: any): boolean {
         return construto instanceof Vetor && construto.elementos.every((elemento: any) => this.resolverTipoConstruto(elemento) === 'nulo');
     }
 
@@ -307,7 +307,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
     }
 
     // Dicionário vazio (`{}`), sem tipo próprio.
-    private ehDicionarioVazio(construto: any): boolean {
+    protected ehDicionarioVazio(construto: any): boolean {
         return construto instanceof Dicionario && !construto.chaves.length;
     }
 
@@ -511,6 +511,7 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             construto instanceof Variavel ||
             construto instanceof AcessoMetodoOuPropriedade ||
             construto instanceof Atribuir ||
+            construto instanceof AtribuicaoPorIndice ||
             construto instanceof DefinirValor
         );
     }
@@ -533,17 +534,6 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         return tipoEsquerdo === 'logico' && tipoDireito === 'logico';
     }
 
-    /**
-     * O erro de uma atribuição por índice usada como valor: a da tupla é recusada em
-     * qualquer posição, as demais só como valor.
-     */
-    protected erroAtribuicaoPorIndiceComoValor(construto: AtribuicaoPorIndice): ErroCompilador {
-        if (tipoEhTupla(this.resolverTipoConstruto(construto.objeto))) {
-            return new ErroCompilador(ERRO_TUPLA_IMUTAVEL, construto.linha);
-        }
-        return new ErroCompilador(ERRO_ATRIBUICAO_POR_INDICE_COMO_VALOR, construto.linha);
-    }
-
     protected resolverTipoConstruto(construto: any): string {
         try {
             return this.inferirTipoConstruto(construto);
@@ -553,8 +543,19 @@ export abstract class CompiladorInferencia extends CompiladorBase {
     }
 
     private inferirTipoConstruto(construto: any): string {
+        // Como valor, a atribuição por índice dá o valor atribuído, no tipo do elemento.
         if (construto instanceof AtribuicaoPorIndice) {
-            throw this.erroAtribuicaoPorIndiceComoValor(construto);
+            const tipoObjeto = this.resolverTipoConstruto(construto.objeto);
+            if (tipoEhTupla(tipoObjeto)) {
+                throw new ErroCompilador(ERRO_TUPLA_IMUTAVEL, construto.linha);
+            }
+            if (tipoEhVetor(tipoObjeto)) {
+                return obterTipoElementoVetor(tipoObjeto);
+            }
+            if (tipoEhDicionario(tipoObjeto)) {
+                return obterTiposDicionario(tipoObjeto).valor;
+            }
+            throw new ErroCompilador(ERRO_ATRIBUICAO_POR_INDICE_SEM_COLECAO);
         }
 
         if (construto instanceof Isto) {
@@ -894,13 +895,19 @@ export abstract class CompiladorInferencia extends CompiladorBase {
      * operador composto (`MAIS_IGUAL` etc.) e o alvo lido à esquerda. Aqui a atribuição
      * vira a forma simples equivalente (`a = a op b`), compilada pelos visitantes de
      * atribuição de sempre: em variável (inclusive global e com local de presença), em
-     * índice ou em propriedade. Como no interpretador, o alvo é avaliado duas vezes.
-     * Devolve a própria expressão quando ela não é composta nem por índice.
+     * índice ou em propriedade. Em elemento de elemento (`m[0][1] += 5`) ou de propriedade
+     * (`p.v[0] += 1`), o parser já entrega uma `AtribuicaoPorIndice` com o valor composto.
+     * Na forma desdobrada o alvo aparece duas vezes; a emissão o avalia uma vez só
+     * (`fixarAlvoComposto`), como o interpretador. Devolve a própria expressão quando ela
+     * não é composta nem por índice.
      */
-    protected desdobrarAtribuicao(expressao: Atribuir): any {
+    protected desdobrarAtribuicao(expressao: Atribuir | AtribuicaoPorIndice): any {
         const valor: any = expressao.valor;
         const operadorBase = valor instanceof Binario ? OPERADORES_COMPOSTOS[valor.operador.tipo] : undefined;
-        if (!operadorBase && !expressao.indice) {
+        if (expressao instanceof AtribuicaoPorIndice && !operadorBase) {
+            return expressao;
+        }
+        if (expressao instanceof Atribuir && !operadorBase && !expressao.indice) {
             return expressao;
         }
 
@@ -918,6 +925,10 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             }
 
             novoValor = new Binario(valor.hashArquivo, valor.esquerda, { ...valor.operador, tipo: operadorBase }, valor.direita);
+        }
+
+        if (expressao instanceof AtribuicaoPorIndice) {
+            return new AtribuicaoPorIndice(expressao.hashArquivo, expressao.linha, expressao.objeto, expressao.indice, novoValor);
         }
 
         if (expressao.indice) {

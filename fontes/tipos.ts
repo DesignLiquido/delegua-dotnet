@@ -10,8 +10,8 @@ export interface VariavelLocal {
     presenca?: VariavelLocal;
     // Declarada com `const`, `constante` ou `fixo`.
     constante?: boolean;
-    // Declarada com tipo (`var t: texto`): como no interpretador, não aceita `nulo` numa
-    // atribuição posterior.
+    // Declarada com tipo (`var t: texto`): não é alargada (`var c = 'a'` vira `texto` ao
+    // receber um texto; `var c: caractere`, não).
     tipoExplicito?: boolean;
     // A `var` ou `const` que declarou a variável (a mais recente, numa global redeclarada).
     declaracao?: any;
