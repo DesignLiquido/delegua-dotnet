@@ -37,6 +37,7 @@ import {
 import { FIM_OMITIDO, INICIO_OMITIDO } from './intervalo-cil';
 import { CompiladorMetodosNativos } from './metodos-nativos';
 import {
+    ParametroCompilado,
     TIPO_EXCECAO,
     TIPO_LISTA_CIL,
     VariavelLocal,
@@ -56,6 +57,9 @@ import {
     tipoEhVetor,
     tipoGuardaNuloEmPresenca,
     parametroTruncaNumero,
+    posicaoElementoNomeadoTupla,
+    temValorPadrao,
+    tiposCilDaAssinatura,
 } from './tipos';
 
 /**
@@ -119,6 +123,45 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                     this.instrucoes.push('pop', 'ldc.i4.1');
                 }
         }
+    }
+
+    /**
+     * `logico(x)` (ou `lógico(x)`), como a biblioteca do interpretador: um texto é falso
+     * quando, sem os espaços das pontas, é vazio ou `falso`; `nulo` é falso; os demais
+     * valores seguem a regra das condições (`emitirValorLogico`).
+     */
+    private async emitirConversaoLogica(nome: string, expressao: Chamada): Promise<string> {
+        if (expressao.argumentos.length !== 1) {
+            throw new ErroCompilador(`Função '${nome}' espera 1 argumento.`, expressao.linha);
+        }
+
+        const argumento = expressao.argumentos[0];
+        const tipo = await argumento.aceitar(this as any);
+        if (!tipoEhTexto(tipo)) {
+            this.emitirValorLogico(argumento, tipo);
+            return 'logico';
+        }
+
+        const vazio = this.gerarRotulo();
+        const fim = this.gerarRotulo();
+        if (this.podeSerNulo(argumento)) {
+            this.instrucoes.push('dup', `brfalse ${vazio}`);
+        }
+        this.instrucoes.push(
+            'callvirt instance string [mscorlib]System.String::Trim()',
+            'dup',
+            'callvirt instance int32 [mscorlib]System.String::get_Length()',
+            `brfalse ${vazio}`,
+            instrucaoCarregarTexto('falso'),
+            'call bool [mscorlib]System.String::op_Equality(string, string)',
+            'ldc.i4.0',
+            'ceq',
+            `br ${fim}`
+        );
+        this.emitirRotulo(vazio);
+        this.instrucoes.push('pop', 'ldc.i4.0');
+        this.emitirRotulo(fim);
+        return 'logico';
     }
 
     private async emitirOperacaoComparacao(expressao: Binario, tipoComparacao: string): Promise<void> {
@@ -382,7 +425,8 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
     }
 
     async visitarExpressaoSeTernario(expressao: SeTernario): Promise<string> {
-        const tipo = this.resolverTipoTernario(expressao);
+        // Num lugar de tipo de coleção, os ramos literais assumem o tipo dele (`ternarioCabeNoDestino`).
+        const tipo = this.tiposDeLiteralNoDestino.get(expressao) ?? this.resolverTipoTernario(expressao);
         const rotuloSenao = this.gerarRotulo();
         const rotuloFim = this.gerarRotulo();
 
@@ -441,18 +485,20 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
     }
 
     async visitarExpressaoVetor(expressao: Vetor): Promise<string> {
-        const tipoVetor = this.resolverTipoConstruto(expressao);
+        // O literal num lugar de tipo de vetor tem o tipo dele (`emitirConstrutoParaTipoEsperado`).
+        const tipoDestino = this.tiposDeLiteralNoDestino.get(expressao);
+        const tipoVetor = tipoDestino ?? this.resolverTipoConstruto(expressao);
         const tipoElemento = obterTipoElementoVetor(tipoVetor);
         const tipoVetorCil = this.mapearTipoVetorCil(tipoElemento);
 
         this.instrucoes.push(`newobj instance void ${tipoVetorCil}::.ctor()`);
 
         for (const elemento of expressao.elementos) {
-            const tipoAtual = this.resolverTipoConstruto(elemento);
             this.instrucoes.push('dup');
-            if (this.ehLeituraOpcionalPrimitiva(elemento)) {
+            if (tipoDestino || this.ehLeituraOpcionalPrimitiva(elemento)) {
                 await this.emitirConstrutoExigindoValor(elemento, tipoElemento);
             } else {
+                const tipoAtual = this.resolverTipoConstruto(elemento);
                 await elemento.aceitar(this as any);
                 if (tipoElemento === 'numero' && tipoAtual === 'inteiro') {
                     this.instrucoes.push('conv.r8');
@@ -502,7 +548,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
     async visitarExpressaoDicionario(expressao: Dicionario): Promise<string> {
         // O literal num lugar de tipo de dicionário tem o tipo dele (`emitirConstrutoParaTipoEsperado`).
-        const tipoDicionario = this.tiposDeDicionarioLiteral.get(expressao) ?? this.resolverTipoConstruto(expressao);
+        const tipoDicionario = this.tiposDeLiteralNoDestino.get(expressao) ?? this.resolverTipoConstruto(expressao);
         const tipos = obterTiposDicionario(tipoDicionario);
         const tipoDicionarioCil = this.mapearTipoCil(tipoDicionario);
 
@@ -1217,40 +1263,20 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
                     throw new ErroCompilador(`Método '${nome}' não existe na classe '${classe.nome}'.`);
                 }
 
-                if (expressao.argumentos.length !== metodoClasse.parametros.length) {
-                    throw new ErroCompilador(
-                        `Método '${classe.nome}.${metodoClasse.nome}' espera ${metodoClasse.parametros.length} argumento(s), mas recebeu ${expressao.argumentos.length}.`
-                    );
-                }
-
                 const descricao = `do método '${classe.nome}.${metodoClasse.nome}'`;
-                if (!this.conferirParametrosSemTipo(expressao.argumentos, metodoClasse.parametros, descricao)) {
+                const rotulo = `Método '${classe.nome}.${metodoClasse.nome}'`;
+                if (!this.conferirArgumentosDeChamada(expressao.argumentos, metodoClasse.parametros, rotulo, descricao)) {
                     return metodoClasse.tipoRetornoDelegua;
                 }
 
                 await objeto.aceitar(this as any);
-                for (let indice = 0; indice < expressao.argumentos.length; indice++) {
-                    const argumento = expressao.argumentos[indice];
-                    const parametro = metodoClasse.parametros[indice];
-                    const tipoArgumento = this.resolverTipoParaDestino(argumento, parametro.tipoDelegua);
-                    const truncar = parametroTruncaNumero(parametro) && tipoArgumento === 'numero';
-                    const compativel = truncar || this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
-                    if (!compativel) {
-                        throw new ErroCompilador(
-                            `Argumento ${indice + 1} do método '${classe.nome}.${metodoClasse.nome}' deve ser '${parametro.tipoDelegua}', mas recebeu '${tipoArgumento}'.`
-                        );
-                    }
-
-                    await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua, truncar);
-                }
+                await this.emitirArgumentosDeChamada(expressao.argumentos, metodoClasse.parametros, descricao);
 
                 // Métodos de classe são virtuais. Pela `super`, a chamada precisa ser não
                 // virtual: com `callvirt`, voltaria para a sobrescrita da classe derivada.
                 const viaSuper = objeto instanceof Super || (objeto instanceof Chamada && objeto.entidadeChamada instanceof Super);
                 this.instrucoes.push(
-                    `${viaSuper ? 'call' : 'callvirt'} instance ${metodoClasse.tipoRetornoCil} class ${localizacaoMetodo?.classeDona.nome || classe.nome}::${metodoClasse.nomeCil}(${metodoClasse.parametros
-                        .map((parametro) => parametro.tipoCil)
-                        .join(', ')})`
+                    `${viaSuper ? 'call' : 'callvirt'} instance ${metodoClasse.tipoRetornoCil} class ${localizacaoMetodo?.classeDona.nome || classe.nome}::${metodoClasse.nomeCil}(${tiposCilDaAssinatura(metodoClasse.parametros)})`
                 );
                 return metodoClasse.tipoRetornoDelegua;
             }
@@ -1285,6 +1311,7 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
         const nomeChamado = expressao.entidadeChamada.simbolo.lexema;
         if (!this.funcoes.has(nomeChamado) && CONVERSOES[nomeChamado]) {
+            if (CONVERSOES[nomeChamado] === 'logico') return this.emitirConversaoLogica(nomeChamado, expressao);
             return this.emitirConversao(nomeChamado, expressao);
         }
 
@@ -1293,33 +1320,13 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
             throw new ErroCompilador(`Função '${nomeChamado}' não declarada.`);
         }
 
-        if (expressao.argumentos.length !== funcao.parametros.length) {
-            throw new ErroCompilador(
-                `Função '${funcao.nome}' espera ${funcao.parametros.length} argumento(s), mas recebeu ${expressao.argumentos.length}.`
-            );
-        }
-
-        if (!this.conferirParametrosSemTipo(expressao.argumentos, funcao.parametros, `da função '${funcao.nome}'`)) {
+        const descricao = `da função '${funcao.nome}'`;
+        if (!this.conferirArgumentosDeChamada(expressao.argumentos, funcao.parametros, `Função '${funcao.nome}'`, descricao)) {
             return funcao.tipoRetornoDelegua;
         }
 
-        for (let indice = 0; indice < expressao.argumentos.length; indice++) {
-            const argumento = expressao.argumentos[indice];
-            const parametro = funcao.parametros[indice];
-            const tipoArgumento = this.resolverTipoParaDestino(argumento, parametro.tipoDelegua);
-            const truncar = parametroTruncaNumero(parametro) && tipoArgumento === 'numero';
-            const tipoCompativel = truncar || this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua);
-
-            if (!tipoCompativel) {
-                throw new ErroCompilador(
-                    `Argumento ${indice + 1} da função '${funcao.nome}' deve ser '${parametro.tipoDelegua}', mas recebeu '${tipoArgumento}'.`
-                );
-            }
-
-            await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua, truncar);
-        }
-
-        this.instrucoes.push(`call ${funcao.tipoRetornoCil} ${funcao.nomeCil}(${funcao.parametros.map((p) => p.tipoCil).join(', ')})`);
+        await this.emitirArgumentosDeChamada(expressao.argumentos, funcao.parametros, descricao);
+        this.instrucoes.push(`call ${funcao.tipoRetornoCil} ${funcao.nomeCil}(${tiposCilDaAssinatura(funcao.parametros)})`);
         return funcao.tipoRetornoDelegua;
     }
 
@@ -1332,34 +1339,127 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
     private async emitirChamadaConstrutor(nomeClasse: string, argumentos: any[]): Promise<void> {
         const localizacao = this.localizarMetodoClasse(nomeClasse, 'construtor');
         const parametros = localizacao?.metodo.parametros || [];
-        if (argumentos.length !== parametros.length) {
+        const descricao = `do construtor '${nomeClasse}'`;
+        if (!this.conferirArgumentosDeChamada(argumentos, parametros, `Construtor '${nomeClasse}'`, descricao) || !localizacao) return;
+
+        this.instrucoes.push('dup');
+        await this.emitirArgumentosDeChamada(argumentos, parametros, descricao);
+        this.instrucoes.push(
+            `call instance void class ${localizacao.classeDona.nome}::${localizacao.metodo.nomeCil}(${tiposCilDaAssinatura(parametros)})`
+        );
+    }
+
+    /**
+     * Confere o número de argumentos de uma chamada (os parâmetros com valor padrão podem
+     * faltar) e os tipos dos parâmetros sem tipo (`conferirParametrosSemTipo`). Devolve
+     * falso quando a chamada não pode ser emitida. `rotulo` abre a mensagem do número de
+     * argumentos (`Função 'f'`), e `descricao` diz o que é chamado (`da função 'f'`).
+     */
+    private conferirArgumentosDeChamada(argumentos: any[], parametros: ParametroCompilado[], rotulo: string, descricao: string): boolean {
+        const obrigatorios = parametros.filter((parametro) => !parametro.valorPadrao).length;
+        if (argumentos.length > parametros.length || argumentos.length < obrigatorios) {
+            const esperado = obrigatorios === parametros.length ? `${parametros.length}` : `de ${obrigatorios} a ${parametros.length}`;
+            throw new ErroCompilador(`${rotulo} espera ${esperado} argumento(s), mas recebeu ${argumentos.length}.`);
+        }
+
+        // O interpretador dá `nulo` ao parâmetro sem valor padrão que falta; aqui ele é recusado.
+        const semValor = parametros.findIndex((parametro, indice) => indice >= argumentos.length && !parametro.valorPadrao);
+        if (semValor >= 0) {
             throw new ErroCompilador(
-                `Construtor '${nomeClasse}' espera ${parametros.length} argumento(s), mas recebeu ${argumentos.length}.`
+                `Argumento ${semValor + 1} ${descricao} ('${parametros[semValor].nome}') não tem valor padrão e não pode faltar.`
             );
         }
 
-        if (!localizacao || !this.conferirParametrosSemTipo(argumentos, parametros, `do construtor '${nomeClasse}'`)) return;
+        return this.conferirParametrosSemTipo(argumentos, parametros, descricao);
+    }
 
-        this.instrucoes.push('dup');
-        for (let indice = 0; indice < argumentos.length; indice++) {
-            const argumento = argumentos[indice];
+    /**
+     * Emite os argumentos de uma chamada já conferida (`conferirArgumentosDeChamada`), cada
+     * um convertido para o tipo do parâmetro. Com valores padrão, emite também o argumento
+     * dos omitidos (`NOME_ARGUMENTO_OMITIDOS`), e o chamado calcula o valor padrão dos
+     * parâmetros com o bit ligado. Como no interpretador, o padrão vale para o argumento que
+     * falta, para o literal `nulo` e para o valor nulo de uma expressão que não seja variável
+     * (chamada, propriedade, elemento, chave ausente de dicionário): esse último é testado
+     * em execução. Variável nula passa como está.
+     */
+    private async emitirArgumentosDeChamada(argumentos: any[], parametros: ParametroCompilado[], descricao: string): Promise<void> {
+        const comPadrao = temValorPadrao(parametros);
+        const omitido = (indice: number) =>
+            Boolean(parametros[indice].valorPadrao) && (indice >= argumentos.length || this.ehLiteralNuloSimples(argumentos[indice]));
+        const testaNulo = (indice: number) => {
+            if (!parametros[indice].valorPadrao || omitido(indice)) return false;
+            let argumento = argumentos[indice];
+            while (argumento instanceof Agrupamento) argumento = (argumento as any).expressao;
+            if (argumento instanceof Variavel || argumento instanceof SeTernario) return false;
+            return tipoGuardaNuloEmPresenca(parametros[indice].tipoDelegua)
+                ? this.ehLeituraOpcionalPrimitiva(argumento)
+                : this.podeSerNulo(argumento);
+        };
+
+        let constante = 0;
+        parametros.forEach((_parametro, indice) => {
+            if (omitido(indice)) constante |= 1 << indice;
+        });
+        let omitidos: VariavelLocal | undefined;
+        if (parametros.some((_parametro, indice) => testaNulo(indice))) {
+            omitidos = this.reservarLocalTemporario('inteiro');
+            this.instrucoes.push(`ldc.i4 ${constante}`);
+            this.emitirArmazenamentoVariavel(omitidos);
+        }
+        // Com o teste de nulo (`ceq`) no topo da pilha, liga o bit do parâmetro nos omitidos.
+        const acumularOmitido = (indice: number) => {
+            this.instrucoes.push(`ldc.i4 ${1 << indice}`, 'mul');
+            this.emitirCarregamentoVariavel(omitidos);
+            this.instrucoes.push('or');
+            this.emitirArmazenamentoVariavel(omitidos);
+        };
+
+        for (let indice = 0; indice < parametros.length; indice++) {
             const parametro = parametros[indice];
+            if (omitido(indice)) {
+                this.instrucoes.push(instrucaoValorPadrao(parametro.tipoCil));
+                continue;
+            }
+
+            const argumento = argumentos[indice];
             const tipoArgumento = this.resolverTipoParaDestino(argumento, parametro.tipoDelegua);
             const truncar = parametroTruncaNumero(parametro) && tipoArgumento === 'numero';
             if (!truncar && !this.tipoAtribuivel(tipoArgumento, parametro.tipoDelegua)) {
                 throw new ErroCompilador(
-                    `Argumento ${indice + 1} do construtor '${nomeClasse}' deve ser '${parametro.tipoDelegua}', mas recebeu '${tipoArgumento}'.`
+                    `Argumento ${indice + 1} ${descricao} deve ser '${parametro.tipoDelegua}', mas recebeu '${tipoArgumento}'.`
                 );
             }
 
-            await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua, truncar);
+            if (!testaNulo(indice)) {
+                await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua, truncar);
+            } else if (tipoGuardaNuloEmPresenca(parametro.tipoDelegua)) {
+                // Chave ausente de dicionário: a presença desligada pede o valor padrão.
+                const valor = await this.emitirLeituraOpcional(argumento);
+                this.instrucoes.push('ldc.i4.0', 'ceq');
+                acumularOmitido(indice);
+                this.emitirCarregamentoVariavel(valor);
+                const tipoValor = this.resolverTipoConstruto(argumento);
+                if (truncar) {
+                    this.instrucoes.push('conv.ovf.i4');
+                } else if (parametro.tipoDelegua === 'numero' && tipoValor === 'inteiro') {
+                    this.instrucoes.push('conv.r8');
+                }
+            } else {
+                await this.emitirConstrutoExigindoValor(argumento, parametro.tipoDelegua, truncar);
+                this.instrucoes.push('dup', 'ldnull', 'ceq');
+                acumularOmitido(indice);
+            }
         }
 
-        this.instrucoes.push(
-            `call instance void class ${localizacao.classeDona.nome}::${localizacao.metodo.nomeCil}(${parametros
-                .map((parametro) => parametro.tipoCil)
-                .join(', ')})`
-        );
+        if (comPadrao) {
+            if (omitidos) this.emitirCarregamentoVariavel(omitidos);
+            else this.instrucoes.push(`ldc.i4 ${constante}`);
+        }
+    }
+
+    private ehLiteralNuloSimples(construto: any): boolean {
+        while (construto instanceof Agrupamento) construto = (construto as any).expressao;
+        return construto instanceof Literal && construto.valor === null;
     }
 
     /**
@@ -1535,8 +1635,41 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
         // `tamanho`, `chaves` e `valores` sem parênteses, pela mesma regra da inferência.
         const tipo = this.resolverTipoAcessoNativo(expressao.simbolo.lexema, tipoObjeto);
+        const posicao = posicaoElementoNomeadoTupla(expressao.simbolo.lexema);
+        if (tipoEhTupla(tipoObjeto) && posicao >= 0) {
+            await this.emitirElementoNomeadoTupla(expressao.objeto, tipo, posicao, expressao.simbolo.lexema);
+            return tipo;
+        }
+
         await this.emitirMembroNativoDeColecao(expressao.simbolo.lexema, expressao.objeto, tipoObjeto);
         return tipo;
+    }
+
+    /**
+     * `t.primeiro`, `t.segundo` etc.: o elemento da posição, como `t[posicao]`. A tupla que
+     * não chega à posição lança a mensagem do interpretador, com o número de elementos.
+     */
+    private async emitirElementoNomeadoTupla(objeto: any, tipoElemento: string, posicao: number, nome: string): Promise<void> {
+        const tupla = this.reservarLocalTemporario(this.resolverTipoConstruto(objeto));
+        const presente = this.gerarRotulo();
+        await objeto.aceitar(this as any);
+        this.emitirArmazenamentoVariavel(tupla);
+        this.emitirCarregamentoVariavel(tupla);
+        this.instrucoes.push('ldlen', 'conv.i4', `ldc.i4 ${posicao}`, `bgt ${presente}`);
+        this.instrucoes.push(instrucaoCarregarTexto('A tupla possui '));
+        this.emitirCarregamentoVariavel(tupla);
+        this.instrucoes.push(
+            'ldlen',
+            'conv.i4',
+            'call string [mscorlib]System.Convert::ToString(int32)',
+            instrucaoCarregarTexto(` elementos e não tem o elemento '${nome}'.`),
+            'call string [mscorlib]System.String::Concat(string, string, string)',
+            'newobj instance void [mscorlib]System.Exception::.ctor(string)',
+            'throw'
+        );
+        this.emitirRotulo(presente);
+        this.emitirCarregamentoVariavel(tupla);
+        this.instrucoes.push(`ldc.i4 ${posicao}`, this.instrucaoCarregarElementoTupla(tipoElemento));
     }
 
     async visitarExpressaoIsto(): Promise<string> {

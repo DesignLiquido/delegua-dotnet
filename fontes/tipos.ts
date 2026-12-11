@@ -31,6 +31,23 @@ export interface ParametroCompilado {
     // `tiposDeParametros`; `dono` descreve a função ou o método (`da função 'f'`), e
     // `linha` é a da declaração dele.
     semTipo?: { no: object; dono: string; linha: number };
+    // Valor padrão (`b: inteiro = a * 2`), o construto da árvore do parser. O chamado o
+    // calcula quando o argumento falta (`emitirValoresPadrao`).
+    valorPadrao?: any;
+}
+
+// Uma função ou um método com algum parâmetro com valor padrão recebe, depois dos
+// parâmetros, este argumento `int32`, com um bit por parâmetro (o do índice dele) que
+// pede o valor padrão.
+export const NOME_ARGUMENTO_OMITIDOS = "'$omitidos'";
+
+export function temValorPadrao(parametros: ParametroCompilado[]): boolean {
+    return parametros.some((parametro) => parametro.valorPadrao);
+}
+
+// Os tipos CIL da assinatura, com o `int32` dos omitidos quando há valor padrão.
+export function tiposCilDaAssinatura(parametros: ParametroCompilado[]): string {
+    return [...parametros.map((parametro) => parametro.tipoCil), ...(temValorPadrao(parametros) ? ['int32'] : [])].join(', ');
 }
 
 // Parâmetro anotado `inteiro`: como no interpretador, trunca o `numero` que recebe, como
@@ -210,6 +227,26 @@ export function instrucaoValorPadrao(tipoCil: string): string {
 // métodos, índices, comparações e concatenação; os dois são `string` no CIL.
 export function tipoEhTexto(tipo: string): boolean {
     return tipo === 'texto' || tipo === 'caractere';
+}
+
+// Os nomes dos elementos de tupla, na ordem (`t.primeiro` é `t[0]`), como no interpretador;
+// depois do décimo, só por índice.
+const NOMES_ELEMENTOS_TUPLA: string[][] = [
+    ['primeiro'],
+    ['segundo'],
+    ['terceiro'],
+    ['quarto'],
+    ['quinto'],
+    ['sexto'],
+    ['setimo', 'sétimo'],
+    ['oitavo'],
+    ['nono'],
+    ['decimo', 'décimo'],
+];
+
+// A posição do elemento de tupla de nome `nome` (`primeiro` é 0), ou -1.
+export function posicaoElementoNomeadoTupla(nome: string): number {
+    return NOMES_ELEMENTOS_TUPLA.findIndex((nomes) => nomes.includes(nome));
 }
 
 export function tipoEhTupla(tipo: string): boolean {

@@ -887,10 +887,6 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             "Variável 'd' é 'dicionario<texto,inteiro>', mas recebeu 'dicionario<inteiro,inteiro>'.",
         ],
         [
-            'var d: dicionario<texto, número[]> = {"a": [1]}',
-            "Variável 'd' é 'dicionario<texto,numero[]>', mas recebeu 'dicionario<texto,inteiro[]>'.",
-        ],
-        [
             'var d: dicionario<texto, inteiro> = {"a": nulo}',
             "Nulo como valor do tipo 'inteiro' só é suportado em variáveis nesta fase do compilador.",
         ],
@@ -3040,7 +3036,8 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ).rejects.toMatchObject({
             name: 'ErroCompilador',
             linha: 2,
-            message: "'para cada' suportado apenas em vetores, textos e dicionários nesta fase do compilador, mas recebeu 'inteiro'.",
+            message:
+                "'para cada' suportado apenas em vetores, tuplas, textos e dicionários nesta fase do compilador, mas recebeu 'inteiro'.",
         });
     });
 
@@ -3492,14 +3489,16 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
         ['v.inverter(1)', "Método 'inverter' espera 0 argumento(s), mas recebeu 1."],
         ['v.fatiar(1.5)', "Método 'fatiar' requer posições inteiras, mas recebeu 'numero'."],
         ['v.fatiar(1, 2, 3)', "Método 'fatiar' espera de 0 a 2 argumento(s), mas recebeu 3."],
-        ['v.concatenar(1)', "Método 'concatenar' requer 'inteiro[]', mas recebeu 'inteiro'."],
-        ['v.concatenar(["a"])', "Método 'concatenar' requer 'inteiro[]', mas recebeu 'texto[]'."],
-        ['v.concatenar(nulo)', "Método 'concatenar' requer 'inteiro[]', mas recebeu 'nulo'."],
-        ['v.concatenar([1], [2])', "Método 'concatenar' espera 1 argumento(s), mas recebeu 2."],
+        ['v.concatenar(["a"])', "Método 'concatenar' requer 'inteiro[]' ou 'inteiro', mas recebeu 'texto[]'."],
+        ['v.concatenar([1], "a")', "Método 'concatenar' requer 'inteiro[]' ou 'inteiro', mas recebeu 'texto'."],
+        ['v.concatenar(nulo)', "Método 'concatenar' requer 'inteiro[]' ou 'inteiro', mas recebeu 'nulo'."],
+        [
+            'm.concatenar([2])',
+            "Método 'concatenar' espalha os elementos do vetor 'inteiro[]', que não cabem em 'inteiro[][]'; para acrescentá-lo como um elemento, passe-o dentro de um vetor.",
+        ],
         ['v.encaixar("a")', "Método 'encaixar' requer posições inteiras, mas recebeu 'texto'."],
         ['v.encaixar(0, 1, "a")', "Método 'encaixar' requer 'inteiro', mas recebeu 'texto'."],
-        ['["a"].somar()', "Método 'somar' suportado apenas em vetores de números, mas recebeu 'texto[]'."],
-        ['m.somar()', "Método 'somar' suportado apenas em vetores de números, mas recebeu 'inteiro[][]'."],
+        ['m.somar()', "Método 'somar' suportado apenas em vetores de números, lógicos e textos, mas recebeu 'inteiro[][]'."],
         ['v.somar(1)', "Método 'somar' espera 0 argumento(s), mas recebeu 1."],
         [
             'm.paraTupla()',
@@ -3997,5 +3996,168 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
             linha,
             message: mensagem,
         });
+    });
+
+    it('Conversão logico() de texto apara os espaços e compara com falso', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var s = "a"', 'escreva(logico(s), lógico(0))']);
+
+        expect(resultado).toContain('callvirt instance string [mscorlib]System.String::Trim()');
+        expect(resultado).toContain('ldstr "falso"');
+        expect(resultado).toContain('call bool [mscorlib]System.String::op_Equality(string, string)');
+        expect(resultado).toContain('cgt.un');
+    });
+
+    it('Conversão logico() com mais de um argumento falha na compilação com a linha', async () => {
+        await expect(new CompiladorDotnet().compilar(['var a = 1', 'escreva(logico(a, 2))'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Função 'logico' espera 1 argumento.",
+        });
+    });
+
+    it('Para cada sobre tupla lê os elementos do arranjo por índice', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var t = (1.5, 2)', 'para cada x em t { escreva(x) }']);
+
+        expect(resultado).toContain('ldlen');
+        expect(resultado).toContain('ldelem.r8');
+    });
+
+    it('Para com várias variáveis no inicializador declara todas antes do laço', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['para (var i, j = 0, 1.5; i < 2; i++) { escreva(i, j) }']);
+
+        expect(resultado).toContain('ldc.i4 0');
+        expect(resultado).toContain('ldc.r8 1.5');
+        expect(resultado).toMatch(/\.locals init \([^)]*int32[^)]*float64/);
+    });
+
+    it('Valor padrão de parâmetro é calculado no chamado, pelo argumento dos omitidos', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(a: inteiro, b: inteiro = a * 2): inteiro { retorna a + b }',
+            'escreva(f(1))',
+            'escreva(f(1, 5))',
+        ]);
+
+        expect(resultado).toContain(".method public static int32 'funcao_f'(int32 'a', int32 'b', int32 '$omitidos') cil managed");
+        expect(resultado).toContain("call int32 'funcao_f'(int32, int32, int32)");
+        expect(resultado).toContain('ldarg 2');
+        expect(resultado).toContain('ldc.i4 2');
+        expect(resultado).toContain('starg 1');
+    });
+
+    it('Valor padrão em método e construtor acrescenta o argumento dos omitidos à assinatura', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'classe C {',
+            '    k: inteiro',
+            '    construtor(k: inteiro = 3) { isto.k = k }',
+            '    m(x: inteiro = 7): inteiro { retorna x + isto.k }',
+            '}',
+            'escreva(C().m())',
+        ]);
+
+        expect(resultado).toContain("instance void 'construtor'(int32 k, int32 '$omitidos') cil managed");
+        expect(resultado).toContain('callvirt instance int32 class C::m(int32, int32)');
+    });
+
+    it('Argumento nulo de chamada para parâmetro com valor padrão é testado em execução', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao nada(): texto { retorna nulo }',
+            'funcao g(s: texto = "oi") { escreva(s) }',
+            'g(nada())',
+        ]);
+
+        expect(resultado).toMatch(/call string 'funcao_nada'\(\)\s+dup\s+ldnull\s+ceq/);
+    });
+
+    it.each([
+        [['funcao f(a: inteiro, b: inteiro = 2) { escreva(a + b) }', 'f()'], 2, "Função 'f' espera de 1 a 2 argumento(s), mas recebeu 0."],
+        [
+            ['funcao m(a: inteiro = 1, b: texto) { escreva(a, b) }', 'm(5)'],
+            2,
+            "Argumento 2 da função 'm' ('b') não tem valor padrão e não pode faltar.",
+        ],
+        [
+            ['funcao m(a: inteiro,', '  b: inteiro = "x") { escreva(a) }', 'm(1)'],
+            2,
+            "Valor padrão do parâmetro 'b' da função 'm' deve ser 'inteiro', mas recebeu 'texto'.",
+        ],
+        [
+            ['classe A { m(x: inteiro = 1): inteiro { retorna x } }', 'classe B herda A { m(x: inteiro): inteiro { retorna x } }'],
+            2,
+            "Método 'B.m' sobrescreve 'A.m', e só um dos dois tem parâmetros com valor padrão, o que ainda não é suportado.",
+        ],
+    ])('Valor padrão de parâmetro em %j falha na compilação com a linha', async (codigo, linha, mensagem) => {
+        await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha,
+            message: mensagem,
+        });
+    });
+
+    it('Literal de vetor assume o tipo do destino e promove os elementos', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var v: número[] = [1]',
+            'var d: dicionario<texto, número[]> = {"a": [1]}',
+            'var m: número[][] = [[], [2]]',
+            'escreva(v, d, m)',
+        ]);
+
+        expect(resultado).toMatch(
+            /newobj instance void class \[mscorlib\]System\.Collections\.Generic\.List`1<float64>::\.ctor\(\)\s+dup\s+ldc\.i4 1\s+conv\.r8/
+        );
+        expect(resultado).not.toContain('List`1<int32>::.ctor()');
+    });
+
+    it('Ternário com ramos literais assume o tipo de vetor do destino', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var q = verdadeiro', 'var t: número[] = q ? [1] : [2]', 'escreva(t)']);
+
+        expect(resultado).not.toContain('List`1<int32>::.ctor()');
+        expect(resultado).toContain('conv.r8');
+    });
+
+    it.each([
+        [['var v = [1]', 'var w: número[] = v'], 2, "Variável 'w' é 'numero[]', mas recebeu 'inteiro[]'."],
+        [['var w: inteiro[] = [1, 2.5]'], 1, "Variável 'w' é 'inteiro[]', mas recebeu 'numero[]'."],
+    ])('Vetor que não cabe no destino em %j falha na compilação com a linha', async (codigo, linha, mensagem) => {
+        await expect(new CompiladorDotnet().compilar(codigo)).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha,
+            message: mensagem,
+        });
+    });
+
+    it('Elemento nomeado de tupla confere o tamanho e lê a posição', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var t = (1.5, 2)', 'escreva(t.segundo, t.décimo)']);
+
+        expect(resultado).toContain('ldlen');
+        expect(resultado).toMatch(/ldc\.i4 1\s+ldelem\.r8/);
+        expect(resultado).toMatch(/ldc\.i4 9\s+ldelem\.r8/);
+        expect(resultado).toContain(instrucaoTexto(" elementos e não tem o elemento 'décimo'."));
+    });
+
+    it('Elemento nomeado de tupla com parênteses falha na compilação com a linha', async () => {
+        await expect(new CompiladorDotnet().compilar(['var t = (1, 2)', 'escreva(t.primeiro())'])).rejects.toMatchObject({
+            name: 'ErroCompilador',
+            linha: 2,
+            message: "Elemento 'primeiro' de tupla não é método; use '.primeiro', sem parênteses.",
+        });
+    });
+
+    it('Concatenar aceita vários vetores e elementos soltos', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var v = [1, 2]', 'escreva(v.concatenar([], 3, [4, 5]))']);
+
+        expect(resultado.match(/::AddRange\(/g)).toHaveLength(2);
+        expect(resultado).toMatch(
+            /ldc\.i4 3\s+callvirt instance void class \[mscorlib\]System\.Collections\.Generic\.List`1<int32>::Add\(!0\)/
+        );
+    });
+
+    it('Somar concatena vetores de texto e conta os lógicos', async () => {
+        const textos = await new CompiladorDotnet().compilar(['var v = ["a", "b"]', 'var s: texto = v.somar()', 'escreva(s)']);
+        const logicos = await new CompiladorDotnet().compilar(['var v = [verdadeiro, falso]', 'var s: inteiro = v.somar()', 'escreva(s)']);
+
+        expect(textos).toContain("call string 'texto_ou_nulo'(string)");
+        expect(textos).toContain('call string [mscorlib]System.String::Concat(string, string)');
+        expect(textos).toContain('ldstr "0"');
+        expect(logicos).toMatch(/List`1<bool>::get_Item\(int32\)\s+add/);
     });
 });

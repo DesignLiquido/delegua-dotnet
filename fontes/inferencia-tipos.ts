@@ -33,6 +33,7 @@ import {
     mapearTipoColecaoChaves,
     mapearTipoColecaoValores,
     normalizarTipoVetor,
+    posicaoElementoNomeadoTupla,
     obterTipoElementoTupla,
     obterTipoElementoVetor,
     obterTiposDicionario,
@@ -201,6 +202,9 @@ export const CONVERSOES: Record<string, string> = {
     real: 'numero',
     // O valor, como texto, precisa ter uma letra só (`emitirTextoDeUmCaractere`).
     caractere: 'caractere',
+    // Novo na 1.30; aceita qualquer valor (`emitirConversaoLogica`).
+    logico: 'logico',
+    lógico: 'logico',
 };
 
 /**
@@ -294,7 +298,13 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
     // Vetor sem tipo próprio: vazio (`[]`) ou só com `nulo` (`[nulo]`).
     protected ehVetorSemTipo(construto: any): boolean {
-        return construto instanceof Vetor && construto.elementos.every((elemento: any) => this.resolverTipoConstruto(elemento) === 'nulo');
+        return (
+            construto instanceof Vetor &&
+            construto.elementos.every(
+                (elemento: any) =>
+                    !(elemento instanceof Vetor || elemento instanceof Dicionario) && this.resolverTipoConstruto(elemento) === 'nulo'
+            )
+        );
     }
 
     // Literal de texto com uma letra só (`"a"`). Os pares substitutos (como os emojis) contam
@@ -334,11 +344,56 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             return destino;
         }
 
-        if (this.dicionarioLiteralCabeNoDestino(construto, destino)) {
+        if (this.literalCabeNoDestino(construto, destino)) {
             return destino;
         }
 
         return this.resolverTipoConstruto(construto);
+    }
+
+    // Literal de dicionário ou de vetor, ou ternário com ramos assim, que assume o tipo do destino.
+    private literalCabeNoDestino(construto: any, destino: string): boolean {
+        return (
+            this.dicionarioLiteralCabeNoDestino(construto, destino) ||
+            this.vetorLiteralCabeNoDestino(construto, destino) ||
+            this.ternarioCabeNoDestino(construto, destino)
+        );
+    }
+
+    /**
+     * Ternário num lugar de tipo de vetor ou de dicionário cujos ramos cabem no destino com
+     * o tipo dele (`q ? [1] : [2]` em `numero[]`): é emitido com o tipo do destino, e cada
+     * ramo, convertido para ele.
+     */
+    private ternarioCabeNoDestino(construto: any, destino: string): boolean {
+        if (!(construto instanceof SeTernario) || !(tipoEhVetor(destino) || tipoEhDicionario(destino))) {
+            return false;
+        }
+
+        return [construto.expressaoSe, construto.expressaoSenao].every((ramo) => {
+            const tipo = this.resolverTipoParaDestino(ramo, destino);
+            return tipo === 'nulo' || this.tipoAtribuivel(tipo, destino);
+        });
+    }
+
+    /**
+     * Diz se um literal de vetor com elementos (`[1]`) ocupa um lugar do tipo de vetor
+     * `destino` (`numero[]`), com o tipo dele, como no interpretador, que guarda o literal
+     * sem conferir os elementos: cada elemento ocupa o lugar do elemento do destino, com
+     * promoção de `inteiro` a `numero`, subclasse no lugar da base, caractere no de texto e
+     * vetores e dicionários aninhados (inclusive vazios) com o tipo do destino. Só vale para
+     * literais: uma variável `inteiro[]` não ocupa um lugar `numero[]`.
+     */
+    protected vetorLiteralCabeNoDestino(construto: any, destino: string): boolean {
+        if (!(construto instanceof Vetor) || !tipoEhVetor(destino) || this.ehVetorSemTipo(construto)) {
+            return false;
+        }
+
+        const tipoElemento = obterTipoElementoVetor(destino);
+        return construto.elementos.every((elemento: any) => {
+            const tipo = this.resolverTipoParaDestino(elemento, tipoElemento);
+            return tipo === 'nulo' ? this.tipoAceitaNulo(tipoElemento) : this.tipoAtribuivel(tipo, tipoElemento);
+        });
     }
 
     /**
@@ -381,9 +436,15 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         parametros.forEach((parametro, indice) => {
             if (!parametro.semTipo) return;
 
+            // Sem argumento (ou com o literal `nulo`), vale o tipo do valor padrão.
             const argumento = argumentos[indice];
-            const tipoArgumento =
-                this.ehVetorSemTipo(argumento) || this.ehDicionarioVazio(argumento) ? 'nulo' : this.resolverTipoConstruto(argumento);
+            const usaPadrao =
+                parametro.valorPadrao && (indice >= argumentos.length || (argumento instanceof Literal && argumento.valor === null));
+            const tipoArgumento = usaPadrao
+                ? this.resolverTipoDeValorPadrao(parametros, indice)
+                : this.ehVetorSemTipo(argumento) || this.ehDicionarioVazio(argumento)
+                  ? 'nulo'
+                  : this.resolverTipoConstruto(argumento);
             if (tipoArgumento === 'nulo') {
                 this.parametrosComArgumentoSemTipo.add(parametro.semTipo.no);
                 if (parametro.tipoDelegua === undefined) completo = false;
@@ -411,6 +472,37 @@ export abstract class CompiladorInferencia extends CompiladorBase {
         return completo;
     }
 
+    /**
+     * O tipo do valor padrão do parâmetro `indice`, para um parâmetro sem tipo explícito,
+     * com as variáveis que o chamado enxerga no início: as globais e os parâmetros
+     * anteriores de tipo já conhecido. Sem tipo dedutível (um nome que o chamador não
+     * resolve, `nulo`, `[]`), devolve `nulo`, que não define o tipo do parâmetro.
+     */
+    private resolverTipoDeValorPadrao(parametros: ParametroCompilado[], indice: number): string {
+        const valorPadrao = parametros[indice].valorPadrao;
+        if (this.ehVetorSemTipo(valorPadrao) || this.ehDicionarioVazio(valorPadrao)) return 'nulo';
+
+        const variaveisAnteriores = this.variaveis;
+        this.variaveis = new Map(this.globais);
+        parametros.slice(0, indice).forEach((parametro, posicao) => {
+            if (parametro.tipoDelegua === undefined) return;
+            this.variaveis.set(parametro.nome, {
+                indice: posicao,
+                tipoCil: parametro.tipoCil,
+                tipoDelegua: parametro.tipoDelegua,
+                armazenamento: 'argumento',
+            });
+        });
+        try {
+            return this.resolverTipoConstruto(valorPadrao);
+        } catch (erro) {
+            if (erro instanceof ErroCompilador) return 'nulo';
+            throw erro;
+        } finally {
+            this.variaveis = variaveisAnteriores;
+        }
+    }
+
     // Emite um valor para um lugar do tipo esperado: promove `inteiro` a `numero` e cria
     // o vetor vazio (ou só com `nulo`) e o dicionário vazio com o tipo do destino. Use com
     // `resolverTipoParaDestino`.
@@ -429,13 +521,14 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             return;
         }
 
-        // `visitarExpressaoDicionario` emite o literal com o tipo do destino.
-        if (this.dicionarioLiteralCabeNoDestino(construto, tipoEsperado)) {
-            this.tiposDeDicionarioLiteral.set(construto, tipoEsperado);
+        // `visitarExpressaoDicionario`, `visitarExpressaoVetor` e `visitarExpressaoSeTernario`
+        // emitem o literal com o tipo do destino.
+        if (this.literalCabeNoDestino(construto, tipoEsperado)) {
+            this.tiposDeLiteralNoDestino.set(construto, tipoEsperado);
             try {
                 await construto.aceitar(this as any);
             } finally {
-                this.tiposDeDicionarioLiteral.delete(construto);
+                this.tiposDeLiteralNoDestino.delete(construto);
             }
             return;
         }
@@ -997,6 +1090,11 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             return 'texto';
         }
 
+        // No interpretador, `t.primeiro()` chama o elemento e falha: "Só pode chamar função ou classe."
+        if (tipoEhTupla(tipoObjeto) && posicaoElementoNomeadoTupla(nome) >= 0) {
+            throw new ErroCompilador(`Elemento '${nome}' de tupla não é método; use '.${nome}', sem parênteses.`);
+        }
+
         const metodoTexto = METODOS_TEXTO.get(nome);
         if (metodoTexto) {
             if (!tipoEhTexto(tipoObjeto)) {
@@ -1014,12 +1112,17 @@ export abstract class CompiladorInferencia extends CompiladorBase {
     }
 
     /**
-     * Tipo de `tamanho`, `chaves` e `valores` sem parênteses (`v.tamanho`), e de `mensagem`
-     * no erro de `pegue`, na inferência e na emissão (`visitarExpressaoAcessoMetodoOuPropriedade`).
+     * Tipo de `tamanho`, `chaves` e `valores` sem parênteses (`v.tamanho`), de `mensagem`
+     * no erro de `pegue` e dos elementos nomeados de tupla (`t.primeiro`), na inferência e na emissão (`visitarExpressaoAcessoMetodoOuPropriedade`).
      */
     protected resolverTipoAcessoNativo(nome: string, tipoObjeto: string): string {
         if (tipoObjeto === TIPO_EXCECAO && nome === 'mensagem') {
             return 'texto';
+        }
+
+        // `t.primeiro`, `t.segundo` etc. (`emitirElementoNomeadoTupla`).
+        if (tipoEhTupla(tipoObjeto) && posicaoElementoNomeadoTupla(nome) >= 0) {
+            return obterTipoElementoTupla(tipoObjeto);
         }
 
         const tipo = this.tipoMembroNativoDeColecao(nome, tipoObjeto);
@@ -1061,8 +1164,12 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             case 'removerPrimeiro':
             case 'removerUltimo':
             case 'removerÚltimo':
-            case 'somar':
                 return obterTipoElementoVetor(tipoVetor);
+            case 'somar': {
+                // Lógicos somam como números; caracteres se concatenam num texto.
+                const tipoElemento = obterTipoElementoVetor(tipoVetor);
+                return tipoElemento === 'logico' ? 'inteiro' : tipoEhTexto(tipoElemento) ? 'texto' : tipoElemento;
+            }
             case 'paraTupla':
                 return `${obterTipoElementoVetor(tipoVetor)}()`;
             default:

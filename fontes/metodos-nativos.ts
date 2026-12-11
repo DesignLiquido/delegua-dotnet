@@ -12,6 +12,7 @@ import {
     tipoEhNumerico,
     tipoEhPrimitivoSuportado,
     tipoEhTexto,
+    tipoEhVetor,
 } from './tipos';
 import { QUANTIDADE_OMITIDA } from './vetor-cil';
 
@@ -343,8 +344,8 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
      * devolvem; `inclui(x)`/`contem(x)` compara por igualdade; `juntar(separador = ",")`
      * converte os elementos como o `Array.join` do JavaScript; `removerPrimeiro()` e
      * `removerUltimo()` removem e devolvem o elemento; `fatiar(inicio, fim)` é o `slice` e
-     * `concatenar(outro)` o `concat` do JavaScript, num vetor novo; `encaixar(...)` é o
-     * `splice` (ver `ENCAIXAR_VETOR_CIL`), e `encaixar()`, o próprio vetor;`somar()` soma vetores numéricos a partir de 0;
+     * `concatenar(...)` o `concat` do JavaScript, num vetor novo; `encaixar(...)` é o
+     * `splice` (ver `ENCAIXAR_VETOR_CIL`), e `encaixar()`, o próprio vetor; `somar()` soma números e lógicos e concatena textos;
      * `paraTupla()` copia um vetor de primitivos com 2 ou mais elementos numa tupla.
      * `ordenar()` compara textos por unidade UTF-16, como o `sort()` do JavaScript.
      */
@@ -431,21 +432,51 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 return tipoVetor;
             }
             case 'concatenar': {
-                exigirArgumentos(1, 1);
-                const tipoArgumento = this.resolverTipoParaDestino(argumentos[0], tipoVetor);
-                if (tipoArgumento === 'nulo' || !this.tipoAtribuivel(tipoArgumento, tipoVetor)) {
-                    throw new ErroCompilador(`Método '${nome}' requer '${tipoVetor}', mas recebeu '${tipoArgumento}'.`, expressao.linha);
-                }
+                // Como o `concat` do JavaScript: cada argumento vetor entra com os elementos dele, e
+                // os demais, como um elemento. Num vetor de vetores, um vetor do tipo do elemento
+                // seria espalhado, e é recusado.
+                const espalhados = argumentos.map((argumento) => {
+                    const tipoArgumento = this.resolverTipoParaDestino(argumento, tipoVetor);
+                    if (tipoArgumento !== 'nulo' && this.tipoAtribuivel(tipoArgumento, tipoVetor)) return true;
+
+                    const tipoComoElemento = this.resolverTipoParaDestino(argumento, tipoElemento);
+                    if (tipoEhVetor(tipoComoElemento) && this.tipoAtribuivel(tipoComoElemento, tipoElemento)) {
+                        throw new ErroCompilador(
+                            `Método '${nome}' espalha os elementos do vetor '${tipoComoElemento}', que não cabem em '${tipoVetor}'; ` +
+                                'para acrescentá-lo como um elemento, passe-o dentro de um vetor.',
+                            expressao.linha
+                        );
+                    }
+                    const cabeComoElemento =
+                        !tipoEhVetor(tipoComoElemento) &&
+                        (tipoComoElemento === 'nulo'
+                            ? this.tipoAceitaNulo(tipoElemento)
+                            : this.tipoAtribuivel(tipoComoElemento, tipoElemento));
+                    if (!cabeComoElemento) {
+                        throw new ErroCompilador(
+                            `Método '${nome}' requer '${tipoVetor}' ou '${tipoElemento}', mas recebeu '${tipoArgumento}'.`,
+                            expressao.linha
+                        );
+                    }
+                    return false;
+                });
 
                 await objeto.aceitar(this as any);
                 this.instrucoes.push(
-                    `newobj instance void ${tipoLista}::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable\`1<!0>)`,
-                    'dup'
+                    `newobj instance void ${tipoLista}::.ctor(class [mscorlib]System.Collections.Generic.IEnumerable\`1<!0>)`
                 );
-                await this.emitirConstrutoParaTipoEsperado(argumentos[0], tipoVetor);
-                this.instrucoes.push(
-                    `callvirt instance void ${tipoLista}::AddRange(class [mscorlib]System.Collections.Generic.IEnumerable\`1<!0>)`
-                );
+                for (let indice = 0; indice < argumentos.length; indice++) {
+                    this.instrucoes.push('dup');
+                    if (espalhados[indice]) {
+                        await this.emitirConstrutoParaTipoEsperado(argumentos[indice], tipoVetor);
+                        this.instrucoes.push(
+                            `callvirt instance void ${tipoLista}::AddRange(class [mscorlib]System.Collections.Generic.IEnumerable\`1<!0>)`
+                        );
+                    } else {
+                        await this.emitirConstrutoExigindoValor(argumentos[indice], tipoElemento);
+                        this.instrucoes.push(`callvirt instance void ${tipoLista}::Add(!0)`);
+                    }
+                }
                 return tipoVetor;
             }
             case 'encaixar': {
@@ -478,23 +509,28 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 return tipoVetor;
             }
             case 'somar': {
+                // Como no interpretador: números somam a partir de 0, lógicos contam como 1 e 0, e
+                // textos se concatenam (o elemento nulo como `nulo`); o vetor vazio de textos dá
+                // o número 0, aqui o texto `0`.
                 exigirArgumentos(0, 0);
-                if (!tipoEhNumerico(tipoElemento)) {
+                const ehTexto = tipoEhTexto(tipoElemento);
+                if (!tipoEhNumerico(tipoElemento) && tipoElemento !== 'logico' && !ehTexto) {
                     throw new ErroCompilador(
-                        `Método 'somar' suportado apenas em vetores de números, mas recebeu '${tipoVetor}'.`,
+                        `Método 'somar' suportado apenas em vetores de números, lógicos e textos, mas recebeu '${tipoVetor}'.`,
                         expressao.linha
                     );
                 }
 
+                const tipoSoma = this.resolverTipoMetodoVetor(nome, tipoVetor);
                 const lista = this.reservarLocalTemporario(tipoVetor);
-                const soma = this.reservarLocalTemporario(tipoElemento);
+                const soma = this.reservarLocalTemporario(tipoSoma);
                 const indice = this.reservarLocalTemporario('inteiro');
                 const corpo = this.gerarRotulo();
                 const teste = this.gerarRotulo();
 
                 await objeto.aceitar(this as any);
                 this.emitirArmazenamentoVariavel(lista);
-                this.instrucoes.push(tipoElemento === 'inteiro' ? 'ldc.i4.0' : 'ldc.r8 0.0');
+                this.instrucoes.push(ehTexto ? instrucaoCarregarTexto('') : tipoSoma === 'inteiro' ? 'ldc.i4.0' : 'ldc.r8 0.0');
                 this.emitirArmazenamentoVariavel(soma);
                 this.instrucoes.push('ldc.i4.0');
                 this.emitirArmazenamentoVariavel(indice);
@@ -504,7 +540,13 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 this.emitirCarregamentoVariavel(soma);
                 this.emitirCarregamentoVariavel(lista);
                 this.emitirCarregamentoVariavel(indice);
-                this.instrucoes.push(`callvirt instance !0 ${tipoLista}::get_Item(int32)`, 'add');
+                this.instrucoes.push(`callvirt instance !0 ${tipoLista}::get_Item(int32)`);
+                if (ehTexto) {
+                    this.emitirTextoOuNulo();
+                    this.instrucoes.push('call string [mscorlib]System.String::Concat(string, string)');
+                } else {
+                    this.instrucoes.push('add');
+                }
                 this.emitirArmazenamentoVariavel(soma);
                 this.emitirCarregamentoVariavel(indice);
                 this.instrucoes.push('ldc.i4.1', 'add');
@@ -514,8 +556,19 @@ export abstract class CompiladorMetodosNativos extends CompiladorEscrita {
                 this.emitirCarregamentoVariavel(indice);
                 this.emitirCarregamentoVariavel(lista);
                 this.instrucoes.push(`callvirt instance int32 ${tipoLista}::get_Count()`, `blt ${corpo}`);
+                if (ehTexto) {
+                    const naoVazio = this.gerarRotulo();
+                    this.emitirCarregamentoVariavel(lista);
+                    this.instrucoes.push(
+                        `callvirt instance int32 ${tipoLista}::get_Count()`,
+                        `brtrue ${naoVazio}`,
+                        instrucaoCarregarTexto('0')
+                    );
+                    this.emitirArmazenamentoVariavel(soma);
+                    this.emitirRotulo(naoVazio);
+                }
                 this.emitirCarregamentoVariavel(soma);
-                return tipoElemento;
+                return tipoSoma;
             }
             case 'paraTupla': {
                 exigirArgumentos(0, 0);

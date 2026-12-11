@@ -53,11 +53,16 @@ import {
     instrucaoCarregarTexto,
     instrucaoValorPadrao,
     normalizarTipo,
+    obterTipoElementoTupla,
     obterTipoElementoVetor,
     obterTiposDicionario,
     tipoEhDicionario,
     tipoEhNumerico,
     tipoEhTexto,
+    tipoEhTupla,
+    temValorPadrao,
+    tiposCilDaAssinatura,
+    NOME_ARGUMENTO_OMITIDOS,
     tipoEhVetor,
     tipoGuardaNuloEmPresenca,
     parametroTruncaNumero,
@@ -165,37 +170,6 @@ class AvaliadorSintaticoComLinha extends AvaliadorSintatico {
     protected sincronizar(indiceInicioDeclaracao?: number): void {
         this.linhaAntesDeSincronizar = this.simbolos[this.atual - 1]?.linha;
         super.sincronizar(indiceInicioDeclaracao);
-    }
-
-    /**
-     * Nas funções, `funcao.tipoExplicito` diz se o tipo de retorno foi anotado; nos métodos
-     * de classe, o parser não o preenche. Aqui ele é preenchido também nos métodos: o
-     * método começa no nome (`this.atual`), e o tipo é anotado quando o `)` que fecha os
-     * parâmetros é seguido de `:`.
-     */
-    protected async analisarMembroMetodo(
-        ehEstatico: boolean,
-        modificadorAcesso: any,
-        ehAbstratoPadrao: boolean,
-        ehAbstrata: boolean,
-        ehEstrangeira: boolean,
-        metodos: FuncaoDeclaracao[],
-        docAtual: any
-    ): Promise<void> {
-        const inicio = this.atual;
-        const quantidade = metodos.length;
-        await super.analisarMembroMetodo(ehEstatico, modificadorAcesso, ehAbstratoPadrao, ehAbstrata, ehEstrangeira, metodos, docAtual);
-        if (metodos.length <= quantidade) return;
-
-        let profundidade = 0;
-        for (let indice = inicio + 1; indice < this.simbolos.length; indice++) {
-            const tipo = this.simbolos[indice].tipo;
-            if (tipo === 'PARENTESE_ESQUERDO') profundidade++;
-            if (tipo === 'PARENTESE_DIREITO' && --profundidade === 0) {
-                if (this.simbolos[indice + 1]?.tipo === 'DOIS_PONTOS') metodos[quantidade].funcao.tipoExplicito = true;
-                return;
-            }
-        }
     }
 }
 
@@ -362,7 +336,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.nomesQueRecebemNulo = new Set();
         this.primeiraAtribuicaoDeNulo = new Map();
         this.parametrosComArgumentoSemTipo = new Set();
-        this.tiposDeDicionarioLiteral = new Map();
+        this.tiposDeLiteralNoDestino = new Map();
 
         for (const declaracao of declaracoes) {
             if (declaracao instanceof Classe) {
@@ -650,11 +624,19 @@ ${metodo.corpo}`
             );
         }
 
+        if (funcao.parametros.length > 31 && funcao.parametros.some((parametro: any) => parametro.valorPadrao)) {
+            throw new ErroCompilador(
+                `${nomeDescrito} tem valores padrão e mais de 31 parâmetros, o que ainda não é suportado.`,
+                declaracao.linha
+            );
+        }
+
         return funcao.parametros.map((parametro: any) => {
             const nome = parametro.nome.lexema;
+            const valorPadrao = parametro.valorPadrao || undefined;
             if (!semTipo(parametro)) {
                 const tipoDelegua = normalizarTipo(parametro.tipoDado);
-                return { nome, tipoDelegua, tipoCil: this.mapearTipoCil(tipoDelegua) };
+                return { nome, tipoDelegua, tipoCil: this.mapearTipoCil(tipoDelegua), valorPadrao };
             }
 
             const tipoDelegua = this.tiposDeParametros.get(parametro);
@@ -663,6 +645,7 @@ ${metodo.corpo}`
                 tipoDelegua,
                 tipoCil: tipoDelegua === undefined ? undefined : this.mapearTipoCil(tipoDelegua),
                 semTipo: { no: parametro, dono, linha: declaracao.linha },
+                valorPadrao,
             };
         });
     }
@@ -1382,8 +1365,16 @@ ${metodo.corpo}`
             );
         }
 
-        const assinatura = (alvo: MetodoClasseCompilado) =>
-            `${alvo.tipoRetornoCil}(${alvo.parametros.map((parametro) => parametro.tipoCil).join(', ')})`;
+        // Com valor padrão, a assinatura ganha o `int32` dos omitidos: os dois métodos precisam
+        // ter, ou não ter, algum parâmetro com valor padrão.
+        if (temValorPadrao(metodo.parametros) !== temValorPadrao(metodoBase.metodo.parametros)) {
+            throw new ErroCompilador(
+                `Método '${classe.nome}.${metodo.nome}' sobrescreve '${metodoBase.classeDona.nome}.${metodo.nome}', e só um dos dois tem ` +
+                    'parâmetros com valor padrão, o que ainda não é suportado.'
+            );
+        }
+
+        const assinatura = (alvo: MetodoClasseCompilado) => `${alvo.tipoRetornoCil}(${tiposCilDaAssinatura(alvo.parametros)})`;
         if (assinatura(metodo) !== assinatura(metodoBase.metodo)) {
             throw new ErroCompilador(
                 `Método '${classe.nome}.${metodo.nome}' sobrescreve '${metodoBase.classeDona.nome}.${metodo.nome}' com outra assinatura, o que ainda não é suportado.`
@@ -1432,9 +1423,10 @@ ${metodo.corpo}`
             funcaoAtual: null,
             metodoClasseAtual: metodoClasse,
             cabecalho: () =>
-                `.method public hidebysig ${modificadores}instance ${metodoClasse.tipoRetornoCil} ${metodoClasse.nomeCil}(${metodoClasse.parametros
-                    .map((parametro) => `${parametro.tipoCil} ${parametro.nome}`)
-                    .join(', ')}) cil managed`,
+                `.method public hidebysig ${modificadores}instance ${metodoClasse.tipoRetornoCil} ${metodoClasse.nomeCil}(${[
+                    ...metodoClasse.parametros.map((parametro) => `${parametro.tipoCil} ${parametro.nome}`),
+                    ...(temValorPadrao(metodoClasse.parametros) ? [`int32 ${NOME_ARGUMENTO_OMITIDOS}`] : []),
+                ].join(', ')}) cil managed`,
             recuoDasChaves: '  ',
         });
     }
@@ -1470,6 +1462,7 @@ ${metodo.corpo}`
                 });
             }
             this.criarPresencaDeParametros(metodo.parametros);
+            await this.emitirValoresPadrao(metodo.parametros, metodo.primeiroArgumento);
 
             for (const item of metodo.corpo) {
                 await item.aceitar(this as any);
@@ -1493,6 +1486,46 @@ ${metodo.corpo}`
             );
         } finally {
             this.restaurarEstadoCompilacao(estadoAnterior);
+        }
+    }
+
+    /**
+     * Início do corpo de uma função ou método com valores padrão: cada parâmetro cujo bit
+     * está ligado no argumento dos omitidos (`NOME_ARGUMENTO_OMITIDOS`) recebe o valor
+     * padrão, calculado aqui, em ordem, como no interpretador: enxerga os parâmetros
+     * anteriores, `isto` e as variáveis globais, e é avaliado a cada chamada.
+     */
+    private async emitirValoresPadrao(parametros: ParametroCompilado[], primeiroArgumento: number): Promise<void> {
+        if (!temValorPadrao(parametros)) return;
+
+        const dono = this.funcaoAtual
+            ? `da função '${this.funcaoAtual.nome}'`
+            : this.metodoClasseAtual.eConstrutor
+              ? `do construtor '${this.classeAtual.nome}'`
+              : `do método '${this.classeAtual.nome}.${this.metodoClasseAtual.nome}'`;
+        for (let indice = 0; indice < parametros.length; indice++) {
+            const parametro = parametros[indice];
+            if (!parametro.valorPadrao) continue;
+
+            const tipoValor = this.resolverTipoParaDestino(parametro.valorPadrao, parametro.tipoDelegua);
+            const truncar = parametroTruncaNumero(parametro) && tipoValor === 'numero';
+            if (!truncar && !this.tipoAtribuivel(tipoValor, parametro.tipoDelegua)) {
+                throw new ErroCompilador(
+                    `Valor padrão do parâmetro '${parametro.nome}' ${dono} deve ser '${parametro.tipoDelegua}', mas recebeu '${tipoValor}'.`,
+                    parametro.valorPadrao.linha
+                );
+            }
+
+            const fim = this.gerarRotulo();
+            this.instrucoes.push(`ldarg ${primeiroArgumento + parametros.length}`, `ldc.i4 ${1 << indice}`, 'and', `brfalse ${fim}`);
+            await this.emitirConstrutoExigindoValor(parametro.valorPadrao, parametro.tipoDelegua, truncar);
+            const variavel = this.variaveis.get(parametro.nome);
+            this.emitirArmazenamentoVariavel(variavel);
+            if (variavel.presenca) {
+                this.instrucoes.push('ldc.i4.1');
+                this.emitirArmazenamentoVariavel(variavel.presenca);
+            }
+            this.emitirRotulo(fim);
         }
     }
 
@@ -1597,9 +1630,10 @@ ${metodo.corpo}`
                 funcaoAtual: funcao,
                 metodoClasseAtual: null,
                 cabecalho: () =>
-                    `.method public static ${funcao.tipoRetornoCil} ${funcao.nomeCil}(${funcao.parametros
-                        .map((parametro) => `${parametro.tipoCil} '${parametro.nome}'`)
-                        .join(', ')}) cil managed`,
+                    `.method public static ${funcao.tipoRetornoCil} ${funcao.nomeCil}(${[
+                        ...funcao.parametros.map((parametro) => `${parametro.tipoCil} '${parametro.nome}'`),
+                        ...(temValorPadrao(funcao.parametros) ? [`int32 ${NOME_ARGUMENTO_OMITIDOS}`] : []),
+                    ].join(', ')}) cil managed`,
                 recuoDasChaves: '',
             })
         );
@@ -1624,7 +1658,7 @@ ${metodo.corpo}`
     }
 
     /**
-     * `para cada x em v` (ou `de v`) sobre vetores e textos. Como no interpretador, o
+     * `para cada x em v` (ou `de v`) sobre vetores, tuplas e textos. Como no interpretador, o
      * laço anda por índice e relê o tamanho a cada volta, então enxerga elementos
      * adicionados durante a iteração; e a variável de iteração pertence ao escopo de
      * fora: reaproveita uma variável já visível do mesmo tipo e continua visível depois
@@ -1646,6 +1680,8 @@ ${metodo.corpo}`
         let tipoElemento: string;
         if (tipoEhVetor(tipoColecao)) {
             tipoElemento = obterTipoElementoVetor(tipoColecao);
+        } else if (tipoEhTupla(tipoColecao)) {
+            tipoElemento = obterTipoElementoTupla(tipoColecao);
         } else if (tipoEhTexto(tipoColecao)) {
             // Cada elemento de um texto é um caractere, como no interpretador.
             tipoElemento = 'caractere';
@@ -1658,7 +1694,7 @@ ${metodo.corpo}`
             );
         } else {
             throw new ErroCompilador(
-                `'para cada' suportado apenas em vetores, textos e dicionários nesta fase do compilador, mas recebeu '${tipoColecao}'.`,
+                `'para cada' suportado apenas em vetores, tuplas, textos e dicionários nesta fase do compilador, mas recebeu '${tipoColecao}'.`,
                 declaracao.linha
             );
         }
@@ -1691,6 +1727,8 @@ ${metodo.corpo}`
         this.emitirCarregamentoVariavel(indice);
         if (tipoEhTexto(tipoColecao)) {
             this.instrucoes.push('ldc.i4.1', 'callvirt instance string [mscorlib]System.String::Substring(int32, int32)');
+        } else if (tipoEhTupla(tipoColecao)) {
+            this.instrucoes.push(this.instrucaoCarregarElementoTupla(tipoElemento));
         } else {
             this.instrucoes.push(`callvirt instance !0 ${this.mapearTipoCil(tipoColecao)}::get_Item(int32)`);
         }
@@ -2037,10 +2075,13 @@ ${metodo.corpo}`
     }
 
     async visitarDeclaracaoPara(declaracao: Para): Promise<any> {
-        const inicializador = Array.isArray(declaracao.inicializador) ? declaracao.inicializador[0] : declaracao.inicializador;
-
-        if (inicializador) {
-            await inicializador.aceitar(this as any);
+        // `para (var i, j = 0, 10; ...)` chega como um vetor de declarações `var`, que ficam,
+        // como a de uma variável só, no escopo de fora do laço.
+        const inicializadores = Array.isArray(declaracao.inicializador) ? declaracao.inicializador : [declaracao.inicializador];
+        for (const inicializador of inicializadores) {
+            if (inicializador) {
+                await inicializador.aceitar(this as any);
+            }
         }
 
         const rotuloInicio = this.gerarRotulo();

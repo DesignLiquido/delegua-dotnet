@@ -174,9 +174,10 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     // Parâmetros sem tipo que receberam, na tentativa atual, um argumento sem tipo próprio
     // (`nulo`, `[]`, `{}`), para a mensagem de erro quando nenhuma chamada define o tipo.
     protected parametrosComArgumentoSemTipo: Set<object>;
-    // Literais de dicionário emitidos com o tipo do lugar que os recebe
-    // (`emitirConstrutoParaTipoEsperado`), como `{"a": 1}` em `dicionario<texto,numero>`.
-    protected tiposDeDicionarioLiteral: Map<object, string>;
+    // Literais de dicionário e de vetor emitidos com o tipo do lugar que os recebe
+    // (`emitirConstrutoParaTipoEsperado`), como `{"a": 1}` em `dicionario<texto,numero>` e
+    // `[1]` em `numero[]`.
+    protected tiposDeLiteralNoDestino: Map<object, string>;
 
     protected calcularLimitePilha(): number {
         // Cada instrução que aumenta a pilha acrescenta no máximo um valor.
