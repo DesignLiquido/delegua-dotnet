@@ -334,7 +334,35 @@ export abstract class CompiladorInferencia extends CompiladorBase {
             return destino;
         }
 
+        if (this.dicionarioLiteralCabeNoDestino(construto, destino)) {
+            return destino;
+        }
+
         return this.resolverTipoConstruto(construto);
+    }
+
+    /**
+     * Diz se um literal de dicionário (`{"a": 1}`) ocupa um lugar do tipo de dicionário
+     * `destino` (`dicionario<texto,numero>`), com o tipo dele: cada chave é texto ou do tipo
+     * da chave do destino (como o índice, em `resolverTipoIndiceDicionario`), e cada valor
+     * ocupa o lugar do valor, com promoção de `inteiro` a `numero` e vetores e dicionários
+     * aninhados (inclusive vazios) com o tipo do destino. Fora disso, o literal fica com o
+     * tipo próprio, e quem o recebe recusa a diferença.
+     */
+    protected dicionarioLiteralCabeNoDestino(construto: any, destino: string): boolean {
+        if (!(construto instanceof Dicionario) || !tipoEhDicionario(destino)) {
+            return false;
+        }
+
+        const tipos = obterTiposDicionario(destino);
+        const chavesCabem = construto.chaves.every((chave: any) => {
+            const tipoChave = this.resolverTipoConstruto(chave);
+            return tipoEhTexto(tipoChave) || this.tipoAtribuivel(tipoChave, tipos.chave);
+        });
+        return (
+            chavesCabem &&
+            construto.valores.every((valor: any) => this.tipoAtribuivel(this.resolverTipoParaDestino(valor, tipos.valor), tipos.valor))
+        );
     }
 
     /**
@@ -398,6 +426,17 @@ export abstract class CompiladorInferencia extends CompiladorBase {
 
         if (this.ehDicionarioVazio(construto) && tipoEhDicionario(tipoEsperado)) {
             this.instrucoes.push(`newobj instance void ${this.mapearTipoCil(tipoEsperado)}::.ctor()`);
+            return;
+        }
+
+        // `visitarExpressaoDicionario` emite o literal com o tipo do destino.
+        if (this.dicionarioLiteralCabeNoDestino(construto, tipoEsperado)) {
+            this.tiposDeDicionarioLiteral.set(construto, tipoEsperado);
+            try {
+                await construto.aceitar(this as any);
+            } finally {
+                this.tiposDeDicionarioLiteral.delete(construto);
+            }
             return;
         }
 
@@ -867,10 +906,15 @@ export abstract class CompiladorInferencia extends CompiladorBase {
      */
     protected resolverTipoTernario(expressao: SeTernario): string {
         // Um ramo `[]` (ou `[nulo]`) assume o tipo do outro.
-        const tipoSe = this.ehVetorSemTipo(expressao.expressaoSe)
+        let tipoSe = this.ehVetorSemTipo(expressao.expressaoSe)
             ? this.resolverTipoParaDestino(expressao.expressaoSe, this.resolverTipoConstruto(expressao.expressaoSenao))
             : this.resolverTipoConstruto(expressao.expressaoSe);
         const tipoSenao = this.resolverTipoParaDestino(expressao.expressaoSenao, tipoSe);
+        // Um literal de dicionário no primeiro ramo pode assumir o tipo do segundo
+        // (`{"a": 1}` com `{"b": 2.5}` dá `dicionario<texto,numero>`).
+        if (tipoSenao !== tipoSe && this.dicionarioLiteralCabeNoDestino(expressao.expressaoSe, tipoSenao)) {
+            tipoSe = tipoSenao;
+        }
         if (tipoSe !== 'vazio' && this.tipoAtribuivel(tipoSenao, tipoSe)) return tipoSe;
         if (tipoSenao !== 'vazio' && this.tipoAtribuivel(tipoSe, tipoSenao)) return tipoSenao;
 

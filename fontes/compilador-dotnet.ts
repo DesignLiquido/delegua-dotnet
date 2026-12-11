@@ -362,6 +362,7 @@ export class CompiladorDotnet extends CompiladorExpressoes {
         this.nomesQueRecebemNulo = new Set();
         this.primeiraAtribuicaoDeNulo = new Map();
         this.parametrosComArgumentoSemTipo = new Set();
+        this.tiposDeDicionarioLiteral = new Map();
 
         for (const declaracao of declaracoes) {
             if (declaracao instanceof Classe) {
@@ -822,6 +823,12 @@ ${metodo.corpo}`
             ? this.resolverTipoParaDestino(declaracao.inicializador, tipoDeclarado)
             : this.resolverTipoConstruto(declaracao.inicializador);
         let tipoDelegua = tipoDeclarado ?? tipoInicializador;
+        // `var d: dicionario = {"a": 1}`: a anotação sem os tipos fica com os do valor.
+        // Com `nulo`, não há como deduzir os tipos, e `mapearTipoCil` recusa a anotação.
+        if (tipoDelegua === 'dicionario') {
+            if (!tipoEhDicionario(tipoInicializador)) this.mapearTipoCil(tipoDelegua);
+            tipoDelegua = tipoInicializador;
+        }
         if (tipoDelegua === 'inteiro' && this.ehDeclaracaoAlargada(declaracao)) {
             tipoDelegua = 'numero';
         }

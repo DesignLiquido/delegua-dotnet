@@ -501,7 +501,8 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
     }
 
     async visitarExpressaoDicionario(expressao: Dicionario): Promise<string> {
-        const tipoDicionario = this.resolverTipoConstruto(expressao);
+        // O literal num lugar de tipo de dicionário tem o tipo dele (`emitirConstrutoParaTipoEsperado`).
+        const tipoDicionario = this.tiposDeDicionarioLiteral.get(expressao) ?? this.resolverTipoConstruto(expressao);
         const tipos = obterTiposDicionario(tipoDicionario);
         const tipoDicionarioCil = this.mapearTipoCil(tipoDicionario);
 
@@ -509,7 +510,8 @@ export abstract class CompiladorExpressoes extends CompiladorMetodosNativos {
 
         for (let indice = 0; indice < expressao.chaves.length; indice++) {
             this.instrucoes.push('dup');
-            await this.emitirChaveDicionario(expressao.chaves[indice], tipos.chave);
+            const chave = expressao.chaves[indice];
+            await this.emitirChaveDicionario(chave, this.resolverTipoIndiceDicionario(chave, tipos.chave));
 
             const valor = expressao.valores[indice];
             await this.emitirConstrutoExigindoValor(valor, tipos.valor);

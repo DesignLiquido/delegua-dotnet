@@ -146,9 +146,37 @@ export const TIPO_DICIONARIO_CIL = 'class [mscorlib]System.Collections.Generic.D
 export function normalizarTipo(tipo: string): string {
     // O parser escreve `real` para `real`, `decimal` e literais com ponto decimal.
     if (tipo?.endsWith('[]')) return `${normalizarTipo(tipo.slice(0, -2))}[]`;
+    const dicionario = normalizarTipoDicionarioAnotado(tipo);
+    if (dicionario) return dicionario;
     if (tipo === 'número' || tipo === 'real') return 'numero';
     if (tipo === 'lógico') return 'logico';
+    if (tipo === 'dicionário') return 'dicionario';
     return tipo;
+}
+
+/**
+ * Anotação de dicionário com os tipos (`dicionario<texto, inteiro>`, `dicionário< texto ,
+ * número >`, `dicionario<texto, dicionario<texto, inteiro>>`) no tipo interno, sem espaços
+ * nem acentos: `dicionario<texto,inteiro>`. Devolve `undefined` para os demais tipos.
+ */
+function normalizarTipoDicionarioAnotado(tipo: string): string | undefined {
+    const partes = /^\s*dicion[aá]rio\s*<([^]*)>\s*$/.exec(tipo ?? '');
+    if (!partes) return undefined;
+
+    const conteudo = partes[1];
+    let profundidade = 0;
+    for (let posicao = 0; posicao < conteudo.length; posicao++) {
+        const caractere = conteudo[posicao];
+        if (caractere === '<') profundidade++;
+        else if (caractere === '>') profundidade--;
+        else if (caractere === ',' && profundidade === 0) {
+            const chave = normalizarTipo(conteudo.slice(0, posicao).trim());
+            const valor = normalizarTipo(conteudo.slice(posicao + 1).trim());
+            return chave && valor ? criarTipoDicionario(chave, valor) : undefined;
+        }
+    }
+
+    return undefined;
 }
 
 export function tipoEhNumerico(tipo: string): boolean {

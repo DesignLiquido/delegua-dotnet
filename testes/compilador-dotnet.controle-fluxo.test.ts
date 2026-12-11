@@ -865,13 +865,122 @@ describe('CompiladorDotnet - Controle de fluxo', () => {
     it.each([
         ['escreva({"a": [1], "b": 2})', 'dicionário com tipos incompatíveis não é suportado nesta fase do compilador.'],
         ['funcao f(x: dicionario) { }', "Tipo 'dicionário' sem os tipos da chave e do valor não é suportado nesta fase do compilador."],
+        [
+            'funcao f(): dicionário { retorna {"a": 1} }',
+            "Tipo 'dicionário' sem os tipos da chave e do valor não é suportado nesta fase do compilador.",
+        ],
         ['classe C { d: dicionário }', "Tipo 'dicionário' sem os tipos da chave e do valor não é suportado nesta fase do compilador."],
-    ])('Dicionário sem suporte: %s', async (codigo, message) => {
+        ['var d: dicionario', "Tipo 'dicionário' sem os tipos da chave e do valor não é suportado nesta fase do compilador."],
+        ['var d: dicionario = nulo', "Tipo 'dicionário' sem os tipos da chave e do valor não é suportado nesta fase do compilador."],
+        ['var d: dicionario = {}', 'Não foi possível deduzir o tipo de dicionário vazio.'],
+        ['var d: dicionario<inteiro[], texto> = {}', "Chave de dicionário deve ser de tipo primitivo, mas é 'inteiro[]'."],
+        [
+            'var d: dicionario<texto, inteiro> = {"a": "x"}',
+            "Variável 'd' é 'dicionario<texto,inteiro>', mas recebeu 'dicionario<texto,texto>'.",
+        ],
+        [
+            'var d: dicionario<texto, inteiro> = {"a": 2.5}',
+            "Variável 'd' é 'dicionario<texto,inteiro>', mas recebeu 'dicionario<texto,numero>'.",
+        ],
+        [
+            'var d: dicionario<texto, inteiro> = {1: 2}',
+            "Variável 'd' é 'dicionario<texto,inteiro>', mas recebeu 'dicionario<inteiro,inteiro>'.",
+        ],
+        [
+            'var d: dicionario<texto, número[]> = {"a": [1]}',
+            "Variável 'd' é 'dicionario<texto,numero[]>', mas recebeu 'dicionario<texto,inteiro[]>'.",
+        ],
+        [
+            'var d: dicionario<texto, inteiro> = {"a": nulo}',
+            "Nulo como valor do tipo 'inteiro' só é suportado em variáveis nesta fase do compilador.",
+        ],
+        [
+            'funcao f(d: dicionario<texto, inteiro>) { } f({"a": "x"})',
+            "Argumento 1 da função 'f' deve ser 'dicionario<texto,inteiro>', mas recebeu 'dicionario<texto,texto>'.",
+        ],
+        [
+            'funcao f(d: dicionario<texto, número>) { } var x = {"a": 1} f(x)',
+            "Argumento 1 da função 'f' deve ser 'dicionario<texto,numero>', mas recebeu 'dicionario<texto,inteiro>'.",
+        ],
+        [
+            'funcao g(): dicionario<texto, inteiro> { retorna {"a": "x"} }',
+            "'g' retorna 'dicionario<texto,inteiro>', mas recebeu 'dicionario<texto,texto>'.",
+        ],
+        [
+            'var d: dicionario<texto, inteiro> = {"a": 1} d = {"b": "x"}',
+            "Não pode atribuir valor do tipo 'dicionario<texto,texto>' à variável 'd' do tipo 'dicionario<texto,inteiro>'.",
+        ],
+        [
+            'var d: dicionario<texto, inteiro> = {"a": 1} d["b"] = "x"',
+            "Não pode atribuir valor do tipo 'texto' a dicionário de valores 'inteiro'.",
+        ],
+    ])('Dicionário sem suporte ou de tipo incompatível: %s', async (codigo, message) => {
         await expect(new CompiladorDotnet().compilar(['escreva(0)', codigo])).rejects.toMatchObject({
             name: 'ErroCompilador',
             linha: 2,
             message,
         });
+    });
+
+    const DICIONARIO_TEXTO_INTEIRO = 'class [mscorlib]System.Collections.Generic.Dictionary`2<string, int32>';
+    const DICIONARIO_TEXTO_NUMERO = 'class [mscorlib]System.Collections.Generic.Dictionary`2<string, float64>';
+
+    it('Dicionário anotado com os tipos compila em variável, com vazio, nulo e sem valor', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var a: dicionario<texto, inteiro> = {"a": 1}',
+            'var b: dicionário< texto , número > = {"b": 2}',
+            'var c: dicionario<texto,inteiro> = {}',
+            'var n: dicionario<texto, inteiro> = nulo',
+            'var s: dicionario<texto, inteiro>',
+            'escreva(a, b, c, n, s)',
+        ]);
+
+        expect(resultado).toContain(
+            `.locals init (${DICIONARIO_TEXTO_INTEIRO} V_0, ${DICIONARIO_TEXTO_NUMERO} V_1, ${DICIONARIO_TEXTO_INTEIRO} V_2`
+        );
+        // O valor `inteiro` do literal é promovido no dicionário de `numero`.
+        expect(resultado).toMatch(/ldstr "b"\s+ldc.i4 2\s+conv.r8\s+callvirt instance void [^\n]*<string, float64>::set_Item/);
+        expect(resultado).toMatch(/ldnull\s+stloc 3\s+ldnull\s+stloc 4/);
+    });
+
+    it('Dicionário anotado compila em parâmetro, retorno e propriedade', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(d: dicionario<texto, número>): dicionario<texto, inteiro[]> { retorna {"a": [1]} }',
+            'classe C { d: dicionario<inteiro, texto> }',
+            'escreva(f({"x": 1}), C().d)',
+        ]);
+
+        expect(resultado).toContain(
+            `class [mscorlib]System.Collections.Generic.Dictionary\`2<string, class [mscorlib]System.Collections.Generic.List\`1<int32>> 'funcao_f'(${DICIONARIO_TEXTO_NUMERO} 'd')`
+        );
+        expect(resultado).toContain(`.field public class [mscorlib]System.Collections.Generic.Dictionary\`2<string, string> d`);
+        expect(resultado).toMatch(/ldstr "x"\s+ldc.i4 1\s+conv.r8/);
+    });
+
+    it('Dicionário de dicionários anotado cria o interno vazio com o tipo do destino', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'var d: dicionario<texto, dicionario<texto, número>> = {"x": {}, "y": {"a": 1}}',
+            'escreva(d)',
+        ]);
+
+        expect(resultado).toMatch(/ldstr "x"\s+newobj instance void [^\n]*Dictionary`2<string, float64>::\.ctor\(\)/);
+        expect(resultado).toMatch(/ldstr "a"\s+ldc.i4 1\s+conv.r8/);
+    });
+
+    it('Dicionário inferido passa por variável a parâmetro anotado com os mesmos tipos', async () => {
+        const resultado = await new CompiladorDotnet().compilar([
+            'funcao f(d: dicionario<texto, inteiro>): inteiro { retorna d["a"] }',
+            'var x = {"a": 5}',
+            'escreva(f(x))',
+        ]);
+
+        expect(resultado).toMatch(/ldloc 0\s+call int32 'funcao_f'/);
+    });
+
+    it('Anotação dicionario sem os tipos fica com os do valor na declaração', async () => {
+        const resultado = await new CompiladorDotnet().compilar(['var d: dicionario = {"a": 1}', 'escreva(d)']);
+
+        expect(resultado).toContain(`.locals init (${DICIONARIO_TEXTO_INTEIRO} V_0`);
     });
 
     it('Texto maiusculo e minusculo compilam para ToUpper/ToLower', async () => {

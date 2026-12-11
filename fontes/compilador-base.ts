@@ -23,6 +23,7 @@ import {
     obterTipoElementoVetor,
     obterTiposDicionario,
     tipoEhDicionario,
+    tipoEhPrimitivoSuportado,
     tipoEhTexto,
     tipoEhTupla,
     tipoEhVetor,
@@ -173,6 +174,9 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
     // Parâmetros sem tipo que receberam, na tentativa atual, um argumento sem tipo próprio
     // (`nulo`, `[]`, `{}`), para a mensagem de erro quando nenhuma chamada define o tipo.
     protected parametrosComArgumentoSemTipo: Set<object>;
+    // Literais de dicionário emitidos com o tipo do lugar que os recebe
+    // (`emitirConstrutoParaTipoEsperado`), como `{"a": 1}` em `dicionario<texto,numero>`.
+    protected tiposDeDicionarioLiteral: Map<object, string>;
 
     protected calcularLimitePilha(): number {
         // Cada instrução que aumenta a pilha acrescenta no máximo um valor.
@@ -412,12 +416,15 @@ export abstract class CompiladorBase extends VisitanteBaseNaoImplementado {
         }
 
         if (tipoEhDicionario(tipoDelegua)) {
+            // As chaves são primitivas e viram texto no CIL (`Dictionary<string, V>`).
             const tipos = obterTiposDicionario(tipoDelegua);
+            if (!tipoEhPrimitivoSuportado(tipos.chave)) {
+                throw new ErroCompilador(`Chave de dicionário deve ser de tipo primitivo, mas é '${tipos.chave}'.`);
+            }
             return this.mapearTipoDicionarioCil(tipos.valor);
         }
 
-        // A anotação `dicionario` não diz os tipos da chave e do valor, e o parser de Delégua
-        // recusa a forma `dicionario<texto, inteiro>`.
+        // A anotação `dicionario`, sem `<chave, valor>`, não diz os tipos da chave e do valor.
         if (tipoDelegua === 'dicionario' || tipoDelegua === 'dicionário') {
             throw new ErroCompilador("Tipo 'dicionário' sem os tipos da chave e do valor não é suportado nesta fase do compilador.");
         }

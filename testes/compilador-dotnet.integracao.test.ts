@@ -4418,6 +4418,97 @@ const casosComparadosComInterpretador: [string, string[]][] = [
             'escreva(dk, c)',
         ],
     ],
+    [
+        'Dicionários anotados com os tipos em variáveis, com vazio, nulo e sem valor',
+        [
+            'var d: dicionario<texto, inteiro> = {"a": 1, "b": 2}',
+            'escreva(d, d["a"])',
+            'var v: dicionário< texto , número > = {}',
+            'v["x"] = 1',
+            'v["y"] = 2.5',
+            'escreva(v, v["x"] / 2)',
+            'var n: dicionario<texto, inteiro> = nulo',
+            'escreva(n)',
+            'n = {"z": 3}',
+            'escreva(n)',
+            'var s: dicionario<texto,inteiro>',
+            'escreva(s)',
+            's = {"q": 4}',
+            's["r"] = 5',
+            'escreva(s, s.tamanho())',
+            'var p: dicionario<texto, número> = {"a": 1, "b": 2.5}',
+            'p = {"c": 2}',
+            'escreva(p)',
+            'var t: dicionario = {"a": verdadeiro}',
+            'escreva(t)',
+        ],
+    ],
+    [
+        'Dicionários anotados em parâmetros, retornos e propriedades',
+        [
+            'funcao soma(d: dicionario<texto, inteiro>): inteiro {',
+            '    var total = 0',
+            '    para cada {k, v} em d { total = total + v }',
+            '    retorna total',
+            '}',
+            'escreva(soma({"a": 1, "b": 2}))',
+            'funcao media(d: dicionario<texto, número>) { escreva(d) }',
+            'media({"a": 1, "b": 2.5})',
+            'media({})',
+            'media(nulo)',
+            'funcao criar(): dicionario<texto, inteiro> { retorna {"x": 1} }',
+            'escreva(criar())',
+            'funcao nada(): dicionario<texto, inteiro> { }',
+            'escreva(nada())',
+            'classe C {',
+            '    d: dicionario<texto, número>',
+            '    soma(m: dicionario<texto, inteiro>): dicionario<texto, inteiro> {',
+            '        retorna {"t": m["x"] + 1}',
+            '    }',
+            '}',
+            'var c = C()',
+            'escreva(c.d)',
+            'escreva(C().d == nulo)',
+            'c.d = {"a": 1}',
+            'c.d["b"] = 3',
+            'escreva(c.d)',
+            'escreva(c.soma({"x": 4}))',
+            'var global: dicionario<texto, inteiro> = {"a": 1}',
+            'funcao mudar() { global["b"] = 2 }',
+            'mudar()',
+            'escreva(global)',
+        ],
+    ],
+    [
+        'Dicionários anotados com valores compostos e chaves não texto',
+        [
+            'var vs: dicionario<texto, inteiro[]> = {"a": [1, 2], "b": []}',
+            'vs["b"].adicionar(3)',
+            'escreva(vs)',
+            'var dd: dicionario<texto, dicionario<texto, número>> = {"x": {}, "y": {"a": 1}}',
+            'dd["x"]["k"] = 3',
+            'escreva(dd, dd["y"]["a"])',
+            'classe P { n: inteiro }',
+            'var p = P()',
+            'p.n = 7',
+            'var ps: dicionario<texto, P> = {"a": p, "b": nulo}',
+            'escreva(ps["a"].n, ps["b"] == nulo)',
+            'var ds: dicionario<texto, dicionario<texto, inteiro>[]> = {"l": [{"a": 1}]}',
+            'escreva(ds)',
+            'var ci: dicionario<inteiro, texto> = {2: "b", 1: "a"}',
+            'ci[3] = "c"',
+            'escreva(ci, ci[2], ci.chaves())',
+            'var cl: dicionario<lógico, texto> = {verdadeiro: "s"}',
+            'escreva(cl)',
+            'var cn: dicionario<número, texto> = {1.5: "a", 2: "b"}',
+            'escreva(cn)',
+            'var vd: dicionario<texto, inteiro>[] = [{"a": 1}, {"b": 2}]',
+            'escreva(vd)',
+            'var q = verdadeiro',
+            'var tr: dicionario<texto, número> = q ? {"a": 1} : {"b": 2.5}',
+            'escreva(tr)',
+        ],
+    ],
 ];
 
 // A exceção não tratada é escrita pelo runtime na página de código do console, por isso
@@ -4544,6 +4635,28 @@ testarComIlasm('Escrita em vetor fora do limite lança o erro de índice', async
         const erro = await executar(codigo).catch((e) => e);
         expect(String(erro.stderr)).toContain('ndice do vetor fora do intervalo.');
     }
+});
+
+// Divergência registrada: no interpretador 1.30, o dicionário ou vetor passado por variável a
+// um parâmetro de tipo composto anotado chega embrulhado (`d["a"]` dá nulo), e o `retorna`
+// do parâmetro falha com o tipo 'dicionário'; o compilado passa e devolve o próprio valor.
+testarComIlasm('Dicionário e vetor passados por variável a parâmetros anotados', async () => {
+    const codigo = [
+        'funcao soma(d: dicionario<texto, inteiro>): inteiro { retorna d["a"] + d.tamanho() }',
+        'var x = {"a": 5, "b": 1}',
+        'escreva(soma(x))',
+        'var y: dicionario<texto, inteiro> = {"z": 1}',
+        'y["a"] = 2',
+        'escreva(soma(y))',
+        'funcao mesmo(d: dicionario<texto, inteiro[]>): dicionario<texto, inteiro[]> {',
+        '    d["n"] = [9]',
+        '    retorna d',
+        '}',
+        'var w = {"v": [1, 2]}',
+        'escreva(mesmo(w))',
+        'escreva(w)',
+    ];
+    expect(await executar(codigo)).toEqual(['7', '4', '{"v":[1,2],"n":[9]}', '{"v":[1,2],"n":[9]}']);
 });
 
 testarComIlasm.each(casosComparadosComInterpretador)('%s', async (_nome, codigo) => {
